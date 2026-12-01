@@ -1,18 +1,19 @@
 # Índice de Specs
 
-> Gerado por `spec_graph.py index` em 2026-11-27 — não edite manualmente.
+> Gerado por `spec_graph.py index` em 2026-12-01 — não edite manualmente.
 
 ## Saúde
 
-- Validação (G0): **5 erro(s), 25 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 3, approved 3, implemented 93
-- Impedimentos: **1 aberto(s)**, 30 resolvido(s)
+- Validação (G0): **6 erro(s), 26 aviso(s)** — rode `spec_graph.py validate`
+- Specs: proposed 7, approved 3, implemented 93
+- Impedimentos: **2 aberto(s)**, 30 resolvido(s)
 
 ## Impedimentos Abertos
 
 | Spec | ID | Tipo | Fase/Gate | Responsável | Aberto em | Idade | Descrição |
 |---|---|---|---|---|---|---|---|
-| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 10d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
+| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 14d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
+| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 0d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
 
 ## Cobertura de Pilares
 
@@ -35,12 +36,16 @@ Perfil: **minimo**
 
 | Onda | Spec | Título | Tier/Tam. | Status | Prontidão | Observação |
 |---|---|---|---|---|---|---|
-| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 10d) |  |
+| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 14d) |  |
 | 2 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073 |
 | 3 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
 | 4 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
+| 4 | SPEC-0115 | neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
 | 5 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo |
 | 6 | SPEC-0085 | boson-atlas: guardar o que o agente descobre (notas propostas e confirmadas) e cobertura do atlas | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo |
+| 7 | SPEC-0116 | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 5: arquivos em comum com SPEC-0083; saiu da onda 6: arquivos em comum com SPEC-0085 |
+| 8 | SPEC-0117 | neutrino-vault: copy e find, recuperar sem mostrar | full/S | proposed | ⏳ aguardando aprovação (H1) |  |
+| 9 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
 
 ## Épicos
 
@@ -59,6 +64,7 @@ Perfil: **minimo**
 | SPEC-0084 | boson-atlas: contas de nuvem, operação, fornecedores e ciclo de vida no modelo | proposed | 0/0 implementadas |
 | SPEC-0093 | photon-brain: uso pelo conector e em sessão na nuvem (listas, achar o vault, fuso e sessão sem a pasta) | in-progress | 5/7 implementadas |
 | SPEC-0095 | boson-atlas: verificação completa depois do deploy — dependências, sinais e funcional | implemented | 11/11 implementadas |
+| SPEC-0114 | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | proposed | 0/4 implementadas |
 
 ## Grafo de Dependências
 
@@ -84,6 +90,12 @@ flowchart LR
     S0108["SPEC-0108<br/>photon-brain: tipo list para listas de …"]:::approved
     S0113["SPEC-0113<br/>photon-brain: inbox que separa ação de …"]:::approved
   end
+  subgraph E0114["SPEC-0114 · neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador"]
+    S0115["SPEC-0115<br/>neutrino-vault: fundação da skill (conf…"]:::proposed
+    S0116["SPEC-0116<br/>neutrino-vault: store guarda credencial…"]:::proposed
+    S0117["SPEC-0117<br/>neutrino-vault: copy e find, recuperar …"]:::proposed
+    S0118["SPEC-0118<br/>neutrino-vault: fluxo do agente e refer…"]:::proposed
+  end
   S0023 --> S0028
   S0070 --> S0071
   S0069 --> S0072
@@ -95,6 +107,9 @@ flowchart LR
   S0072 --> S0073
   S0107 --> S0108
   S0108 --> S0113
+  S0115 --> S0116
+  S0116 --> S0117
+  S0117 --> S0118
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -218,6 +233,11 @@ flowchart LR
 | [SPEC-0111](SPEC-0111-photon-brain-brain-py-sem-assets-quando-o-vault-ja-tem-a-con.md) | photon-brain: brain.py sem assets/ quando o vault já tem a configuração | full | feature | implemented | 2026-11-26 | SPEC-0093 | — | — |
 | [SPEC-0112](SPEC-0112-photon-brain-segredo-na-inbox-lint-e-inbox-list-avisam-sem-m.md) | photon-brain: segredo na inbox — lint e inbox list avisam sem mostrar o valor | full | feature | implemented | 2026-11-26 | SPEC-0093 | — | — |
 | [SPEC-0113](SPEC-0113-photon-brain-inbox-que-separa-acao-de-conhecimento-e-listas.md) | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full | feature | approved | 2026-11-26 | SPEC-0093 | SPEC-0108 | — |
+| [SPEC-0114](SPEC-0114-neutrino-vault-cofre-de-credenciais-pelo-agente-agnostico-de.md) | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | epic | feature | proposed | 2026-12-01 | — | — | — |
+| [SPEC-0115](SPEC-0115-neutrino-vault-fundacao-da-skill-configuracao-local-doctor-e.md) | neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin) | full | feature | proposed | 2026-12-01 | SPEC-0114 | — | — |
+| [SPEC-0116](SPEC-0116-neutrino-vault-store-guarda-credencial-pelo-prompt-do-gerenc.md) | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full | feature | proposed | 2026-12-01 | SPEC-0114 | SPEC-0115 | — |
+| [SPEC-0117](SPEC-0117-neutrino-vault-copy-e-find-recuperar-sem-mostrar.md) | neutrino-vault: copy e find, recuperar sem mostrar | full | feature | proposed | 2026-12-01 | SPEC-0114 | SPEC-0116 | — |
+| [SPEC-0118](SPEC-0118-neutrino-vault-fluxo-do-agente-e-referencia-no-photon-brain.md) | neutrino-vault: fluxo do agente e referência no photon-brain | full | feature | proposed | 2026-12-01 | SPEC-0114 | SPEC-0117 | — |
 
 ## ADRs
 
@@ -249,3 +269,4 @@ flowchart LR
 | [ADR-0025](../adr/ADR-0025-probes-de-dependencias-alvo-do-grafo-acesso-local-a-nuvem-e.md) | Probes de dependências: alvo do grafo, acesso local à nuvem e ao banco e contrato probe@2 | accepted | testes da SPEC-0096 (alvo, acesso e máscara) e dos adaptadores SPEC-0098 a SPEC-0101, SPEC-0103 (`suite`) e SPEC-0106 (`github-actions`, `argocd`), que só usam verbos de leitura e nunca shell |
 | [ADR-0026](../adr/ADR-0026-verify-2-dependencias-sinais-e-validacao-funcional-so-em-tes.md) | verify@2: dependências, sinais e validação funcional só em teste | accepted | testes da SPEC-0102 (verify@2 sem escrita no atlas, verify@1 aceito, não verificado com motivo) e da SPEC-0103 (funcional só em tier test) |
 | [ADR-0027](../adr/ADR-0027-integracoes-do-agente-no-photon-brain-por-orientacao-e-confi.md) | Integrações do agente no photon-brain por orientação e configuração, nunca pelo brain.py | accepted | skills/photon-brain/tests/test_architecture.py (sem módulo de rede no brain.py, ADR-0007) |
+| [ADR-0028](../adr/ADR-0028-segredos-numa-skill-propria-pelo-prompt-do-gerenciador-e-so.md) | Segredos numa skill própria, pelo prompt do gerenciador e só por cópia | proposed | skills/neutrino-vault/tests/test_architecture.py (regras em skills/neutrino-vault/tests/vault_architecture_rules.py) |
