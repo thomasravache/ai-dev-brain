@@ -4,8 +4,8 @@
 
 ## Saúde
 
-- Validação (G0): **6 erro(s), 26 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 3, approved 7, implemented 93
+- Validação (G0): **5 erro(s), 26 aviso(s)** — rode `spec_graph.py validate`
+- Specs: proposed 3, approved 6, in-progress 1, implemented 93
 - Impedimentos: **2 aberto(s)**, 30 resolvido(s)
 
 ## Impedimentos Abertos
@@ -26,22 +26,22 @@ Perfil: **minimo**
 | Qualidade de código | coberto | ADR-0003 |
 | Entrega contínua e ambientes | dispensado | sem deploy nem ambientes: a skill é usada direto do checkout da main (link simbólico) ou copiada; release, versão e rollback estão no ADR-0005 |
 | Fluxo de mudança | coberto | ADR-0005 |
-| Segredos e dados sensíveis | dispensado | a skill e seus testes não usam credenciais nem dados pessoais; o board usa a autenticação da ferramenta do agente, nunca guardada aqui |
+| Segredos e dados sensíveis | coberto | ADR-0028 |
 
 ## Plano de Execução
 
-**Em andamento:** —  
+**Em andamento:** SPEC-0115  
 **Paradas por impedimento:** —  
-**Próximo lote:** SPEC-0108
+**Próximo lote:** —
 
 | Onda | Spec | Título | Tier/Tam. | Status | Prontidão | Observação |
 |---|---|---|---|---|---|---|
-| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 16d) |  |
-| 2 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073 |
-| 3 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
-| 4 | SPEC-0115 | neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin) | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
-| 4 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
-| 5 | SPEC-0116 | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full/M | approved | ⛔ aguarda implementação de SPEC-0115 |  |
+| 1 | SPEC-0115 | neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin) | full/M | in-progress | 🔄 em andamento |  |
+| 1 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) |  |
+| 2 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 16d) | saiu da onda 1: arquivos em comum com SPEC-0115 |
+| 3 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0115; saiu da onda 2: arquivos em comum com SPEC-0073 |
+| 4 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
+| 5 | SPEC-0116 | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full/M | approved | ⛔ aguarda implementação de SPEC-0115 | saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113 |
 | 6 | SPEC-0117 | neutrino-vault: copy e find, recuperar sem mostrar | full/S | approved | ⛔ aguarda implementação de SPEC-0116 |  |
 | 7 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ⛔ aguarda implementação de SPEC-0117 |  |
 | 8 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo; saiu da onda 7: touches vazio, não roda em paralelo |
@@ -91,7 +91,7 @@ flowchart LR
     S0113["SPEC-0113<br/>photon-brain: inbox que separa ação de …"]:::approved
   end
   subgraph E0114["SPEC-0114 · neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador"]
-    S0115["SPEC-0115<br/>neutrino-vault: fundação da skill (conf…"]:::approved
+    S0115["SPEC-0115<br/>neutrino-vault: fundação da skill (conf…"]:::inprogress
     S0116["SPEC-0116<br/>neutrino-vault: store guarda credencial…"]:::approved
     S0117["SPEC-0117<br/>neutrino-vault: copy e find, recuperar …"]:::approved
     S0118["SPEC-0118<br/>neutrino-vault: fluxo do agente e refer…"]:::approved
@@ -234,7 +234,7 @@ flowchart LR
 | [SPEC-0112](SPEC-0112-photon-brain-segredo-na-inbox-lint-e-inbox-list-avisam-sem-m.md) | photon-brain: segredo na inbox — lint e inbox list avisam sem mostrar o valor | full | feature | implemented | 2026-11-26 | SPEC-0093 | — | — |
 | [SPEC-0113](SPEC-0113-photon-brain-inbox-que-separa-acao-de-conhecimento-e-listas.md) | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full | feature | approved | 2026-11-26 | SPEC-0093 | SPEC-0108 | — |
 | [SPEC-0114](SPEC-0114-neutrino-vault-cofre-de-credenciais-pelo-agente-agnostico-de.md) | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | epic | feature | approved | 2026-12-01 | — | — | — |
-| [SPEC-0115](SPEC-0115-neutrino-vault-fundacao-da-skill-configuracao-local-doctor-e.md) | neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin) | full | feature | approved | 2026-12-01 | SPEC-0114 | — | — |
+| [SPEC-0115](SPEC-0115-neutrino-vault-fundacao-da-skill-configuracao-local-doctor-e.md) | neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin) | full | feature | in-progress | 2026-12-01 | SPEC-0114 | — | — |
 | [SPEC-0116](SPEC-0116-neutrino-vault-store-guarda-credencial-pelo-prompt-do-gerenc.md) | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0115 | — |
 | [SPEC-0117](SPEC-0117-neutrino-vault-copy-e-find-recuperar-sem-mostrar.md) | neutrino-vault: copy e find, recuperar sem mostrar | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0116 | — |
 | [SPEC-0118](SPEC-0118-neutrino-vault-fluxo-do-agente-e-referencia-no-photon-brain.md) | neutrino-vault: fluxo do agente e referência no photon-brain | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0117 | — |
