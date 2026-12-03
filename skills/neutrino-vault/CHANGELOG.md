@@ -17,3 +17,4 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`).
 - Comandos `init`, `config [--json]` e `doctor [--json]` (SPEC-0115).
 - Tabela `ADAPTERS` com o adaptador `keepassxc` (esquema `keepass`; operações `version`, `add`, `clip` e `search`) e a função única `run_adapter`, sem shell (SPEC-0115).
 - `references/config.md` e `references/adapters.md` (SPEC-0115).
+- Caminho que não dá para expandir em `database`, `key_file` ou `cli` sai com 2 (`caminho inválido na chave <k>`) e chave repetida no `config.yml` sai com 2 (`chave repetida: <k>`), sem repetir o valor; o `config.yml` aceita BOM UTF-8; o `init` valida os valores com as regras do `config` antes de gravar (SPEC-0115).

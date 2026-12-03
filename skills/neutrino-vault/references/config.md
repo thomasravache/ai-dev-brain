@@ -38,5 +38,9 @@ A configuração guarda **só caminhos, nomes e números**. Qualquer erro sai co
 - **Chave desconhecida:** `chave desconhecida: <k>` (só as cinco chaves acima existem).
 - **Faixa:** `clip_seconds fora de 1..120`.
 - **Falta a chave obrigatória:** `falta a chave obrigatória: <k>` (`manager` ou `database`).
+- **Caminho inválido:** `caminho inválido na chave <k>` quando `database`, `key_file` ou `cli` não dá para expandir (por exemplo `~usuarioinexistente/...`).
+- **Chave repetida:** `chave repetida: <k>` quando a mesma chave aparece duas vezes no arquivo.
+
+O `init` aplica as mesmas regras aos valores antes de gravar: com um valor inválido (`--database ""`, caminho inválido, `--clip-seconds` fora da faixa) ele sai com 2 sem gravar nada. O arquivo é lido como UTF-8 e aceita BOM no começo (como o Bloco de Notas grava).
 
 Sem o arquivo, `config` e `doctor` saem com 3 e a orientação: `neutrino-vault não está configurado nesta máquina: rode vault.py init --manager keepassxc --database <caminho>`.

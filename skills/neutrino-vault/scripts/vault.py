@@ -69,6 +69,10 @@ class VaultError(Exception):
         self.code = code
 
 
+class DuplicateKeyError(ValueError):
+    """Chave repetida no config.yml; a mensagem cita a chave, nunca o valor."""
+
+
 # ---------------------------------------------------------------- yaml mínimo (copiado das skills irmãs)
 
 def strip_comment(line: str) -> str:
@@ -121,8 +125,11 @@ def parse_yaml(text: str) -> dict:
         match = KEY_RE.match(line)
         if line[:1].isspace() or not match:
             raise ValueError(f"linha {number} fora do formato chave: valor")
+        key = match.group(1).strip()
+        if key in data:
+            raise DuplicateKeyError(f"chave repetida: {key}")
         try:
-            data[match.group(1).strip()] = parse_scalar(match.group(2) or "")
+            data[key] = parse_scalar(match.group(2) or "")
         except ValueError as error:
             raise ValueError(f"linha {number}: {error}") from error
     return data
@@ -143,8 +150,12 @@ def config_path() -> Path:
     return folder / CONFIG_FILE
 
 
-def expand(path) -> str:
-    return str(Path(str(path)).expanduser())
+def expand(path, key) -> str:
+    """Caminho com `~` expandido; `~usuario` que não existe vira VaultError citando a chave, nunca o valor."""
+    try:
+        return str(Path(str(path)).expanduser())
+    except (RuntimeError, KeyError):
+        raise VaultError(f"caminho inválido na chave {key}") from None
 
 
 def is_credential_key(key: str) -> bool:
@@ -182,9 +193,9 @@ def validate(data: dict) -> dict:
     clip = data.get("clip_seconds", "")
     return {
         "manager": data["manager"],
-        "database": expand(data["database"]),
-        "key_file": expand(data["key_file"]) if str(data.get("key_file", "")).strip() else None,
-        "cli": expand(data["cli"]) if str(data.get("cli", "")).strip() else None,
+        "database": expand(data["database"], "database"),
+        "key_file": expand(data["key_file"], "key_file") if str(data.get("key_file", "")).strip() else None,
+        "cli": expand(data["cli"], "cli") if str(data.get("cli", "")).strip() else None,
         "clip_seconds": check_clip(clip) if str(clip).strip() else CLIP_DEFAULT,
     }
 
@@ -195,9 +206,11 @@ def load_config() -> dict:
     if not path.is_file():
         raise VaultError(NOT_CONFIGURED, 3)
     try:
-        data = parse_yaml(path.read_text(encoding="utf-8"))
+        data = parse_yaml(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError) as error:
         raise VaultError(f"não consegui ler {path}: {type(error).__name__}") from None
+    except DuplicateKeyError as error:
+        raise VaultError(str(error)) from None
     except ValueError as error:
         raise VaultError(f"configuração inválida em {path}: {error}") from None
     return validate(data)
@@ -207,7 +220,7 @@ def resolve_cli(adapter: str, configured=None):
     """Caminho da CLI: o configurado; senão o binário do adaptador no PATH; senão o primeiro known_paths que existe;
     senão None."""
     if configured:
-        return expand(configured)
+        return expand(configured, "cli")
     spec = ADAPTERS[adapter]
     found = shutil.which(spec["binary"])
     if found:
@@ -257,14 +270,12 @@ def emit(text):
 
 
 def cmd_init(args) -> int:
-    check_manager(args.manager)
-    if args.clip_seconds is not None:
-        check_clip(args.clip_seconds)
+    values = {"manager": args.manager, "database": args.database, "key_file": args.key_file, "cli": args.cli,
+              "clip_seconds": args.clip_seconds}
+    validate({key: value for key, value in values.items() if value is not None})  # mesmas regras do config
     path = config_path()
     if path.exists() and not args.force:
         raise VaultError(f"já existe: {path} (use --force)")
-    values = {"manager": args.manager, "database": args.database, "key_file": args.key_file, "cli": args.cli,
-              "clip_seconds": args.clip_seconds}
     body = "".join(f"{key}: {fmt_scalar(value)}\n" for key, value in values.items() if value is not None)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
