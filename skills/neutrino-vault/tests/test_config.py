@@ -304,7 +304,7 @@ class AmendmentV3ConfigTest(ConfigCase):
         cli = sb.fake_cli()
         database = sb.database()
         sb.config_home.mkdir(parents=True, exist_ok=True)
-        sb.config_file.write_bytes(b"\xef\xbb\xbf" + f"manager: keepassxc\ndatabase: {database}\n".encode("utf-8"))
+        sb.config_file.write_bytes(b"\xef\xbb\xbf" + f"manager: keepassxc\ndatabase: {database}\n".encode())
         data = config_json(self, sb.run("config", "--json"))
         self.assertEqual(data.get("manager"), "keepassxc", data)
         self.assertTrue(same_path(data.get("database"), database), data)
