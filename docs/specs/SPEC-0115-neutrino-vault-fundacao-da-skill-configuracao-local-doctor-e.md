@@ -9,7 +9,7 @@ created: 2026-12-01
 parent: SPEC-0114
 depends_on: []
 consumes_contract: []
-contract_version: 2
+contract_version: 3
 touches: [skills/neutrino-vault/SKILL.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/references/config.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/tests/**, scripts/fermion_doctor.py, hooks/session_start.py, tests/plugin/test_fermion_doctor.py, tests/plugin/test_session_start.py, tests/plugin/test_skill_names.py, tests/plugin/test_plugin.py, .claude-plugin/plugin.json, README.md]
 adrs: [ADR-0028, ADR-0010]
 external: []
@@ -143,6 +143,12 @@ fermion doctor: neutrino-vault entra na verificação de cópias velhas das skil
 
 **Esclarecimentos (Emenda v2):**
 - `tests/plugin/test_skill_names.py` (SPEC-0055:UT-01, pastas de `skills/`) e `tests/plugin/test_plugin.py` (SPEC-0053:UT-04, `SKILL_CLIS`) listam as três skills de hoje; com a `neutrino-vault` passam a listar quatro (pasta `neutrino-vault`, script `scripts/vault.py`). Os dois arquivos entram em `touches` só para esse ajuste, feito pelo Test-writer junto com os testes desta spec. A `neutrino-vault` não tem nome antigo, então fica fora de `RENAMES` e `BASELINE` do `test_skill_names.py`.
+
+**Esclarecimentos (Emenda v3):**
+- Caminho que não dá para expandir (`~usuarioinexistente/...` em `database`, `key_file` ou `cli`) é erro de configuração: exit 2 "caminho inválido na chave <k>", sem traceback e sem repetir o valor (UT-04).
+- Chave repetida no `config.yml` é erro de configuração: exit 2 "chave repetida: <k>" (UT-04).
+- O `config.yml` é lido como UTF-8 aceitando BOM no começo (arquivo salvo pelo Bloco de Notas) (UT-02).
+- O `init` valida os valores com as mesmas regras do `config` antes de gravar: `--database ""`, caminho inválido ou `--clip-seconds` fora da faixa saem com 2 sem gravar nada (UT-01).
 
 **Design:** N/A, sem interface gráfica.
 
@@ -307,3 +313,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
 | 2 | 2026-12-03 | `touches` ganha `tests/plugin/test_skill_names.py` e `tests/plugin/test_plugin.py` | SPEC_DEFECT do Test-writer: os dois testes fixam as três skills de hoje | Nenhuma | thomas, 2026-12-03 (piloto automático com o recomendado) |
+| 3 | 2026-12-03 | Caminho não expansível e chave repetida viram erro de configuração; BOM aceito; `init` valida antes de gravar | G4 da SPEC-0115: `~usuario` inexistente derrubava `config` e `doctor` com traceback | Nenhuma | thomas, 2026-12-03 (piloto automático com o recomendado) |
