@@ -1,15 +1,17 @@
 """Hook SessionStart do plugin fermion (SPEC-0058, ADR-0017).
 
 Lê o JSON do hook no stdin (só o "cwd"), roda só comandos de leitura das CLIs do próprio plugin e imprime
-`hookSpecificOutput.additionalContext` com até três blocos: o `status` do SDD (quando o projeto tem
-docs/specs/sdd-config.yml), a linha do atlas (com vários atlas, o escolhido para o projeto e o motivo, SPEC-0080) e a
-linha do segundo cérebro (quando `config --json` sai com 0). Depois
+`hookSpecificOutput.additionalContext` com até quatro blocos: o `status` do SDD (quando o projeto tem
+docs/specs/sdd-config.yml), a linha do atlas (com vários atlas, o escolhido para o projeto e o motivo, SPEC-0080), a
+linha do segundo cérebro (quando `config --json` sai com 0) e a linha do cofre de credenciais (quando o config.yml da
+neutrino-vault existe; só confere o arquivo, sem rodar processo, SPEC-0115). Depois
 deles, o bloco "Instalação desatualizada" quando o doctor do plugin (scripts/fermion_doctor.py, SPEC-0061, ADR-0019)
 tem achado.
 Prazo de 10 s por CLI e 20 s no total (Emenda v2). Sempre sai com 0: CLI ou cwd que falha tira só o bloco dela e
 vira uma linha de diagnóstico no stderr. Só stdlib, Python 3.9+.
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -44,6 +46,8 @@ ATLAS_REASONS = {"option": "--atlas", "env": "ATLAS_NAME", "remote": "remote do 
 CHOICE_EXIT = 2
 BRAIN_LINE = ("Segundo cérebro (photon-brain) configurado nesta máquina: para notas e decisões do usuário, use a "
               "skill photon-brain.")
+VAULT_LINE = ("Cofre de credenciais (neutrino-vault) configurado nesta máquina: para guardar ou copiar credenciais, "
+              "use a skill neutrino-vault; o valor de um segredo nunca passa pelo chat.")
 
 
 def run_cli(argv, cwd, timeout):
@@ -231,6 +235,17 @@ def doctor_block(runner, deadline, project):
     return block
 
 
+def vault_line():
+    """Linha da neutrino-vault quando o config.yml existe ($VAULT_CONFIG_HOME, senão ~/.config/neutrino-vault),
+    como no vault.py; só confere a existência do arquivo (SPEC-0115)."""
+    try:
+        override = os.environ.get("VAULT_CONFIG_HOME")
+        folder = Path(override) if override else Path.home() / ".config" / "neutrino-vault"
+        return VAULT_LINE if (folder / "config.yml").is_file() else None
+    except (OSError, RuntimeError) as error:
+        raise Unavailable(type(error).__name__) from error
+
+
 def report(stderr, name, error):
     try:
         print(f"session_start: {name} indisponível ({error})", file=stderr)
@@ -252,7 +267,8 @@ def main(stdin=None, stdout=None, stderr=None, runner=run_cli, clock=time.monoto
         project = cli_cwd = None
     steps = (("SDD", lambda: sdd_block(runner, deadline, project) if project else None),
              ("Atlas", lambda: atlas_line(runner, deadline, cli_cwd)),
-             ("Brain", lambda: configured_line(runner, deadline, BRAIN, BRAIN_LINE, cli_cwd)))
+             ("Brain", lambda: configured_line(runner, deadline, BRAIN, BRAIN_LINE, cli_cwd)),
+             ("Vault", vault_line))
     for name, step in steps:
         try:
             block = step()

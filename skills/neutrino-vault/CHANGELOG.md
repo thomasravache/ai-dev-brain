@@ -1,0 +1,19 @@
+# Changelog
+
+Todas as mudanças relevantes da skill `neutrino-vault` são documentadas aqui. Este arquivo viaja com a skill (fica na
+pasta dela).
+
+O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
+As versões são as de `VAULT_VERSION` (`AAAA.MM.N`), uma seção por versão, a mais nova primeiro (ADR-0028).
+Cada entrada cita a spec de origem (`SPEC-NNNN`).
+
+## [Unreleased]
+
+## [2026.12.1] - 2026-12-03
+
+### Added
+- Skill nova `neutrino-vault`, com o `scripts/vault.py` (arquivo único, só biblioteca padrão, sem rede) (SPEC-0115, ADR-0028).
+- Configuração local da máquina em `$VAULT_CONFIG_HOME/config.yml` ou `~/.config/neutrino-vault/config.yml`, com as chaves `manager`, `database`, `key_file`, `cli` e `clip_seconds`; recusa chave com nome de credencial sem repetir o valor (SPEC-0115).
+- Comandos `init`, `config [--json]` e `doctor [--json]` (SPEC-0115).
+- Tabela `ADAPTERS` com o adaptador `keepassxc` (esquema `keepass`; operações `version`, `add`, `clip` e `search`) e a função única `run_adapter`, sem shell (SPEC-0115).
+- `references/config.md` e `references/adapters.md` (SPEC-0115).
