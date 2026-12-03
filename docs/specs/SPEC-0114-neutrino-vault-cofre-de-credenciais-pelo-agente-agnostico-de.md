@@ -3,13 +3,13 @@ id: SPEC-0114
 title: "neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador"
 tier: epic
 type: feature
-status: proposed
+status: approved
 created: 2026-12-01
 depends_on: []
 adrs: [ADR-0028]
 external: []
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-03
 ---
 
 # SPEC-0114 — neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador (Épico)

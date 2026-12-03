@@ -4,7 +4,7 @@ title: "neutrino-vault: fundação da skill (configuração local, doctor e regi
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-01
 parent: SPEC-0114
 depends_on: []
@@ -14,8 +14,8 @@ touches: [skills/neutrino-vault/SKILL.md, skills/neutrino-vault/CHANGELOG.md, sk
 adrs: [ADR-0028, ADR-0010]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-03
 ---
 
 # SPEC-0115 — neutrino-vault: fundação da skill (configuração local, doctor e registro no plugin)
@@ -229,6 +229,17 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: Contrato e implementação**
+- [ ] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, UT-07, UT-08, UT-09, UT-10, IT-01 com a tag `SPEC-0115:<ID>`, falhando pelo motivo certo
+- [ ] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
+- [ ] Refactor mantendo tudo verde
+- [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
+
+**Fase final: Integração, entrega e documentação**
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Deploy (G6): N/A — skills distribuídas pelo plugin
+- [ ] Relatório de Entrega, CHANGELOG e versão do plugin (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->

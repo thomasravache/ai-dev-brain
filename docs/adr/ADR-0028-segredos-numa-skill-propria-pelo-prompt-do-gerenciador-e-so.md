@@ -1,7 +1,7 @@
 ---
 id: ADR-0028
 title: Segredos numa skill própria, pelo prompt do gerenciador e só por cópia
-status: proposed
+status: accepted
 origin: decision
 date: 2026-12-01
 pillars: [seguranca, arquitetura]
