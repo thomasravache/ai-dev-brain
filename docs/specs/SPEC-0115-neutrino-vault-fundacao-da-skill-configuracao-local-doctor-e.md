@@ -9,8 +9,8 @@ created: 2026-12-01
 parent: SPEC-0114
 depends_on: []
 consumes_contract: []
-contract_version: 1
-touches: [skills/neutrino-vault/SKILL.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/references/config.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/tests/**, scripts/fermion_doctor.py, hooks/session_start.py, tests/plugin/test_fermion_doctor.py, tests/plugin/test_session_start.py, .claude-plugin/plugin.json, README.md]
+contract_version: 2
+touches: [skills/neutrino-vault/SKILL.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/references/config.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/tests/**, scripts/fermion_doctor.py, hooks/session_start.py, tests/plugin/test_fermion_doctor.py, tests/plugin/test_session_start.py, tests/plugin/test_skill_names.py, tests/plugin/test_plugin.py, .claude-plugin/plugin.json, README.md]
 adrs: [ADR-0028, ADR-0010]
 external: []
 size: M
@@ -140,6 +140,9 @@ SessionStart (hooks/session_start.py), só quando o config.yml existe:
   "Cofre de credenciais (neutrino-vault) configurado nesta máquina: para guardar ou copiar credenciais, use a skill neutrino-vault; o valor de um segredo nunca passa pelo chat."
 fermion doctor: neutrino-vault entra na verificação de cópias velhas das skills, com VAULT_VERSION.
 ```
+
+**Esclarecimentos (Emenda v2):**
+- `tests/plugin/test_skill_names.py` (SPEC-0055:UT-01, pastas de `skills/`) e `tests/plugin/test_plugin.py` (SPEC-0053:UT-04, `SKILL_CLIS`) listam as três skills de hoje; com a `neutrino-vault` passam a listar quatro (pasta `neutrino-vault`, script `scripts/vault.py`). Os dois arquivos entram em `touches` só para esse ajuste, feito pelo Test-writer junto com os testes desta spec. A `neutrino-vault` não tem nome antigo, então fica fora de `RENAMES` e `BASELINE` do `test_skill_names.py`.
 
 **Design:** N/A, sem interface gráfica.
 
@@ -300,3 +303,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0115`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 2 | 2026-12-03 | `touches` ganha `tests/plugin/test_skill_names.py` e `tests/plugin/test_plugin.py` | SPEC_DEFECT do Test-writer: os dois testes fixam as três skills de hoje | Nenhuma | thomas, 2026-12-03 (piloto automático com o recomendado) |
