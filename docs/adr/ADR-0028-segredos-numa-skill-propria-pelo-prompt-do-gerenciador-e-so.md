@@ -4,7 +4,7 @@ title: Segredos numa skill própria, pelo prompt do gerenciador e só por cópia
 status: accepted
 origin: decision
 date: 2026-12-01
-pillars: [seguranca, arquitetura]
+pillars: [segredos-dados, arquitetura]
 decision_makers: [thomas]
 consulted: []
 informed: []
