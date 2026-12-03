@@ -257,5 +257,83 @@ class InvalidConfigTest(ConfigCase):
                 self.assertFalse(sb.config_file.exists(), "init gravou uma configuração inválida")
 
 
+
+# ---------------------------------------------------------------- Emenda v3
+
+BAD_USER_PATH = "~nosuchuserxyz/a.kdbx"
+BAD_USER = "nosuchuserxyz"
+COMMANDS = (("config",), ("config", "--json"), ("doctor",), ("doctor", "--json"))
+
+
+class AmendmentV3ConfigTest(ConfigCase):
+    def test_unexpandable_path_exits_2_naming_the_key_without_the_value(self):
+        """SPEC-0115:UT-04 (Emenda v3: ~usuarioinexistente em database, key_file ou cli)"""  # SPEC-0115:UT-04
+        sb = self.sandbox
+        sb.fake_cli()
+        database = sb.database()
+        configs = {
+            "database": f"manager: keepassxc\ndatabase: {BAD_USER_PATH}\n",
+            "key_file": f"manager: keepassxc\ndatabase: {database}\nkey_file: {BAD_USER_PATH}\n",
+            "cli": f"manager: keepassxc\ndatabase: {database}\ncli: {BAD_USER_PATH}\n",
+        }
+        for key, text in configs.items():
+            sb.write_config(text)
+            for command in COMMANDS:
+                with self.subTest(chave=key, command=" ".join(command)):
+                    result = sb.run(*command)
+                    self.assertFalse("Traceback" in result.stderr, f"traceback: {result.stderr.strip().splitlines()[-1:]}")
+                    self.assertEqual(result.returncode, 2, output(result))
+                    self.assertIn(f"caminho inválido na chave {key}", output(result))
+                    self.assertNotIn(BAD_USER, output(result), "o valor apareceu na saída")
+
+    def test_repeated_key_exits_2(self):
+        """SPEC-0115:UT-04 (Emenda v3: chave repetida)"""  # SPEC-0115:UT-04
+        sb = self.sandbox
+        sb.fake_cli()
+        sb.write_config(f"manager: keepassxc\ndatabase: {sb.database()}\nmanager: keepassxc\n")
+        for command in COMMANDS:
+            with self.subTest(command=" ".join(command)):
+                result = sb.run(*command)
+                self.assertFalse("Traceback" in result.stderr, f"traceback: {result.stderr.strip().splitlines()[-1:]}")
+                self.assertEqual(result.returncode, 2, output(result))
+                self.assertIn("chave repetida: manager", output(result))
+
+    def test_config_with_utf8_bom_is_read(self):
+        """SPEC-0115:UT-02 (Emenda v3: config.yml com BOM UTF-8, como o Bloco de Notas grava)"""  # SPEC-0115:UT-02
+        sb = self.sandbox
+        cli = sb.fake_cli()
+        database = sb.database()
+        sb.config_home.mkdir(parents=True, exist_ok=True)
+        sb.config_file.write_bytes(b"\xef\xbb\xbf" + f"manager: keepassxc\ndatabase: {database}\n".encode("utf-8"))
+        data = config_json(self, sb.run("config", "--json"))
+        self.assertEqual(data.get("manager"), "keepassxc", data)
+        self.assertTrue(same_path(data.get("database"), database), data)
+        self.assertEqual(str(data.get("clip_seconds")), "10", data)
+        self.assertTrue(same_path(data.get("cli"), cli), data)
+
+
+class AmendmentV3InitTest(ConfigCase):
+    def test_init_validates_before_writing(self):
+        """SPEC-0115:UT-01 (Emenda v3: init valida com as regras do config e não grava nada)"""  # SPEC-0115:UT-01
+        sb = self.sandbox
+        sb.fake_cli()
+        cases = {
+            "database vazio": ["--database", ""],
+            "database com usuário inexistente": ["--database", BAD_USER_PATH],
+            "clip_seconds 0": ["--database", sb.database(), "--clip-seconds", "0"],
+        }
+        for label, args in cases.items():
+            with self.subTest(caso=label):
+                if sb.config_file.exists():
+                    sb.config_file.unlink()  # sobra de um caso anterior que falhou
+                result = sb.run("init", "--manager", "keepassxc", *args)
+                self.assertFalse("Traceback" in result.stderr, f"traceback: {result.stderr.strip().splitlines()[-1:]}")
+                self.assertEqual(result.returncode, 2, output(result))
+                self.assertFalse(sb.config_file.exists(), "init gravou uma configuração inválida")
+                if label == "database com usuário inexistente":
+                    self.assertIn("caminho inválido na chave database", output(result))
+                    self.assertNotIn(BAD_USER, output(result), "o valor apareceu na saída")
+
+
 if __name__ == "__main__":
     unittest.main()
