@@ -50,7 +50,11 @@ SKILL_SCRIPTS = {
     "gluon-spec": ("spec_graph.py", "SDD_TOOL_VERSION"),
     "photon-brain": ("brain.py", "BRAIN_VERSION"),
     "boson-atlas": ("atlas.py", "ATLAS_VERSION"),
+    "neutrino-vault": ("vault.py", "VAULT_VERSION"),  # SPEC-0115:UT-09
 }
+# SPEC-0115: skill nova; enquanto o vault.py não existe no plugin, ela fica fora de plugin_versions dos testes antigos
+NEW_SKILLS = ("neutrino-vault",)
+VAULT_SCRIPT = REPO / "skills" / "neutrino-vault" / "scripts" / "vault.py"
 OLD_TO_NEW = {"sdd-management": "gluon-spec", "second-brain": "photon-brain", "org-atlas": "boson-atlas"}
 # SPEC-0072:CH-01 — duas checagens novas, cada uma com a sua linha OK quando não há achado
 CHECKS = ("old-name-copy", "stale-copy", "stale-sdd-tool", "old-sdd-block", "stale-atlas", "broken-leak-hook",
@@ -74,7 +78,8 @@ def read_version(path, constant):
 
 def plugin_versions(root=REPO):
     return {skill: read_version(Path(root) / "skills" / skill / "scripts" / script, constant)
-            for skill, (script, constant) in SKILL_SCRIPTS.items()}
+            for skill, (script, constant) in SKILL_SCRIPTS.items()
+            if skill not in NEW_SKILLS or (Path(root) / "skills" / skill / "scripts" / script).is_file()}
 
 
 def version_line(skill, version):
@@ -285,6 +290,9 @@ class OldNameCopyTest(DoctorTestCase):
 def fake_plugin(root, versions):
     """Cópia mínima do plugin: o doctor real em scripts/ e as três CLIs só com a constante de versão."""
     root = Path(root)
+    versions = dict(versions)
+    if VAULT_SCRIPT.is_file():  # SPEC-0115: o plugin real traz a neutrino-vault; a cópia mínima também
+        versions.setdefault("neutrino-vault", versions["boson-atlas"])
     (root / "scripts").mkdir(parents=True)
     if DOCTOR.is_file():
         shutil.copy2(DOCTOR, root / "scripts" / DOCTOR.name)
@@ -407,6 +415,54 @@ class StaleProjectTest(DoctorTestCase):
         write(self.sandbox.project / NEW_COPY_DIR / "skill" / "scripts" / "atlas.py",
               version_line("boson-atlas", self.versions["boson-atlas"]))
         self.assertEqual(run_doctor(self, self.sandbox)["findings"], [])
+
+
+# ---------------------------------------------------------------- SPEC-0115:UT-09 (cópia velha da neutrino-vault)
+
+class VaultCopyTest(DoctorTestCase):
+    def vault_version(self):
+        if not VAULT_SCRIPT.is_file():
+            self.fail("skills/neutrino-vault/scripts/vault.py não existe no plugin (SPEC-0115)")
+        return read_version(VAULT_SCRIPT, "VAULT_VERSION")
+
+    def test_plugin_versions_carry_the_vault_version(self):
+        """SPEC-0115:UT-09 (VAULT_VERSION lida do vault.py do plugin)"""  # SPEC-0115:UT-09
+        version = self.vault_version()
+        self.sandbox.up_to_date_project()
+        data = run_doctor(self, self.sandbox)
+        self.assertEqual(data.get("plugin_versions", {}).get("neutrino-vault"), version, data)
+        self.assertEqual(data["findings"], [], json.dumps(data, ensure_ascii=False, indent=1))
+
+    def test_older_vault_copy_in_the_project_is_reported(self):
+        """SPEC-0115:UT-09 (cópia skills/neutrino-vault mais velha no projeto: stale-copy com as versões)"""
+        # SPEC-0115:UT-09
+        version = self.vault_version()
+        self.sandbox.up_to_date_project()
+        stale = skill_copy(self.sandbox.project_skills, "neutrino-vault", LOW_VERSION)
+        skill_copy(self.sandbox.user_skills, "neutrino-vault", version)  # em dia: nada
+        data = run_doctor(self, self.sandbox)
+        findings = by_check(data, "stale-copy")
+        self.assertEqual(len(findings), 1, json.dumps(data, ensure_ascii=False, indent=1))
+        self.assertEqual(len(data["findings"]), 1, data["findings"])
+        self.assert_path(findings[0], stale, stale / "scripts" / "vault.py")
+        self.assertIn(LOW_VERSION, findings[0]["detail"])
+        self.assertIn(version, findings[0]["detail"])
+        self.assertIn(str(Path("skills") / "neutrino-vault"), findings[0]["fix"])
+
+        lines = warn_lines(run_doctor(self, self.sandbox, as_json=False))
+        self.assertEqual(len(lines.get("stale-copy", [])), 1, lines)
+        self.assertIn(LOW_VERSION, lines["stale-copy"][0][1])
+
+    def test_vault_copy_without_version_is_unreadable(self):
+        """SPEC-0115:UT-09 (cópia sem VAULT_VERSION: unreadable-version, como nas outras skills)"""
+        # SPEC-0115:UT-09
+        self.vault_version()
+        self.sandbox.up_to_date_project()
+        copy = skill_copy(self.sandbox.user_skills, "neutrino-vault")
+        write(copy / "scripts" / "vault.py", '"""Cópia sem a constante."""\n')
+        data = run_doctor(self, self.sandbox)
+        self.assertEqual([f["check"] for f in data["findings"]], ["unreadable-version"],
+                         json.dumps(data, ensure_ascii=False, indent=1))
 
 
 # ---------------------------------------------------------------- SPEC-0072 (nomes técnicos antigos)
@@ -959,6 +1015,7 @@ def isolated_claude_env(tmp):
                 "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
                 "ATLAS_CONFIG_HOME": str(Path(tmp) / "atlas-config"),
                 "BRAIN_CONFIG_HOME": str(Path(tmp) / "brain-config"),
+                "VAULT_CONFIG_HOME": str(Path(tmp) / "vault-config"),  # SPEC-0115
                 "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     env.update(isolated)
     real_home = Path(os.environ.get("HOME") or Path.home()).resolve()

@@ -73,6 +73,9 @@ ATLAS_LINE = ("Atlas da organização (boson-atlas) configurado nesta máquina: 
               "boson-atlas ou a tool MCP atlas_context.")
 BRAIN_LINE = ("Segundo cérebro (photon-brain) configurado nesta máquina: para notas e decisões do usuário, use a "
               "skill photon-brain.")
+# SPEC-0115: linha do cofre de credenciais, só quando o config.yml da neutrino-vault existe (sem rodar processo)
+VAULT_LINE = ("Cofre de credenciais (neutrino-vault) configurado nesta máquina: para guardar ou copiar credenciais, "
+              "use a skill neutrino-vault; o valor de um segredo nunca passa pelo chat.")
 UNAVAILABLE_RE = re.compile(r"^session_start: (SDD|Atlas|Brain|Doctor) indisponível \(.+\)$", re.IGNORECASE)
 SDD_LIMIT, CONTEXT_LIMIT = 6000, 8000
 
@@ -167,6 +170,12 @@ class HookTestCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
+        # SPEC-0115: o cofre da máquina real nunca entra nos testes do hook (VAULT_CONFIG_HOME vazio)
+        self.vault_home = self.base / "vault-config-vazio"
+        self.vault_home.mkdir()
+        env = mock.patch.dict(os.environ, {"VAULT_CONFIG_HOME": str(self.vault_home)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def call_main(self, **kwargs):
         """main() que levanta exceção é falha do teste (o hook nunca pode quebrar), não erro."""
@@ -913,6 +922,63 @@ class DoctorBlockTest(HookTestCase):
         self.assertIn(DOCTOR_HEADER.strip(), self.context(out.getvalue()))
 
 
+# ---------------------------------------------------------------- SPEC-0115:UT-08 (linha da neutrino-vault)
+
+VAULT_CONFIG = "manager: keepassxc\ndatabase: /caminho/que/nao/importa.kdbx\n"
+
+
+class VaultLineTest(HookTestCase):
+    def blocks(self, stdout):
+        return [block.strip() for block in self.context(stdout).split("\n\n")]
+
+    def test_vault_line_only_when_config_exists(self):
+        """SPEC-0115:UT-08 (VAULT_CONFIG_HOME com config.yml: a linha; sem o arquivo: nada)"""  # SPEC-0115:UT-08
+        project = make_project(self.base / "p", sdd=False)
+        with self.subTest(caso="sem config.yml"):
+            code, out, err = self.run_hook(FakeRunner(), cwd=project)
+            self.assertEqual(code, 0)
+            self.assertEqual(out, "", "linha do cofre sem config.yml")
+            self.assertEqual(err.strip(), "")
+        with self.subTest(caso="com config.yml"):
+            (self.vault_home / "config.yml").write_text(VAULT_CONFIG, encoding="utf-8")
+            runner = FakeRunner()
+            code, out, err = self.run_hook(runner, cwd=project)
+            self.assertEqual(code, 0)
+            self.assertEqual(self.blocks(out), [VAULT_LINE])
+            self.assertEqual(err.strip(), "")
+            self.assertEqual(sorted(p.name for p in self.vault_home.iterdir()), ["config.yml"], "o hook gravou algo")
+            ran = {Path(str(c["argv"][1])).name for c in runner.calls}
+            self.assertLessEqual(ran, set(CLIS) | {DOCTOR.name}, f"processo além das CLIs do hook: {runner.calls}")
+
+    def test_vault_line_from_the_default_folder_under_home(self):
+        """SPEC-0115:UT-08 (sem VAULT_CONFIG_HOME: ~/.config/neutrino-vault/config.yml)"""  # SPEC-0115:UT-08
+        project = make_project(self.base / "p", sdd=False)
+        home = self.base / "home"
+        default = home / ".config" / "neutrino-vault"
+        default.mkdir(parents=True)
+        env = {k: v for k, v in os.environ.items() if k != "VAULT_CONFIG_HOME"}
+        env.update({"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / ".config")})
+        with mock.patch.dict(os.environ, env, clear=True):
+            _, out, _ = self.run_hook(FakeRunner(), cwd=project)
+            self.assertEqual(out, "", "linha do cofre sem config.yml na pasta padrão")
+            (default / "config.yml").write_text(VAULT_CONFIG, encoding="utf-8")
+            _, out, _ = self.run_hook(FakeRunner(), cwd=project)
+        self.assertEqual(self.blocks(out), [VAULT_LINE])
+
+    def test_atlas_and_brain_lines_do_not_change(self):
+        """SPEC-0115:UT-08 (as linhas da boson-atlas e da photon-brain continuam iguais, com e sem o cofre)"""
+        # SPEC-0115:UT-08
+        project = make_project(self.base / "p", sdd=False)
+        runner = FakeRunner(atlas=(0, "{}", ""), brain=(0, "{}", ""))
+        _, out, _ = self.run_hook(runner, cwd=project)
+        self.assertEqual(self.blocks(out), [ATLAS_LINE, BRAIN_LINE])
+        (self.vault_home / "config.yml").write_text(VAULT_CONFIG, encoding="utf-8")
+        _, out, _ = self.run_hook(FakeRunner(atlas=(0, "{}", ""), brain=(0, "{}", "")), cwd=project)
+        blocks = self.blocks(out)
+        self.assertEqual(sorted(blocks), sorted([ATLAS_LINE, BRAIN_LINE, VAULT_LINE]), blocks)
+        self.assertLess(blocks.index(ATLAS_LINE), blocks.index(BRAIN_LINE), blocks)
+
+
 # ---------------------------------------------------------------- IT-01
 
 def isolated_env(base):
@@ -921,10 +987,11 @@ def isolated_env(base):
     folders = {"HOME": base / "home", "XDG_CONFIG_HOME": base / "home" / ".config",
                "XDG_DATA_HOME": base / "home" / ".local" / "share", "XDG_CACHE_HOME": base / "home" / ".cache",
                "XDG_STATE_HOME": base / "home" / ".local" / "state",
-               "ATLAS_CONFIG_HOME": base / "atlas-config", "BRAIN_CONFIG_HOME": base / "brain-config"}
+               "ATLAS_CONFIG_HOME": base / "atlas-config", "BRAIN_CONFIG_HOME": base / "brain-config",
+               "VAULT_CONFIG_HOME": base / "vault-config"}  # SPEC-0115
     for folder in folders.values():
         folder.mkdir(parents=True, exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_", "ATLAS_", "BRAIN_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_", "ATLAS_", "BRAIN_", "VAULT_"))}
     env.update({k: str(v) for k, v in folders.items()})
     env.update(GIT_ENV)
     real_home = Path(os.environ.get("HOME") or Path.home()).resolve()
