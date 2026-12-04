@@ -30,6 +30,9 @@ RENAMES = {
     "boson-atlas": "org-atlas",
 }
 OLD_NAMES = tuple(RENAMES.values())
+# SPEC-0115:UT-09 (Emenda v2): skills novas, sem nome antigo; ficam fora de RENAMES e BASELINE
+NEW_SKILLS = ("neutrino-vault",)
+SKILL_FOLDERS = (*RENAMES, *NEW_SKILLS)
 
 # Versão de cada skill antes da troca (SPEC-0055:UT-05). Também marca até onde vão as "seções antigas" dos
 # CHANGELOGs, que guardam o histórico com os caminhos velhos (exceção do UT-03).
@@ -235,8 +238,9 @@ class SkillSuitesGuardTest(unittest.TestCase):
 class SkillFoldersTest(unittest.TestCase):
     def test_skills_folder_has_exactly_the_new_names_and_name_matches_folder(self):
         """SPEC-0055:UT-01"""
-        self.assertEqual(tracked_skill_dirs(), set(RENAMES), "skills/ deve ter só as três pastas novas")
-        for skill in RENAMES:
+        # SPEC-0115:UT-09 (Emenda v2): quatro pastas, com a neutrino-vault
+        self.assertEqual(tracked_skill_dirs(), set(SKILL_FOLDERS), "skills/ deve ter só as quatro pastas novas")
+        for skill in SKILL_FOLDERS:
             with self.subTest(skill=skill):
                 skill_md = SKILLS / skill / "SKILL.md"
                 self.assertTrue(skill_md.is_file(), f"{skill_md.relative_to(REPO)} não existe")

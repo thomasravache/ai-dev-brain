@@ -44,6 +44,7 @@ SKILL_SCRIPTS = {
     "gluon-spec": ("spec_graph.py", "SDD_TOOL_VERSION"),
     "photon-brain": ("brain.py", "BRAIN_VERSION"),
     "boson-atlas": ("atlas.py", "ATLAS_VERSION"),
+    "neutrino-vault": ("vault.py", "VAULT_VERSION"),
 }
 # nome antigo -> nome novo (SPEC-0055)
 OLD_TO_NEW = {"sdd-management": "gluon-spec", "second-brain": "photon-brain", "org-atlas": "boson-atlas"}

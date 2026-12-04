@@ -1,0 +1,53 @@
+---
+name: neutrino-vault
+description: >-
+  Cofre de credenciais pelo gerenciador de senhas da pessoa (KeePassXC hoje, outros por adaptador): guarda e copia credenciais sem que o valor do segredo passe pelo agente, pelo chat, pela linha de comando ou por arquivo. Use quando o usuário quiser configurar o cofre nesta máquina (onboarding: qual gerenciador, onde fica o banco, arquivo de chave, CLI e tempo da cópia), ver a configuração (config) ou diagnosticar o que falta (doctor), e sempre que pedir para guardar uma credencial ("guarda essas credenciais do trabalho pra mim") ou recuperar uma ("me dá a senha do X"). O valor de um segredo nunca passa pelo chat: quem digita é a pessoa, no prompt do próprio gerenciador.
+---
+
+# Neutrino Vault
+
+Você ajuda a pessoa a guardar e recuperar credenciais no **gerenciador de senhas dela**, sem nunca ver o valor. O `vault.py` só monta e roda o comando da CLI oficial do gerenciador; quem digita a senha mestra e o valor do segredo é a pessoa, no prompt do próprio gerenciador (ADR-0028).
+
+A skill é **agnóstica de gerenciador, de sistema operacional e de agente**: o gerenciador vem da configuração local (`manager:`) e entra por um adaptador declarado (`references/adapters.md`). O primeiro adaptador é o `keepassxc` (KeePassXC 2.7 ou mais novo, `keepassxc-cli`). O `vault.py` só precisa de Python 3.9+ e não usa rede.
+
+## Regra de ouro
+
+**O valor de um segredo nunca passa pelo chat.** Nem pela linha de comando, variável de ambiente, arquivo ou stdin canalizado pelo agente.
+
+- Nunca peça a senha, o token ou a senha mestra à pessoa. Se ela colar um segredo na conversa, não o repita nem o use: oriente a guardá-lo pelo prompt do gerenciador e a considerar trocá-lo, porque ele já ficou no histórico.
+- Recuperar é **copiar** para a área de transferência, com tempo para limpar (`clip_seconds`); nada que mostra ou exporta valores é permitido.
+
+## Ferramenta
+
+Rode `python3 <skill-dir>/scripts/vault.py <comando>`, onde `<skill-dir>` é a pasta deste `SKILL.md`.
+
+| Comando | Uso |
+|---|---|
+| `vault.py init --manager keepassxc --database CAMINHO [--key-file CAMINHO] [--cli CAMINHO] [--clip-seconds N] [--force] [--json]` | Grava a configuração local desta máquina (`$VAULT_CONFIG_HOME/config.yml`, senão `~/.config/neutrino-vault/config.yml`) e imprime o caminho. Arquivo existente sem `--force` sai com 2 (`já existe: <caminho> (use --force)`). Gerenciador sem adaptador ou `--clip-seconds` fora de 1..120 sai com 2 sem gravar. |
+| `vault.py config [--json]` | Configuração efetiva: os padrões (`clip_seconds` 10) e a CLI resolvida (a de `cli`, senão o PATH, senão os locais conhecidos do adaptador). Exit 3 sem configuração; exit 2 com configuração inválida. |
+| `vault.py doctor [--json]` | Uma linha `OK\|AVISO\|ERRO <item> — <detalhe>` por item, nesta ordem: `config`, `manager`, `database`, `key_file` (só se configurado), `cli` (caminho e versão; roda só `--version`, com timeout de 10 s) e `clip_seconds`. Exit 0 sem ERRO, 1 com ERRO, 3 sem configuração. |
+
+Chaves e recusas da configuração: `references/config.md`. Contrato do adaptador e operações permitidas e proibidas: `references/adapters.md`.
+
+Guardar (`store`), copiar (`copy`) e achar (`find`) chegam nas próximas versões (SPEC-0116 e SPEC-0117).
+
+## Antes de qualquer fluxo
+
+Rode sempre `vault.py config` antes, em toda conversa; não confie na memória:
+
+- **Exit 0** → siga o fluxo pedido.
+- **Exit 3** ("neutrino-vault não está configurado nesta máquina") → faça o onboarding abaixo.
+- **Exit 2** (configuração inválida) → mostre a mensagem. Se ela pede para tirar uma chave com nome de credencial, peça para a pessoa apagar essa linha do `config.yml`; nunca leia nem copie o valor.
+- **Valores estranhos** → rode `vault.py doctor` e mostre o resultado.
+
+## Onboarding (exit 3)
+
+Converse com a pessoa; o `vault.py init` não é interativo e recebe tudo por flags.
+
+1. **Gerenciador:** pergunte qual usa. Hoje só existe o adaptador `keepassxc`; outro gerenciador ainda não é suportado (diga isso e pare).
+2. **Banco:** pergunte o caminho do arquivo `.kdbx` (`--database`). Se a pessoa ainda não tem um, peça para ela criar no KeePassXC; a skill não cria cofres.
+3. **Arquivo de chave (opcional):** se o banco usa um, o caminho dele (`--key-file`).
+4. **CLI (opcional):** só se o `keepassxc-cli` não estiver no PATH nem nos locais conhecidos (`--cli`).
+5. Rode `vault.py init --manager keepassxc --database <caminho> [...]` e depois `vault.py doctor`. Mostre os ERRO e AVISO e como resolver cada um.
+
+A senha mestra nunca entra na configuração: a pessoa a digita no prompt do KeePassXC a cada operação.

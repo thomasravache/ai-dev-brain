@@ -32,7 +32,9 @@ REPO = Path(__file__).resolve().parents[2]
 SKILLS = REPO / "skills"
 PLUGIN_DIR = ".claude-plugin"
 
-SKILL_CLIS = {"gluon-spec": "spec_graph.py", "photon-brain": "brain.py", "boson-atlas": "atlas.py"}
+# SPEC-0115:UT-09 (Emenda v2): a neutrino-vault entra com scripts/vault.py
+SKILL_CLIS = {"gluon-spec": "spec_graph.py", "photon-brain": "brain.py", "boson-atlas": "atlas.py",
+              "neutrino-vault": "vault.py"}
 SKILL_NAMES = tuple(SKILL_CLIS)
 OLD_SKILL_NAMES = ("sdd-management", "second-brain", "org-atlas")
 
