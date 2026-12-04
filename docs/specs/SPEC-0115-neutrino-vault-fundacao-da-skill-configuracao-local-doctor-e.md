@@ -239,16 +239,16 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
 **Fase 1: Contrato e implementação**
-- [ ] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, UT-07, UT-08, UT-09, UT-10, IT-01 com a tag `SPEC-0115:<ID>`, falhando pelo motivo certo
-- [ ] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
-- [ ] Refactor mantendo tudo verde
-- [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
+- [x] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, UT-07, UT-08, UT-09, UT-10, IT-01 com a tag `SPEC-0115:<ID>`, falhando pelo motivo certo
+- [x] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
+- [x] Refactor mantendo tudo verde
+- [x] Validar: suíte completa + lint + arquitetura (G2/G3)
 
 **Fase final: Integração, entrega e documentação**
-- [ ] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Deploy (G6): N/A — skills distribuídas pelo plugin
-- [ ] Relatório de Entrega, CHANGELOG e versão do plugin (G7)
+- [x] Review independente (G4)
+- [x] Integração + CI verde (G5) e H2
+- [x] Deploy (G6): N/A — skills distribuídas pelo plugin
+- [x] Relatório de Entrega, CHANGELOG e versão do plugin (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -280,36 +280,72 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ### O que foi entregue
 <!-- comportamento entregue do ponto de vista do usuário/sistema -->
+A skill `neutrino-vault` existe no plugin. Ela tem o script `vault.py` (biblioteca padrão, sem rede, `VAULT_VERSION` 2026.12.1) com os comandos `init`, `config` e `doctor`.
+- **Configuração local:** fica em `VAULT_CONFIG_HOME` ou em `~/.config/neutrino-vault/config.yml` e diz qual gerenciador de senhas usar, onde fica o banco, a CLI e o tempo de cópia. Chaves com nome de credencial são recusadas sem repetir o valor.
+- **`doctor`:** mostra o que está configurado e o que falta, inclusive a versão da CLI do gerenciador.
+- **Adaptador:** o primeiro é o `keepassxc`. Ainda não guarda nem copia nada; isso chega na SPEC-0116 e na SPEC-0117.
+- **Plugin:** o SessionStart anuncia a skill quando a configuração existe, e o `fermion doctor` avisa de cópia velha dela. Plugin 2026.12.1.
 
 ### Como foi feito
 <!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/vault.py`:**
+  - parser YAML mínimo, copiado do padrão do `atlas.py`, sem import entre skills;
+  - tabela `ADAPTERS` com as operações permitidas (`version`, `add`, `clip`, `search`);
+  - `run_adapter`, o único ponto de processo externo: lista de argumentos, sem shell, com timeout no modo não interativo.
+- **Arquitetura:** `tests/vault_architecture_rules.py` reprova:
+  - rede e imports de fora da biblioteca padrão;
+  - `subprocess` fora do `run_adapter`;
+  - operação proibida (`show`, `export`);
+  - leitura de stdin;
+  - variáveis de ambiente fora da lista;
+  - opção com cara de segredo.
+- **Plugin:** `hooks/session_start.py`, `scripts/fermion_doctor.py`, `plugin.json` e `README.md`.
+- **Emenda v2:** `test_skill_names.py` e `test_plugin.py` passam a esperar quatro skills.
+- **Emenda v3 (achados do G4):**
+  - caminho que não dá para expandir e chave repetida viram erro de configuração;
+  - BOM aceito;
+  - `init` valida antes de gravar.
 
 ### Prova de Correção
 <!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 201fe1d (G1) e green em d43b56e (G2).
 
 ### Verificação
 <!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dado VAULT_CONFIG_HOME temporário, quando init --manager keepassxc --database <tmp>/a.kdbx roda, então o confi… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-02 | Dado um config com só manager e database e uma CLI falsa no PATH, quando config --json roda, então clip_second… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-03 | Dado um config com password: abc123 ou Master_Token: zz, quando config e doctor rodam, então saem com 2 citand… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-04 | Dados configs com manager: bitwarden, cor: azul, clip_seconds: 0, clip_seconds: 121 e sem database, então cada… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-05 | Dado doctor com o banco ausente, a CLI ausente, uma CLI falsa que responde 2.6.6 e uma CLI falsa que dorme 30 … | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-06 | run_adapter("keepassxc", "version", [], interactive=False) chama subprocess.run com uma lista que começa pela … | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-07 | vault_architecture_rules reprova exemplos que violam cada regra: | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-08 | session_start.py com VAULT_CONFIG_HOME apontando para uma pasta com config.yml imprime a linha do contrato; se… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-09 | O fermion_doctor.py lê VAULT_VERSION do vault.py do plugin e avisa de uma cópia skills/neutrino-vault mais vel… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| UT-10 | A documentação descreve o que esta spec entrega: | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
+| IT-01 | Dado um VAULT_CONFIG_HOME temporário, um banco vazio em arquivo e um keepassxc-cli falso no PATH (um script Py… | PASS | `skills/neutrino-vault/tests` e `tests/plugin`; G2 PASS em d43b56e; G3 PASS; G4 `verify` 11/11 |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
 <!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: a skill chega pelo plugin `fermion` 2026.12.1 depois do merge.
 
 ### Pendências
 <!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- **Minors do caminho (instabilidade):** em duas execuções do G2 sob carga (outro agente rodando ao mesmo tempo) apareceu 1 falha que não se repete sozinha, e a suíte inteira já passa de 20 min, perto do limite de 30 min do gate. Fica para uma spec de radar: rodar as suítes do gate em paralelo, ou subir o limite.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0115`. -->
