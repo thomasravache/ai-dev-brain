@@ -259,7 +259,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — d43b56e | 2026-12-04 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 4a06491 | 2026-12-04 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: reviewer (subagente): APPROVED — re-revisão após a Emenda v3; 4 achados corrigidos, sem regressão; verify PASS 11/11 — fe27888 | 2026-12-04 |
-| G5 Integração & CI | PENDING | | |
+| G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 4cae0d9 | 2026-12-04 |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
