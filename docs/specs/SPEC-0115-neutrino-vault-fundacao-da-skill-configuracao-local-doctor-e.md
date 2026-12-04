@@ -258,7 +258,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=8)) — 201fe1d | 2026-12-03 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — d43b56e | 2026-12-04 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 4a06491 | 2026-12-04 |
-| G4 Review | FAIL | CHANGES REQUESTED (revisão de 253f8e2): caminho ~usuario inexistente derrubava config e doctor com traceback; chave repetida, init sem validar e BOM (corrigidos pela Emenda v3) | 2026-12-04 |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: reviewer (subagente): APPROVED — re-revisão após a Emenda v3; 4 achados corrigidos, sem regressão; verify PASS 11/11 — fe27888 | 2026-12-04 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -268,6 +268,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - G2 FAIL 2026-12-03 — test exit 1 (FAILED (failures=1, skipped=1)); lint exit 0 (All checks passed!) — 253f8e2
 - G2 PASS 2026-12-04 — depois de 1 reprovação(ões)
 - G4 FAIL 2026-12-04 — CHANGES REQUESTED (revisão de 253f8e2): caminho ~usuario inexistente derrubava config e doctor com traceback; chave repetida, init sem validar e BOM (corrigidos pela Emenda v3) — fdd9b03
+- G4 PASS 2026-12-04 — depois de 1 reprovação(ões)
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
