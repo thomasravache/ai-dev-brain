@@ -4,7 +4,7 @@ title: "neutrino-vault: fundação da skill (configuração local, doctor e regi
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-01
 parent: SPEC-0114
 depends_on: []
