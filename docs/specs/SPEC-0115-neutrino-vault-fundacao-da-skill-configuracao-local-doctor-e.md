@@ -262,7 +262,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 4cae0d9 | 2026-12-04 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-04 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0017 | 2026-12-04 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — b0616c0 | 2026-12-04 |
 
 ### Histórico de reprovações
 - G2 FAIL 2026-12-03 — test exit 1 (FAILED (failures=1, skipped=1)); lint exit 0 (All checks passed!) — 253f8e2
