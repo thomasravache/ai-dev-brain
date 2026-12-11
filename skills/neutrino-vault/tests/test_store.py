@@ -167,8 +167,8 @@ class StoreArgvWithKeyFileTest(StoreCase):
 # ---------------------------------------------------------------- UT-02
 
 class StoreWithoutTerminalTest(StoreCase):
-    ARGS = ["--group", "Trabalho", "--title", "Sistema X", "--username", "usuario.trabalho", "--notes",
-            "conta d'ele", "--prompt"]
+    ARGS = ("--group", "Trabalho", "--title", "Sistema X", "--username", "usuario.trabalho", "--notes",
+            "conta d'ele", "--prompt")
 
     def test_no_tty_prints_the_command_and_exits_3(self):
         """SPEC-0116:UT-02 (stdin ou stdout fora de TTY: exit 3, linha de comando no stdout, nada roda)"""
