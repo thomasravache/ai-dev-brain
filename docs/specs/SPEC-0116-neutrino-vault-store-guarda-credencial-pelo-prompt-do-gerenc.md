@@ -4,7 +4,7 @@ title: "neutrino-vault: store guarda credencial pelo prompt do gerenciador"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-01
 parent: SPEC-0114
 depends_on: [SPEC-0115]
@@ -223,7 +223,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 71a672b | 2026-12-11 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-11 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-11 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 94cccab | 2026-12-11 |
 
 ### Histórico de reprovações
 - G2 FAIL 2026-12-11 — test exit 0 (OK); lint exit 127 (/bin/sh: 1: uvx: not found) — c066181
