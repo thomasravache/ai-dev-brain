@@ -30,6 +30,30 @@ Cada gerenciador entra na neutrino-vault por um **adaptador**: uma entrada da ta
 - `clip`: copia um atributo para a área de transferência, com o tempo de `clip_seconds`. Usada pela SPEC-0117.
 - `search`: acha entradas e mostra só os caminhos. Usada pela SPEC-0117.
 
+## `add` no `keepassxc-cli` 2.7
+
+O `vault.py store` (SPEC-0116) roda `keepassxc-cli add` com os argumentos nesta ordem, num terminal interativo:
+
+```text
+keepassxc-cli add [-k KEY_FILE] [-u U] [--url URL] [--notes TEXTO] (-p | -g -L N -l -U -n -s) DATABASE ENTRADA
+```
+
+| Opção do `keepassxc-cli` 2.7 | De onde vem |
+|---|---|
+| `-k CAMINHO` | `key_file` da configuração, quando existe (sempre o primeiro argumento). |
+| `-u U` | `--username`. |
+| `--url URL` | `--url`. |
+| `--notes TEXTO` | `--notes` (aceita quebra de linha). |
+| `-p` | `--prompt`: o próprio `keepassxc-cli` pede o valor num prompt escondido. |
+| `-g` | `--generate`: o gerenciador gera o valor. |
+| `-L N` | `--length` (padrão 24, de 8 a 128), só com `-g`. |
+| `-l` | com `-g`: letras minúsculas. |
+| `-U` | com `-g`: letras maiúsculas. |
+| `-n` | com `-g`: números. |
+| `-s` | com `-g`: símbolos. |
+
+`DATABASE` é o `database` da configuração e `ENTRADA` é `GRUPO/TITULO` (ou só `TITULO`, na raiz). A senha mestra é pedida pelo próprio `keepassxc-cli`; o valor nunca vai em argumento nem por stdin.
+
 ## Operações proibidas
 
 Comandos que mostram ou exportam valores nunca entram em `operations` de nenhum adaptador: `show`, `export`, `attachment-export` e equivalentes de outros gerenciadores. Os testes de arquitetura (`tests/vault_architecture_rules.py`) reprovam a tabela que os tiver.
