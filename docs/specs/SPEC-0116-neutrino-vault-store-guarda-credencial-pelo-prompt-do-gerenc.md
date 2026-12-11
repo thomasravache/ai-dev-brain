@@ -222,7 +222,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G4 Review | PASS | verify G1+G4: PASS; revisão: reviewer (subagente): APPROVED — re-revisão após as correções dos achados 1, 2, 5 e R1/R2; achados 3 e 4 viraram SPEC-0120 e SPEC-0119; nits nas Pendências — 74fdfad | 2026-12-11 |
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 71a672b | 2026-12-11 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-11 |
-| G6 Deploy | PENDING | | |
+| G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-11 |
 | G7 Pronto & Docs | PENDING | | |
 
 ### Histórico de reprovações
