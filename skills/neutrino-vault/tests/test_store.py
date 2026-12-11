@@ -282,6 +282,25 @@ class LooksSecretTest(StoreCase):
                 self.assertNotIn(secret, err)
 
 
+    def test_unknown_argument_is_refused_without_echoing_the_value(self):
+        """SPEC-0116:UT-04 (argumento desconhecido ou posicional solto: exit 2, valor ausente da saída)"""
+        # SPEC-0116:UT-04
+        secret = "Qw7" + "eR9t" + "Yu3i"
+        cases = {
+            "opção desconhecida": ["--title", "Sistema X", "--prompt", "--pas" + "word=" + secret],
+            "posicional solto": ["--title", "Sistema X", "--prompt", secret],
+        }
+        for name, args in cases.items():
+            with self.subTest(caso=name):
+                code, out, err, calls = self.store(*args)
+                self.assertEqual(code, 2, out + err)
+                self.assertEqual(calls, [], "run_adapter chamado com argumento desconhecido")
+                self.assertNotIn(secret, out)
+                self.assertNotIn(secret, err)
+                self.assertRegex(err.lower(), r"n[ãa]o reconhecid|unrecognized",
+                                 "a mensagem não diz que há argumento não reconhecido")
+
+
 # ---------------------------------------------------------------- UT-05
 
 class StoreProcessTest(StoreCase):
@@ -347,6 +366,37 @@ class StoreDocsTest(unittest.TestCase):
         self.assertIn("terminal interativo", lower)
         self.assertRegex(lower, r"nunca (pede|pergunta|solicita)[^.\n]*valor",
                          "SKILL.md não diz que o agente nunca pede o valor")
+
+    def store_section(self):
+        text = self.read(SKILL_MD)
+        match = re.search(r"(?ms)^## Guardar uma credencial.*?(?=^## |\Z)", text)
+        self.assertIsNotNone(match, "SKILL.md sem a seção ## Guardar uma credencial")
+        return match.group(0)
+
+    def test_store_section_sends_the_person_to_a_separate_terminal_not_bang(self):
+        """SPEC-0116:UT-07 (o store roda num terminal à parte, nunca pelo prefixo ! do Claude Code)"""
+        # SPEC-0116:UT-07
+        section = self.store_section()
+        self.assertNotRegex(section, r"`!`|prefixo\s+!|\bmodo\s+!", "o modo ! não tem TTY: o store sai com 3")
+        self.assertRegex(section.lower(),
+                         r"terminal\s+(à|a)\s+parte|terminal\s+(separado|pr[óo]prio|externo)"
+                         r"|fora\s+do\s+claude\s+code|outra\s+janela\s+de\s+terminal",
+                         "a seção do store não orienta rodar num terminal à parte")
+
+    def test_store_section_says_the_reference_is_deterministic(self):
+        """SPEC-0116:UT-07 (referência keepass://GRUPO/TITULO montada de --group/--title, sem a saída)"""
+        # SPEC-0116:UT-07
+        section = self.store_section()
+        self.assertRegex(section, r"(?i)keepass://<?grupo>?/<?t[íi]tulo>?")
+        for option in ("--group", "--title"):
+            with self.subTest(opcao=option):
+                self.assertIn(option, section)
+        lower = section.lower()
+        self.assertRegex(lower, r"determin[íi]stic|(monta|constr[óo]i|deriva|calcula)[^.\n]*refer[êe]ncia",
+                         "a seção não diz que o agente monta a referência")
+        self.assertRegex(lower, r"sem\s+(precisar|depender|ver|ler)[^.\n]*sa[íi]da",
+                         "a seção não diz que a referência não depende da saída do store")
+
 
     def test_adapters_md_maps_add_options(self):
         """SPEC-0116:UT-07 (references/adapters.md: add -> -k -u --url --notes -p -g -L -l -U -n -s, 2.7)"""
