@@ -61,8 +61,8 @@ Quando a pessoa pede "guarda essas credenciais pra mim", o agente **nunca pede o
 2. Escolha o modo:
    - `--prompt`: a pessoa digita o valor no prompt escondido do `keepassxc-cli`;
    - `--generate [--length N]`: o próprio gerenciador gera o valor (padrão 24, de 8 a 128 caracteres), com letras, números e símbolos.
-3. O `store` **só roda num terminal interativo**, porque o gerenciador pede a senha mestra e o valor lá. Se o agente não tem terminal interativo (o caso comum), o comando sai com 3 e imprime a linha completa: mostre essa linha à pessoa e peça para ela rodar no terminal dela (no Claude Code, com o prefixo `!`). Nunca canalize nada para o stdin dele.
-4. No fim, o `store` imprime a referência `ref: keepass://GRUPO/TITULO` (sem grupo: `keepass://TITULO`; com `--json`: `ref`, `entry`, `manager` e `generated`). É essa referência, e nunca o valor, que pode ir para uma nota (por exemplo, na photon-brain).
+3. O `store` **só roda num terminal interativo**, porque o gerenciador pede a senha mestra e o valor lá. Se o agente não tem terminal interativo (o caso comum), o comando sai com 3 e imprime a linha completa: mostre essa linha à pessoa e peça para ela rodar num terminal à parte, fora do Claude Code (outra janela de terminal; o modo de comando do próprio agente também roda sem terminal interativo, e o `store` sairia com 3 de novo). Nunca canalize nada para o stdin dele.
+4. A referência é determinística: `keepass://GRUPO/TITULO` (sem grupo: `keepass://TITULO`), com os mesmos valores de `--group` e `--title`. O agente monta a referência a partir deles, sem precisar ver a saída do `store` (que roda no terminal da pessoa); a pessoa só confirma que o gerenciador guardou a entrada. O `store` também a imprime no fim (`ref: keepass://GRUPO/TITULO`; com `--json`: `ref`, `entry`, `manager` e `generated`). É essa referência, e nunca o valor, que pode ir para uma nota (por exemplo, na photon-brain).
 
 Recusas (exit 2, nada roda):
 
