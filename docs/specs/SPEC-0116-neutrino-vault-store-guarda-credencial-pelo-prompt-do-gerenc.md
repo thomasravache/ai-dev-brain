@@ -218,7 +218,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G0 Spec | PASS | validate: 0 erro(s) — db0be7a (árvore suja) | 2026-12-01 |
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=24)) — 714689d | 2026-12-11 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 43f76c3 | 2026-12-11 |
-| G3 Arquitetura | PASS | arch_test exit 0 (OK) — b049f16 | 2026-12-11 |
+| G3 Arquitetura | PASS | arch_test exit 0 (OK) — 199102b | 2026-12-11 |
 | G4 Review | FAIL | CHANGES REQUESTED (revisão de 599820e): SKILL.md manda rodar o store com ! no Claude Code, que não tem TTY (major); ref não chega ao agente quando a pessoa roda no terminal dela; argparse ecoa o valor em flag desconhecida | 2026-12-11 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
