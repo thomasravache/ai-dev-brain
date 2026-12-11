@@ -301,6 +301,32 @@ class LooksSecretTest(StoreCase):
                                  "a mensagem não diz que há argumento não reconhecido")
 
 
+    def test_argparse_errors_never_echo_the_argv(self):
+        """SPEC-0116:UT-04 (nenhum erro do argparse repete texto do argv: exit 2, valor ausente da saída)"""
+        # SPEC-0116:UT-04
+        secret = "Zp4" + "mK8v" + "Lq2x"
+        cases = {
+            "--prompt=valor": ["store", "--title", "Sistema X", "--prompt=" + secret],
+            "prefixo de --generate": ["store", "--title", "Sistema X", "--gen=" + secret],
+            "opção ambígua": ["store", "--u=" + secret, "--title", "Sistema X", "--prompt"],
+            "valor como subcomando": [secret],
+            "--length não numérico": ["store", "--title", "Sistema X", "--generate", "--length=" + secret],
+        }
+        for name, argv in cases.items():
+            with self.subTest(caso=name):
+                fake = mock.Mock(return_value=subprocess.CompletedProcess([], 0))
+                with mock.patch.object(self.module.os, "isatty", side_effect=tty()), \
+                        mock.patch.object(self.module, "run_adapter", fake), \
+                        mock.patch.object(self.module.subprocess, "run", side_effect=AssertionError("processo")), \
+                        mock.patch.object(self.module.subprocess, "Popen", side_effect=AssertionError("processo")):
+                    code, out, err = call_main(self.module, argv)
+                self.assertEqual(code, 2, out + err)
+                self.assertEqual(fake.call_args_list, [], "run_adapter chamado com argumento inválido")
+                self.assertNotIn(secret, out)
+                self.assertNotIn(secret, err)
+                self.assertTrue(err.strip(), "erro sem mensagem no stderr")
+
+
 # ---------------------------------------------------------------- UT-05
 
 class StoreProcessTest(StoreCase):
