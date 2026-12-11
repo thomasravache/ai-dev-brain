@@ -4,7 +4,7 @@ title: "neutrino-vault: store guarda credencial pelo prompt do gerenciador"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-01
 parent: SPEC-0114
 depends_on: [SPEC-0115]
