@@ -5,6 +5,8 @@
                                   [--clip-seconds N] [--force] [--json]
     python3 scripts/vault.py config [--json]
     python3 scripts/vault.py doctor [--json]
+    python3 scripts/vault.py store --title TITULO [--group GRUPO] [--username U] [--url URL] [--notes TEXTO]
+                                   (--prompt | --generate [--length N]) [--json]
 
 A configuração é local, por máquina: $VAULT_CONFIG_HOME/config.yml ou, sem a variável,
 ~/.config/neutrino-vault/config.yml (references/config.md). Ela guarda só caminhos, nomes e números, nunca o valor
@@ -14,7 +16,8 @@ Cada gerenciador entra por um adaptador declarado em ADAPTERS (references/adapte
 operações permitidas. `run_adapter` é a única função que roda processo externo, sempre com lista de argumentos e
 sem shell. O valor de um segredo nunca passa pelo script: quem digita é a pessoa, no prompt do próprio gerenciador.
 
-Exit: 0 ok; 1 doctor com ERRO; 2 erro de uso ou de configuração; 3 sem configuração.
+Exit: 0 ok; 1 doctor com ERRO ou gerenciador que não guardou; 2 erro de uso ou de configuração; 3 sem configuração
+ou store fora de um terminal interativo.
 Só biblioteca padrão, sem rede, Python 3.9+, arquivo único (o parser YAML mínimo é copiado das skills irmãs, não
 importado: ADR-0010).
 """
@@ -22,12 +25,13 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-VAULT_VERSION = "2026.12.1"
+VAULT_VERSION = "2026.12.2"
 
 CONFIG_DIR = "neutrino-vault"
 CONFIG_FILE = "config.yml"
@@ -55,6 +59,31 @@ ADAPTERS = {
         "operations": {"version": "--version", "add": "add", "clip": "clip", "search": "search"},
     },
 }
+
+# store (SPEC-0116)
+TITLE_MAX = 100
+GROUP_MAX = 200
+FIELD_MAX = 500
+LENGTH_DEFAULT = 24
+LENGTH_RANGE = (8, 128)
+GENERATE_FLAGS = ("-l", "-U", "-n", "-s")
+STORE_FIELDS = ("title", "group", "username", "url", "notes")
+NO_TTY = "store precisa de um terminal interativo: o gerenciador pede a senha mestra e o valor lá. Rode:"
+SECRET_FIELD = "isso parece um segredo em --{field}: o valor vai só no prompt do gerenciador (--prompt)"
+MANAGER_FAILED = ("o gerenciador não guardou a entrada (exit {code}): confira a senha mestra, se a entrada já existe e "
+                  "se o grupo existe (crie o grupo no app). A mensagem dele está acima.")
+
+# Detector de segredo: TOKEN_RE_SECRET, SECRET_LABEL_RE, SECRET_PIN_RE, SECRET_PLACEHOLDER_RE e SECRET_MIN copiados de
+# skills/photon-brain/scripts/brain.py (SPEC-0050, SPEC-0112), sem import entre skills (ADR-0028, regra 6). Mude lá e
+# aqui juntos.
+TOKEN_RE_SECRET = re.compile(r"(?<![\w-])(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}"
+                             r"|xox[abpr]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,})(?![\w-])")
+SECRET_LABEL_RE = re.compile(r"(?i)(?<![\w-])(?:senha|password|passwd|pwd|pin|token|api[ _-]?key|secret|segredo)"
+                             r"(?![\w-])(?:[ \t]+[^\W\d_][\w'-]*){0,3}?[*_]*[ \t]*[:=][*_]*[ \t]*(\S*)")
+SECRET_PIN_RE = re.compile(r"(?i)(?<![\w-])pin(?![\w-])[*_]*[ \t]+[*_]*(\d{4,8})(?![\w-])")  # "PIN 1234", sem ":"
+SECRET_PLACEHOLDER_RE = re.compile(r"(?i)^(?:\*+|<.*|\$\{.*|\{\{.*|x{3,}\W*|\.{3,}|…|true|false|null|none|yes|no)$")
+SECRET_MIN = 4
+PEM_BEGIN = "-----BEGIN"  # bloco PEM (chave privada, certificado): nunca vai em campo de texto
 
 KEY_RE = re.compile(r"^([^\s'\"#{}\[\],:][^:]*?)\s*:(?:\s+(.*))?$")
 NEEDS_QUOTES_RE = re.compile(r":\s|:$|\s#|^[\[\]{}&*!|>'\"%@`,#?:-]|^\s|\s$|\"|\\")
@@ -366,6 +395,124 @@ def cmd_doctor(args) -> int:
     return 1 if any(lvl == "ERRO" for lvl, _, _ in findings) else 0
 
 
+# ---------------------------------------------------------------- store (SPEC-0116)
+
+def looks_secret(text) -> bool:
+    """Texto com cara de segredo: token de provedor conhecido, valor rotulado (senha:, token=, ...), PIN ou bloco
+    PEM. Marcadores (***, <...>, ${...}, xxx) não contam."""
+    text = text or ""
+    if PEM_BEGIN in text or TOKEN_RE_SECRET.search(text):
+        return True
+    for regex in (SECRET_LABEL_RE, SECRET_PIN_RE):
+        for match in regex.finditer(text):
+            value = match.group(1).strip("\"'`")
+            if len(value) >= SECRET_MIN and not SECRET_PLACEHOLDER_RE.match(value):
+                return True
+    return False
+
+
+def has_control(text, allowed="") -> bool:
+    return any((ord(char) < 32 or ord(char) == 127) and char not in allowed for char in text)
+
+
+def check_name(value, what, limit=TITLE_MAX):
+    """Título ou segmento de grupo: 1..limit caracteres, sem "/", sem controle, sem espaço nas pontas. A mensagem
+    nunca repete o valor."""
+    if not 1 <= len(value) <= limit:
+        raise VaultError(f"{what} precisa ter de 1 a {limit} caracteres")
+    if "/" in value:
+        raise VaultError(f"{what} não pode ter /")
+    if has_control(value):
+        raise VaultError(f"{what} não pode ter caractere de controle")
+    if value != value.strip():
+        raise VaultError(f"{what} não pode ter espaço nas pontas")
+
+
+def check_store(args) -> int:
+    """Valida os campos do store (exit 2, nada roda) e devolve o tamanho do valor gerado."""
+    for field in STORE_FIELDS:
+        value = getattr(args, field)
+        if value is not None and looks_secret(value):
+            raise VaultError(SECRET_FIELD.format(field=field))
+    check_name(args.title, "--title")
+    if args.group is not None:
+        if not 1 <= len(args.group) <= GROUP_MAX:
+            raise VaultError(f"--group precisa ter de 1 a {GROUP_MAX} caracteres")
+        for segment in args.group.split("/"):
+            check_name(segment, "cada segmento de --group")
+    for field in ("username", "url", "notes"):
+        value = getattr(args, field)
+        if value is None:
+            continue
+        if len(value) > FIELD_MAX:
+            raise VaultError(f"--{field} passa de {FIELD_MAX} caracteres")
+        if field != "notes" and ("\n" in value or "\r" in value):
+            raise VaultError(f"--{field} não aceita quebra de linha")
+    if args.length is not None and not args.generate:
+        raise VaultError("--length só vale com --generate")
+    length = LENGTH_DEFAULT if args.length is None else args.length
+    if not LENGTH_RANGE[0] <= length <= LENGTH_RANGE[1]:
+        raise VaultError(f"--length fora de {LENGTH_RANGE[0]}..{LENGTH_RANGE[1]}")
+    return length
+
+
+def entry_path(group, title) -> str:
+    """Caminho da entrada no banco: "GRUPO/TITULO" ou, sem grupo (a raiz), só "TITULO"."""
+    return f"{group}/{title}" if group else title
+
+
+def store_argv(config, args, length=LENGTH_DEFAULT) -> list:
+    """Argumentos do `add`, na ordem do contrato:
+    [-k KEY_FILE] [-u U] [--url URL] [--notes TEXTO] (-p | -g -L N -l -U -n -s) DATABASE ENTRADA."""
+    argv = ["-k", config["key_file"]] if config.get("key_file") else []
+    for option, value in (("-u", args.username), ("--url", args.url), ("--notes", args.notes)):
+        if value is not None:
+            argv += [option, value]
+    argv += ["-g", "-L", str(length), *GENERATE_FLAGS] if args.generate else ["-p"]
+    return argv + [config["database"], entry_path(args.group, args.title)]
+
+
+def store_command(args) -> str:
+    """Linha de comando do store para a pessoa rodar no terminal dela, com cada argumento citado."""
+    argv = [sys.executable, str(Path(__file__).resolve()), "store", f"--title={args.title}"]
+    for field in ("group", "username", "url", "notes"):
+        value = getattr(args, field)
+        if value is not None:
+            argv.append(f"--{field}={value}")
+    if args.generate:
+        argv += ["--generate"] + ([f"--length={args.length}"] if args.length is not None else [])
+    else:
+        argv.append("--prompt")
+    if args.json:
+        argv.append("--json")
+    return " ".join(shlex.quote(arg) for arg in argv)
+
+
+def cmd_store(args) -> int:
+    length = check_store(args)
+    config = load_config()
+    if not (os.isatty(0) and os.isatty(1)):
+        print(NO_TTY, file=sys.stderr)
+        emit(store_command(args))
+        return 3
+    manager = config["manager"]
+    try:
+        result = run_adapter(manager, "add", store_argv(config, args, length), interactive=True)
+    except OSError as error:
+        raise VaultError(f"o gerenciador não rodou ({type(error).__name__})", 1) from None
+    if result.returncode != 0:
+        print(MANAGER_FAILED.format(code=result.returncode), file=sys.stderr)
+        return 1
+    entry = entry_path(args.group, args.title)
+    ref = f"{ADAPTERS[manager]['scheme']}://{entry}"
+    if args.json:
+        emit(json.dumps({"ref": ref, "entry": entry, "manager": manager, "generated": bool(args.generate)},
+                        ensure_ascii=False))
+    else:
+        emit(f"ref: {ref}")
+    return 0
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="vault.py", description="neutrino-vault: cofre de credenciais.")
     sub = parser.add_subparsers(dest="command")
@@ -380,10 +527,22 @@ def build_parser():
     for name, text in (("config", "mostra a configuração efetiva"), ("doctor", "diz o que está configurado")):
         command = sub.add_parser(name, help=text)
         command.add_argument("--json", action="store_true")
+    store = sub.add_parser("store", help="guarda uma credencial: o valor é digitado ou gerado no gerenciador")
+    store.add_argument("--title", required=True)
+    store.add_argument("--group")
+    store.add_argument("--username")
+    store.add_argument("--url")
+    store.add_argument("--notes")
+    mode = store.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--prompt", action="store_true", help="a pessoa digita o valor no prompt do gerenciador")
+    mode.add_argument("--generate", action="store_true", help="o gerenciador gera o valor")
+    store.add_argument("--length", type=int, help=f"tamanho do valor gerado ({LENGTH_RANGE[0]}..{LENGTH_RANGE[1]}, "
+                                                  f"padrão {LENGTH_DEFAULT})")
+    store.add_argument("--json", action="store_true")
     return parser
 
 
-COMMANDS = {"init": cmd_init, "config": cmd_config, "doctor": cmd_doctor}
+COMMANDS = {"init": cmd_init, "config": cmd_config, "doctor": cmd_doctor, "store": cmd_store}
 
 
 def main(argv=None) -> int:
