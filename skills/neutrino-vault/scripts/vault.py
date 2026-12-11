@@ -70,6 +70,7 @@ GENERATE_FLAGS = ("-l", "-U", "-n", "-s")
 STORE_FIELDS = ("title", "group", "username", "url", "notes")
 NO_TTY = "store precisa de um terminal interativo: o gerenciador pede a senha mestra e o valor lá. Rode:"
 SECRET_FIELD = "isso parece um segredo em --{field}: o valor vai só no prompt do gerenciador (--prompt)"
+UNRECOGNIZED = "argumento não reconhecido: os argumentos não são repetidos por segurança"
 MANAGER_FAILED = ("o gerenciador não guardou a entrada (exit {code}): confira a senha mestra, se a entrada já existe e "
                   "se o grupo existe (crie o grupo no app). A mensagem dele está acima.")
 
@@ -513,8 +514,19 @@ def cmd_store(args) -> int:
     return 0
 
 
+class Parser(argparse.ArgumentParser):
+    """argparse que não repete argumento não reconhecido: um erro de digitação (--pasword=<valor>) ou um valor solto
+    vazaria o segredo na mensagem de erro (SPEC-0116). Os outros erros seguem o argparse."""
+
+    def error(self, message):
+        if message.startswith("unrecognized arguments"):
+            self.print_usage(sys.stderr)
+            self.exit(2, f"{self.prog}: {UNRECOGNIZED}\n")
+        super().error(message)
+
+
 def build_parser():
-    parser = argparse.ArgumentParser(prog="vault.py", description="neutrino-vault: cofre de credenciais.")
+    parser = Parser(prog="vault.py", description="neutrino-vault: cofre de credenciais.")
     sub = parser.add_subparsers(dest="command")
     init = sub.add_parser("init", help="grava a configuração local desta máquina")
     init.add_argument("--manager", required=True)

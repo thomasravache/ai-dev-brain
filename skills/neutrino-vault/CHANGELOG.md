@@ -15,6 +15,7 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`).
 - Comando `store --title T [--group G] [--username U] [--url URL] [--notes N] (--prompt | --generate [--length N]) [--json]`: guarda uma credencial pelo `keepassxc-cli add`, com o valor digitado no prompt do gerenciador (`-p`) ou gerado por ele (`-g`); só roda num terminal interativo (sem ele, sai com 3 e imprime a linha de comando) e devolve a referência `keepass://GRUPO/TITULO` (SPEC-0116, ADR-0028).
 - Detector de segredo `looks_secret` (expressões copiadas da photon-brain, mais blocos PEM): campo do `store` com cara de segredo sai com 2 sem repetir o valor (SPEC-0116).
 - `SKILL.md` com o fluxo de guardar e `references/adapters.md` com o mapeamento do `add` às opções do `keepassxc-cli` 2.7 (SPEC-0116).
+- Argumento não reconhecido (opção com erro de digitação ou valor solto) sai com 2 sem repetir o argumento na mensagem, para um segredo digitado por engano não vazar (SPEC-0116).
 
 ## [2026.12.1] - 2026-12-03
 
