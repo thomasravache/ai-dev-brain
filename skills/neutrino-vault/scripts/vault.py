@@ -70,7 +70,8 @@ GENERATE_FLAGS = ("-l", "-U", "-n", "-s")
 STORE_FIELDS = ("title", "group", "username", "url", "notes")
 NO_TTY = "store precisa de um terminal interativo: o gerenciador pede a senha mestra e o valor lá. Rode:"
 SECRET_FIELD = "isso parece um segredo em --{field}: o valor vai só no prompt do gerenciador (--prompt)"
-UNRECOGNIZED = "argumento não reconhecido: os argumentos não são repetidos por segurança"
+BAD_ARGUMENTS = ("argumentos inválidos ou não reconhecidos: confira o uso acima; os valores não são repetidos "
+                 "por segurança")
 MANAGER_FAILED = ("o gerenciador não guardou a entrada (exit {code}): confira a senha mestra, se a entrada já existe e "
                   "se o grupo existe (crie o grupo no app). A mensagem dele está acima.")
 
@@ -515,14 +516,13 @@ def cmd_store(args) -> int:
 
 
 class Parser(argparse.ArgumentParser):
-    """argparse que não repete argumento não reconhecido: um erro de digitação (--pasword=<valor>) ou um valor solto
-    vazaria o segredo na mensagem de erro (SPEC-0116). Os outros erros seguem o argparse."""
+    """argparse cujos erros nunca repetem texto do argv: um erro de digitação (--pasword=<valor>), uma opção
+    abreviada ou um valor no lugar errado vazaria o segredo na mensagem (SPEC-0116). Todo erro de argumento vira o
+    uso do comando e uma mensagem fixa, exit 2, sem depender do texto do argparse."""
 
     def error(self, message):
-        if message.startswith("unrecognized arguments"):
-            self.print_usage(sys.stderr)
-            self.exit(2, f"{self.prog}: {UNRECOGNIZED}\n")
-        super().error(message)
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: {BAD_ARGUMENTS}\n")
 
 
 def build_parser():
