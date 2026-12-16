@@ -7,6 +7,8 @@
     python3 scripts/vault.py doctor [--json]
     python3 scripts/vault.py store --title TITULO [--group GRUPO] [--username U] [--url URL] [--notes TEXTO]
                                    (--prompt | --generate [--length N]) [--json]
+    python3 scripts/vault.py copy ENTRADA|REF [--attribute password|username|url|totp] [--seconds N] [--json]
+    python3 scripts/vault.py find TERMO [--json]
 
 A configuração é local, por máquina: $VAULT_CONFIG_HOME/config.yml ou, sem a variável,
 ~/.config/neutrino-vault/config.yml (references/config.md). Ela guarda só caminhos, nomes e números, nunca o valor
@@ -16,8 +18,8 @@ Cada gerenciador entra por um adaptador declarado em ADAPTERS (references/adapte
 operações permitidas. `run_adapter` é a única função que roda processo externo, sempre com lista de argumentos e
 sem shell. O valor de um segredo nunca passa pelo script: quem digita é a pessoa, no prompt do próprio gerenciador.
 
-Exit: 0 ok; 1 doctor com ERRO ou gerenciador que não guardou; 2 erro de uso ou de configuração; 3 sem configuração
-ou store fora de um terminal interativo.
+Exit: 0 ok; 1 doctor com ERRO ou gerenciador que não guardou, não copiou ou não achou; 2 erro de uso ou de
+configuração; 3 sem configuração ou store, copy e find fora de um terminal interativo.
 Só biblioteca padrão, sem rede, Python 3.9+, arquivo único (o parser YAML mínimo é copiado das skills irmãs, não
 importado: ADR-0010).
 """
@@ -31,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VAULT_VERSION = "2026.12.2"
+VAULT_VERSION = "2026.12.3"
 
 CONFIG_DIR = "neutrino-vault"
 CONFIG_FILE = "config.yml"
@@ -74,6 +76,16 @@ BAD_ARGUMENTS = ("argumentos inválidos ou não reconhecidos: confira o uso acim
                  "por segurança")
 MANAGER_FAILED = ("o gerenciador não guardou a entrada (exit {code}): confira a senha mestra, se a entrada já existe e "
                   "se o grupo existe (crie o grupo no app). A mensagem dele está acima.")
+
+# copy e find (SPEC-0117)
+ATTRIBUTES = ("password", "username", "url", "totp")
+TERM_MAX = 100
+REF_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://(.*)$", re.DOTALL)
+NEEDS_TERMINAL = "{command} precisa de um terminal interativo: o gerenciador pede a senha mestra lá. Rode:"
+COPY_FAILED = ("o gerenciador não copiou (exit {code}): confira a senha mestra e o caminho da entrada (use vault.py "
+               "find). A mensagem dele está acima.")
+FIND_FAILED = ("nenhuma entrada para \"{term}\", ou a senha mestra não confere. A mensagem do gerenciador está "
+               "acima.")
 
 # Detector de segredo: TOKEN_RE_SECRET, SECRET_LABEL_RE, SECRET_PIN_RE, SECRET_PLACEHOLDER_RE e SECRET_MIN copiados de
 # skills/photon-brain/scripts/brain.py (SPEC-0050, SPEC-0112), sem import entre skills (ADR-0028, regra 6). Mude lá e
@@ -272,12 +284,13 @@ def configured_cli():
 
 # ---------------------------------------------------------------- execução do adaptador
 
-def run_adapter(adapter, operation, args, interactive, cli=None):
+def run_adapter(adapter, operation, args, interactive, cli=None, capture_stdout=False):
     """Única função que roda processo externo: [cli, subcomando, *args], sempre lista e sem shell.
 
-    Interativo herda stdin, stdout e stderr do terminal (a pessoa digita no prompt do gerenciador). Não interativo
-    captura a saída, com timeout de 10 s; só a operação `version` roda assim. Adaptador ou operação fora da tabela
-    é VaultError antes de qualquer processo."""
+    Interativo herda stdin, stdout e stderr do terminal (a pessoa digita no prompt do gerenciador); com
+    `capture_stdout` só o stdout vem por pipe, como texto (o `find` filtra os caminhos), e stdin e stderr continuam
+    com o terminal. Não interativo captura a saída, com timeout de 10 s; só a operação `version` roda assim.
+    Adaptador ou operação fora da tabela é VaultError antes de qualquer processo."""
     if adapter not in ADAPTERS:
         raise VaultError(f"gerenciador sem adaptador: {adapter} (existem: {', '.join(sorted(ADAPTERS))})")
     operations = ADAPTERS[adapter]["operations"]
@@ -289,6 +302,8 @@ def run_adapter(adapter, operation, args, interactive, cli=None):
     if not executable:
         raise VaultError(f"{ADAPTERS[adapter]['binary']} não encontrado", 1)
     argv = [str(executable), operations[operation], *[str(arg) for arg in args]]
+    if interactive and capture_stdout:
+        return subprocess.run(argv, stdout=subprocess.PIPE, text=True, check=False)
     if interactive:
         return subprocess.run(argv, check=False)
     return subprocess.run(argv, capture_output=True, text=True, timeout=VERSION_TIMEOUT, check=False)
@@ -474,9 +489,16 @@ def store_argv(config, args, length=LENGTH_DEFAULT) -> list:
     return argv + [config["database"], entry_path(args.group, args.title)]
 
 
+def command_line(argv) -> str:
+    """Linha de comando do vault.py (interpretador e caminho absolutos) para a pessoa rodar no terminal dela, com
+    cada argumento citado (shlex.quote)."""
+    full = [sys.executable, str(Path(__file__).resolve()), *argv]
+    return " ".join(shlex.quote(str(arg)) for arg in full)
+
+
 def store_command(args) -> str:
     """Linha de comando do store para a pessoa rodar no terminal dela, com cada argumento citado."""
-    argv = [sys.executable, str(Path(__file__).resolve()), "store", f"--title={args.title}"]
+    argv = ["store", f"--title={args.title}"]
     for field in ("group", "username", "url", "notes"):
         value = getattr(args, field)
         if value is not None:
@@ -487,7 +509,7 @@ def store_command(args) -> str:
         argv.append("--prompt")
     if args.json:
         argv.append("--json")
-    return " ".join(shlex.quote(arg) for arg in argv)
+    return command_line(argv)
 
 
 def cmd_store(args) -> int:
@@ -512,6 +534,95 @@ def cmd_store(args) -> int:
                         ensure_ascii=False))
     else:
         emit(f"ref: {ref}")
+    return 0
+
+
+# ---------------------------------------------------------------- copy e find (SPEC-0117)
+
+def has_terminal() -> bool:
+    return os.isatty(0) and os.isatty(1)
+
+
+def no_terminal(command, argv) -> int:
+    """Sem TTY: orientação no stderr, a linha de comando no stdout, exit 3; nada roda."""
+    print(NEEDS_TERMINAL.format(command=command), file=sys.stderr)
+    emit(command_line([command, *argv]))
+    return 3
+
+
+def parse_ref(text, scheme) -> str:
+    """ENTRADA de "GRUPO/TITULO", "TITULO" ou "<esquema>://GRUPO/TITULO"; esquema diferente do adaptador
+    configurado é VaultError (exit 2)."""
+    match = REF_RE.match(text)
+    entry = text
+    if match:
+        if match.group(1).lower() != scheme:
+            raise VaultError(f"referência de outro gerenciador: {match.group(1)} (configurado: {scheme})")
+        entry = match.group(2)
+    if not entry.strip("/") or has_control(entry):
+        raise VaultError("entrada inválida: use GRUPO/TITULO, TITULO ou a referência devolvida pelo store")
+    return entry
+
+
+def copy_argv(config, attribute, entry, seconds) -> list:
+    """Argumentos do `clip`: [-k KEY_FILE] -a ATRIBUTO DATABASE ENTRADA SEGUNDOS."""
+    argv = ["-k", config["key_file"]] if config.get("key_file") else []
+    return argv + ["-a", attribute, config["database"], entry, str(seconds)]
+
+
+def cmd_copy(args) -> int:
+    if args.seconds is not None and not CLIP_RANGE[0] <= args.seconds <= CLIP_RANGE[1]:
+        raise VaultError(f"--seconds fora de {CLIP_RANGE[0]}..{CLIP_RANGE[1]}")
+    config = load_config()
+    manager = config["manager"]
+    entry = parse_ref(args.entry, ADAPTERS[manager]["scheme"])
+    seconds = config["clip_seconds"] if args.seconds is None else args.seconds
+    if not has_terminal():
+        argv = [f"--attribute={args.attribute}"]
+        argv += [f"--seconds={args.seconds}"] if args.seconds is not None else []
+        argv += ["--json"] if args.json else []
+        return no_terminal("copy", [*argv, "--", args.entry])
+    try:
+        result = run_adapter(manager, "clip", copy_argv(config, args.attribute, entry, seconds), interactive=True)
+    except OSError as error:
+        raise VaultError(f"o gerenciador não rodou ({type(error).__name__})", 1) from None
+    if result.returncode != 0:
+        print(COPY_FAILED.format(code=result.returncode), file=sys.stderr)
+        return 1
+    if args.json:
+        emit(json.dumps({"copied": args.attribute, "entry": entry, "seconds": seconds}, ensure_ascii=False))
+    else:
+        emit(f"copiado: {args.attribute} de {entry} (a área de transferência limpa em {seconds} s)")
+    return 0
+
+
+def entry_paths(text) -> list:
+    """Só as linhas que começam com "/" (caminhos de entrada); qualquer outra linha da CLI é descartada."""
+    return [line.rstrip("\r") for line in (text or "").splitlines() if line.startswith("/")]
+
+
+def cmd_find(args) -> int:
+    if not 1 <= len(args.term) <= TERM_MAX or has_control(args.term):
+        raise VaultError(f"o termo precisa ter de 1 a {TERM_MAX} caracteres, sem caractere de controle")
+    config = load_config()
+    if not has_terminal():
+        return no_terminal("find", [*(["--json"] if args.json else []), "--", args.term])
+    argv = ["-k", config["key_file"]] if config.get("key_file") else []
+    try:
+        result = run_adapter(config["manager"], "search", [*argv, config["database"], args.term], interactive=True,
+                             capture_stdout=True)
+    except OSError as error:
+        raise VaultError(f"o gerenciador não rodou ({type(error).__name__})", 1) from None
+    if result.returncode != 0:
+        print(FIND_FAILED.format(term=args.term), file=sys.stderr)
+        return 1
+    stdout = result.stdout.decode("utf-8", "replace") if isinstance(result.stdout, bytes) else result.stdout
+    paths = entry_paths(stdout)
+    if args.json:
+        emit(json.dumps({"entries": paths}, ensure_ascii=False))
+    else:
+        for path in paths:
+            emit(path)
     return 0
 
 
@@ -551,10 +662,20 @@ def build_parser():
     store.add_argument("--length", type=int, help=f"tamanho do valor gerado ({LENGTH_RANGE[0]}..{LENGTH_RANGE[1]}, "
                                                   f"padrão {LENGTH_DEFAULT})")
     store.add_argument("--json", action="store_true")
+    copy = sub.add_parser("copy", help="copia um atributo da entrada para a área de transferência, pelo gerenciador")
+    copy.add_argument("entry", help="GRUPO/TITULO, TITULO ou a referência keepass://GRUPO/TITULO")
+    copy.add_argument("--attribute", choices=ATTRIBUTES, default="password")
+    copy.add_argument("--seconds", type=int, help=f"tempo até limpar ({CLIP_RANGE[0]}..{CLIP_RANGE[1]}; padrão: "
+                                                  "clip_seconds da configuração)")
+    copy.add_argument("--json", action="store_true")
+    find = sub.add_parser("find", help="acha entradas: mostra só os caminhos")
+    find.add_argument("term")
+    find.add_argument("--json", action="store_true")
     return parser
 
 
-COMMANDS = {"init": cmd_init, "config": cmd_config, "doctor": cmd_doctor, "store": cmd_store}
+COMMANDS = {"init": cmd_init, "config": cmd_config, "doctor": cmd_doctor, "store": cmd_store, "copy": cmd_copy,
+            "find": cmd_find}
 
 
 def main(argv=None) -> int:
