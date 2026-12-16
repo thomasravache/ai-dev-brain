@@ -44,7 +44,7 @@ Perfil: **minimo**
 | 5 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ⛔ aguarda implementação de SPEC-0117 | saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113 |
 | 6 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo |
 | 7 | SPEC-0085 | boson-atlas: guardar o que o agente descobre (notas propostas e confirmadas) e cobertura do atlas | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo |
-| 8 | SPEC-0119 | neutrino-vault: store recusa título e grupo que começam com hífen | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0117; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085 |
+| 8 | SPEC-0119 | neutrino-vault: store, copy e find recusam nome e termo que começam com hífen | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085 |
 | 9 | SPEC-0120 | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0117, SPEC-0028; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0119 |
 
 ## Épicos
@@ -95,7 +95,7 @@ flowchart LR
     S0116["SPEC-0116<br/>neutrino-vault: store guarda credencial…"]:::implemented
     S0117["SPEC-0117<br/>neutrino-vault: copy e find, recuperar …"]:::inprogress
     S0118["SPEC-0118<br/>neutrino-vault: fluxo do agente e refer…"]:::approved
-    S0119["SPEC-0119<br/>neutrino-vault: store recusa título e g…"]:::proposed
+    S0119["SPEC-0119<br/>neutrino-vault: store, copy e find recu…"]:::proposed
   end
   S0023 --> S0028
   S0070 --> S0071
@@ -111,6 +111,7 @@ flowchart LR
   S0116 --> S0117
   S0117 --> S0118
   S0116 --> S0119
+  S0117 --> S0119
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -239,7 +240,7 @@ flowchart LR
 | [SPEC-0116](SPEC-0116-neutrino-vault-store-guarda-credencial-pelo-prompt-do-gerenc.md) | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full | feature | implemented | 2026-12-01 | SPEC-0114 | SPEC-0115 | — |
 | [SPEC-0117](SPEC-0117-neutrino-vault-copy-e-find-recuperar-sem-mostrar.md) | neutrino-vault: copy e find, recuperar sem mostrar | full | feature | in-progress | 2026-12-01 | SPEC-0114 | SPEC-0116 | — |
 | [SPEC-0118](SPEC-0118-neutrino-vault-fluxo-do-agente-e-referencia-no-photon-brain.md) | neutrino-vault: fluxo do agente e referência no photon-brain | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0117 | — |
-| [SPEC-0119](SPEC-0119-neutrino-vault-store-recusa-titulo-e-grupo-que-comecam-com-h.md) | neutrino-vault: store recusa título e grupo que começam com hífen | lite | fix | proposed | 2026-12-11 | SPEC-0114 | SPEC-0116 | — |
+| [SPEC-0119](SPEC-0119-neutrino-vault-store-recusa-titulo-e-grupo-que-comecam-com-h.md) | neutrino-vault: store, copy e find recusam nome e termo que começam com hífen | lite | fix | proposed | 2026-12-11 | SPEC-0114 | SPEC-0116, SPEC-0117 | — |
 | [SPEC-0120](SPEC-0120-photon-brain-e-neutrino-vault-detector-de-segredo-pega-rotul.md) | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite | fix | proposed | 2026-12-11 | — | — | — |
 
 ## ADRs

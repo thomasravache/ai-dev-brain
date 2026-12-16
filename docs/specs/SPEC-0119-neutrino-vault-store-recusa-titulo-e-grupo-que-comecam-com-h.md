@@ -1,15 +1,15 @@
 ---
 id: SPEC-0119
-title: "neutrino-vault: store recusa título e grupo que começam com hífen"
+title: "neutrino-vault: store, copy e find recusam nome e termo que começam com hífen"
 tier: lite
 type: fix
 user_facing: false
 status: proposed
 created: 2026-12-11
 parent: SPEC-0114
-depends_on: [SPEC-0116]
+depends_on: [SPEC-0116, SPEC-0117]
 consumes_contract: []
-touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/tests/test_store.py, skills/neutrino-vault/CHANGELOG.md, .claude-plugin/plugin.json]
+touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/tests/test_store.py, skills/neutrino-vault/tests/test_copy_find.py, skills/neutrino-vault/CHANGELOG.md, .claude-plugin/plugin.json]
 adrs: []
 external: []
 size: S
@@ -17,7 +17,7 @@ approved_by:
 approved_at:
 ---
 
-# SPEC-0119 — neutrino-vault: store recusa título e grupo que começam com hífen
+# SPEC-0119 — neutrino-vault: store, copy e find recusam nome e termo que começam com hífen
 
 <!-- Tier lite: bug fix ou mudança pequena, um módulo, sem mudança de contrato público, tamanho S. type: fix | feature | refactor. user_facing: true se o defeito aparece numa jornada do usuário (o teste de regressão deveria ser E2E). Se qualquer condição falhar, use o tier full. Substitua todos os marcadores com chaves duplas. -->
 
@@ -27,26 +27,27 @@ O `vault.py store` (SPEC-0116) aceita um título ou um segmento de grupo que com
 - **Sem grupo:** a ENTRADA `-g` vai como argumento posicional depois do DATABASE. O `keepassxc-cli` a lê como opção e falha.
 - **O que a pessoa vê:** exit 1, com a orientação "confira a senha mestra, se a entrada já existe e se o grupo existe". Essa orientação é enganosa, porque o erro foi do nome.
 
-Achado 4 da revisão G4 da SPEC-0116.
+Achado 4 da revisão G4 da SPEC-0116. O mesmo vale para o `copy` e o `find` da SPEC-0117 (achado M2 da revisão G4 dela): `copy -- -t` monta `clip -a password DB -t 10`, e `find -- -q` monta `search DB -q`. Nenhum dos dois mostra valor; o efeito é falha ou um comportamento diferente do pedido.
 
-**Esperado:** o `store` recusa o nome antes de chamar o gerenciador, com exit 2 e uma mensagem que cita o campo.
+**Esperado:** `store`, `copy` e `find` recusam o nome ou o termo antes de chamar o gerenciador, com exit 2 e uma mensagem que cita o campo.
 
 ## 2. Causa Raiz
-`check_name` em `skills/neutrino-vault/scripts/vault.py` valida o tamanho, a `/`, os caracteres de controle e os espaços nas pontas, mas não valida o primeiro caractere. `store_argv` põe a ENTRADA como posicional, sem `--` antes.
+`check_name` em `skills/neutrino-vault/scripts/vault.py` valida o tamanho, a `/`, os caracteres de controle e os espaços nas pontas, mas não valida o primeiro caractere. `store_argv`, `copy_argv` e o argv do `search` põem a ENTRADA ou o TERMO como posicional, sem `--` antes.
 
 ## 3. Mudança Proposta
-- **O que muda:** a validação do título e de cada segmento de grupo passa a recusar `-` no começo, com exit 2 e uma mensagem que cita o campo. É uma regra nova na validação do contrato da SPEC-0116.
-- **O que NÃO muda:** o argv do `add`, que continua sem `--`, e os outros campos. Usuário, URL e notas vão como valor de opção e não são afetados.
+- **O que muda:** a validação do título e de cada segmento de grupo (`store`), da entrada e de cada segmento dela (`copy`, direta ou pela referência) e do termo (`find`) passa a recusar `-` no começo, com exit 2 e uma mensagem que cita o campo. É uma regra nova na validação dos contratos das SPEC-0116 e SPEC-0117.
+- **O que NÃO muda:** o argv do `add`, do `clip` e do `search`, que continuam sem `--`, e os outros campos. Usuário, URL e notas vão como valor de opção e não são afetados.
 
 **Padrão seguido:** `check_name` e as mensagens de exit 2 da SPEC-0116 (`skills/neutrino-vault/scripts/vault.py`).
 
 **Rollback:** reverter o commit.
 
-**Outras ocorrências:** nenhuma. O `copy` e o `find` da SPEC-0117 devem usar a mesma validação de nome quando chegarem.
+**Outras ocorrências:** nenhuma além das três cobertas aqui.
 
 ## 4. Plano de Testes (TDD)
 - Caracterização: N/A, porque a área já está coberta pelos testes da SPEC-0116.
 - **UT-01** — Dado `store --title=-g --prompt` ou `store --group=-x --title T --prompt`, quando o comando roda com TTY, então sai com 2, a mensagem cita o campo e o `run_adapter` não é chamado. Um título com hífen no meio, como `a-b`, continua aceito.
+- **UT-02** — Dado `copy -- -t`, `copy keepass://-t`, `copy G/-x` ou `find -- -q`, quando o comando roda com TTY, então sai com 2, a mensagem cita a entrada ou o termo e o `run_adapter` não é chamado. `copy a-b` e `find a-b` continuam aceitos.
 - Integração/E2E: N/A. O defeito está na validação, antes de qualquer processo externo, e o UT-01 o reproduz nesse nível.
 
 ## 5. Questões em Aberto
