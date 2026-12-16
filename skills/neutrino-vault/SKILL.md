@@ -78,7 +78,7 @@ Usuário, URL e notas vão em argumento para o `keepassxc-cli` (não são segred
 
 Quando a pessoa pede "me dá a senha do X", o agente nunca mostra nem lê o valor: o `vault.py copy` pede ao gerenciador que copie o atributo para a área de transferência, e o próprio gerenciador a limpa depois do tempo combinado.
 
-1. Identifique a entrada: `GRUPO/TITULO`, `TITULO` (na raiz) ou a referência `keepass://GRUPO/TITULO` guardada numa nota. Uma referência de outro esquema (ex.: `bitwarden://...`) sai com 2 (`referência de outro gerenciador: <esquema> (configurado: keepass)`). Sem certeza do caminho, use o `find` antes.
+1. Identifique a entrada pelo caminho completo, com o grupo: `GRUPO/TITULO` ou a referência `keepass://GRUPO/TITULO` guardada numa nota. Um `TITULO` sozinho, sem grupo, casa a primeira entrada com esse título em qualquer grupo (o `keepassxc-cli` procura primeiro no topo do banco e depois desce pelos grupos), então pode copiar a entrada errada quando há títulos repetidos. Na dúvida, ou com títulos repetidos, rode o `find` antes e use o caminho que ele devolver. Uma referência de outro esquema (ex.: `bitwarden://...`) sai com 2 (`referência de outro gerenciador: <esquema> (configurado: keepass)`).
 2. Escolha o atributo com `--attribute`: `password` (padrão), `username`, `url` ou `totp` (o código de seis dígitos do momento). Outro valor sai com 2.
 3. `--seconds N` (1..120) muda o tempo até a área de transferência ser limpa; sem ele vale o `clip_seconds` da configuração (padrão 10).
 4. O `copy` **só roda num terminal interativo**, porque o gerenciador pede a senha mestra lá. Sem terminal interativo, ele sai com 3 e imprime a linha completa: mostre essa linha e peça para a pessoa rodar num terminal à parte, fora do Claude Code.
