@@ -351,6 +351,24 @@ class CopyFindDocsTest(unittest.TestCase):
         self.assertRegex(lower, r"nenhum comando[^.\n]*mostra[^.\n]*valor|nunca mostra[^.\n]*valor",
                          "SKILL.md não diz que nenhum comando mostra valor")
 
+    def test_copy_section_says_a_bare_title_matches_any_group(self):
+        """SPEC-0117:UT-06 (TITULO sem grupo casa em qualquer grupo, não "na raiz"; caminho completo ou find)"""
+        # SPEC-0117:UT-06
+        text = self.read(SKILL_MD)
+        match = re.search(r"(?ms)^## Copiar uma credencial.*?(?=^## |\Z)", text)
+        self.assertIsNotNone(match, "SKILL.md sem a seção ## Copiar uma credencial")
+        section = match.group(0).lower()
+        self.assertNotRegex(section, r"\b(na|da|à|a) raiz\b",
+                            "o keepassxc-cli casa o título sem grupo em qualquer grupo, não só na raiz")
+        self.assertRegex(section, r"qualquer grupo|primeir[ao] (entrada|que)",
+                         "a seção não diz que o título sem grupo casa em qualquer grupo")
+        self.assertRegex(section, r"caminho completo|com o grupo|`grupo/titulo`",
+                         "a seção não orienta usar o caminho com o grupo")
+        self.assertRegex(section, r"(d[úu]vida|certeza|repetid|mesmo t[íi]tulo|amb[íi]gu)[^\n]*`?find`?"
+                                  r"|`?find`?[^\n]*(d[úu]vida|certeza|repetid|mesmo t[íi]tulo|amb[íi]gu)",
+                         "a seção não orienta usar o find quando houver dúvida ou títulos repetidos")
+
+
     def test_adapters_md_maps_clip_and_search(self):
         """SPEC-0117:UT-06 (references/adapters.md: clip → copy com -a, search → find)"""  # SPEC-0117:UT-06
         text = self.read(ADAPTERS_MD)
