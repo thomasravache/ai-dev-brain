@@ -136,6 +136,15 @@ class CopyArgvTest(CopyFindCase):
         argv, _ = self.only_call(calls, "clip")
         self.assertEqual(argv, ["-a", "url", str(self.database), "Sistema X", "10"])
 
+    def test_copy_keeps_the_leading_slash_of_a_find_path(self):
+        """SPEC-0117:UT-01 (caminho do find com "/" na frente vai intacto para o clip)"""  # SPEC-0117:UT-01
+        for entry in ("/Sistema X", "/Trabalho/Sistema X"):
+            with self.subTest(entrada=entry):
+                code, out, err, calls = self.run_main("copy", entry)
+                self.assertEqual(code, 0, out + err)
+                argv, _ = self.only_call(calls, "clip")
+                self.assertEqual(argv, ["-a", "password", str(self.database), entry, "10"])
+
 
 class CopyArgvWithConfigTest(CopyFindCase):
     key_file = True
@@ -367,6 +376,19 @@ class CopyFindDocsTest(unittest.TestCase):
         self.assertRegex(section, r"(d[úu]vida|certeza|repetid|mesmo t[íi]tulo|amb[íi]gu)[^\n]*`?find`?"
                                   r"|`?find`?[^\n]*(d[úu]vida|certeza|repetid|mesmo t[íi]tulo|amb[íi]gu)",
                          "a seção não orienta usar o find quando houver dúvida ou títulos repetidos")
+
+
+    def test_find_section_says_to_use_the_path_as_returned(self):
+        """SPEC-0117:UT-06 (find: usar o caminho como veio, com a "/"; nunca tirar a "/" do começo)"""
+        # SPEC-0117:UT-06
+        text = self.read(SKILL_MD)
+        match = re.search(r"(?ms)^## Achar uma entrada.*?(?=^## |\Z)", text)
+        self.assertIsNotNone(match, "SKILL.md sem a seção ## Achar uma entrada")
+        section = match.group(0).lower()
+        self.assertNotRegex(section, r"sem a .?/.? do come[çc]o|tir(e|ar|ando) a .?/.?",
+                            "sem a / o keepassxc-cli casa o título em qualquer grupo")
+        self.assertRegex(section, r"como (o `?find`?|ele) (o )?devolveu|exatamente como|com a .?/.?",
+                         "a seção não diz para usar o caminho exatamente como o find devolveu")
 
 
     def test_adapters_md_maps_clip_and_search(self):
