@@ -10,7 +10,7 @@ parent: SPEC-0114
 depends_on: [SPEC-0116]
 consumes_contract: []
 contract_version: 1
-touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/SKILL.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/tests/test_copy_find.py, skills/neutrino-vault/tests/test_copy_find_cli.py, skills/neutrino-vault/tests/fakes.py, .claude-plugin/plugin.json]
+touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/SKILL.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/tests/test_copy_find.py, skills/neutrino-vault/tests/test_copy_find_cli.py, skills/neutrino-vault/tests/fakes.py, .claude-plugin/plugin.json, README.md]
 adrs: [ADR-0028]
 external: []
 size: S
@@ -247,3 +247,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0117`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (sem mudança de contrato) | 2026-12-16 | `touches` passa a incluir `README.md` | A linha da `neutrino-vault` no README dizia que copiar chegaria nesta spec; documentação raiz do G7 | Nenhuma | thomas (2026-12-16, no chat) |
