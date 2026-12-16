@@ -12,6 +12,8 @@ Para o `store` (SPEC-0116):
 - `make_store_cli(folder)` grava em `folder` outro `keepassxc-cli` falso, que acrescenta a
   `<folder>/keepassxc-cli.calls.jsonl` uma linha JSON {"argv": [...], "stdin_tty": os.isatty(0)} e sai com o código
   da variável de ambiente `FAKE_KEEPASSXC_EXIT` (padrão 0). `recorded_calls(folder)` devolve essas linhas.
+- Fora do `--version`, essa CLI imprime no stdout o texto de `FAKE_KEEPASSXC_STDOUT` (vazio por padrão): é a saída
+  do `search` que o teste configura (SPEC-0117).
 - `run_in_pty(argv, env, cwd, timeout)` roda um processo dentro de um pseudo-terminal (`pty.fork`, só POSIX) e
   devolve (exit, saída do terminal).
 """
@@ -69,6 +71,7 @@ def path_with(*folders):
 
 CALLS_LOG = CLI_NAME + ".calls.jsonl"
 EXIT_ENV = "FAKE_KEEPASSXC_EXIT"
+STDOUT_ENV = "FAKE_KEEPASSXC_STDOUT"  # texto que a CLI falsa imprime no stdout (o `search` da SPEC-0117)
 
 _STORE_TEMPLATE = '''#!{python}
 import json
@@ -79,6 +82,9 @@ with open({log!r}, "a", encoding="utf-8") as stream:
     stream.write(json.dumps({{"argv": sys.argv[1:], "stdin_tty": os.isatty(0)}}) + "\\n")
 if sys.argv[1:2] == ["--version"]:
     print("2.7.11")
+else:
+    sys.stdout.write(os.environ.get({stdout_env!r}, ""))
+    sys.stdout.flush()
 sys.exit(int(os.environ.get({exit_env!r}, "0") or "0"))
 '''
 
@@ -88,7 +94,8 @@ def make_store_cli(folder, name=CLI_NAME):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / name
-    path.write_text(_STORE_TEMPLATE.format(python=sys.executable, log=str(folder / CALLS_LOG), exit_env=EXIT_ENV),
+    path.write_text(_STORE_TEMPLATE.format(python=sys.executable, log=str(folder / CALLS_LOG), exit_env=EXIT_ENV,
+                                          stdout_env=STDOUT_ENV),
                     encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
