@@ -190,7 +190,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — db0be7a (árvore suja) | 2026-12-01 |
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=32)) — 99a2a06 | 2026-12-16 |
-| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 7005b82 | 2026-12-16 |
+| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 696b08f | 2026-12-16 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 926c8d7 | 2026-12-16 |
 | G4 Review | FAIL | CHANGES REQUESTED (revisão de fc817dc): SKILL.md diz que TITULO sem grupo pega a entrada da raiz, mas o keepassxc-cli casa o título em qualquer grupo e pode copiar a credencial errada (M1); M2 vai para a SPEC-0119 | 2026-12-16 |
 | G5 Integração & CI | PENDING | | |
