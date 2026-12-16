@@ -16,7 +16,7 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`).
 - Comando `find TERMO [--json]`: acha entradas pelo `keepassxc-cli search` e imprime só os caminhos (as linhas que começam com `/`); qualquer outra linha da CLI é descartada (SPEC-0117).
 - `copy` e `find` só rodam num terminal interativo: sem ele, saem com 3 e imprimem a linha de comando para a pessoa rodar num terminal à parte (SPEC-0117).
 - `run_adapter` ganha `capture_stdout`: só o stdout vem por pipe, e stdin e stderr continuam com o terminal (SPEC-0117).
-- `SKILL.md` com os fluxos de copiar e achar (o `copy` com um título sem grupo casa a primeira entrada com esse título em qualquer grupo: prefira `GRUPO/TITULO` ou rode o `find` antes), e `references/adapters.md` com o mapeamento de `clip` e `search` (SPEC-0117).
+- `SKILL.md` com os fluxos de copiar e achar (o `copy` com um título sem grupo casa a primeira entrada com esse título em qualquer grupo: prefira `GRUPO/TITULO` ou rode o `find` antes e use o caminho exatamente como ele devolveu, com a `/` do começo), e `references/adapters.md` com o mapeamento de `clip` e `search` (SPEC-0117).
 
 ## [2026.12.2] - 2026-12-11
 

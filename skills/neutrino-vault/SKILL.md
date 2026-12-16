@@ -88,4 +88,4 @@ Quando a pessoa pede "me dá a senha do X", o agente nunca mostra nem lê o valo
 
 `vault.py find TERMO` (1..100 caracteres, sem caractere de controle) procura no cofre pelo `search` do gerenciador e imprime só os caminhos das entradas, um por linha (`/Trabalho/Sistema X`; com `--json`: `{"entries": [...]}`). Qualquer outra linha que o gerenciador imprimir é descartada: o `find` nunca mostra valor, usuário, URL nem notas. Também só roda num terminal interativo (sem ele, exit 3 e a linha para a pessoa rodar num terminal à parte). Exit 1 quando não há entrada para o termo ou a senha mestra não confere.
 
-Use o caminho achado no `copy` (sem a `/` do começo, ou como está). Nenhum comando da skill mostra o valor de um segredo: recuperar é sempre copiar.
+Use no `copy` o caminho exatamente como o `find` devolveu, com a `/` do começo (ex.: `vault.py copy "/Trabalho/Sistema X"`): com a `/`, o gerenciador casa só o caminho exato; sem ela, um título no topo do banco pode casar uma entrada de outro grupo. Nenhum comando da skill mostra o valor de um segredo: recuperar é sempre copiar.
