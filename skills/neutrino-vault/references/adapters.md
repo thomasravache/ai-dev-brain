@@ -54,6 +54,20 @@ keepassxc-cli add [-k KEY_FILE] [-u U] [--url URL] [--notes TEXTO] (-p | -g -L N
 
 `DATABASE` é o `database` da configuração e `ENTRADA` é `GRUPO/TITULO` (ou só `TITULO`, na raiz). A senha mestra é pedida pelo próprio `keepassxc-cli`; o valor nunca vai em argumento nem por stdin.
 
+## `clip` e `search` no `keepassxc-cli` 2.7
+
+O `vault.py copy` (SPEC-0117) roda `keepassxc-cli clip` e o `vault.py find` roda `keepassxc-cli search`, os dois num terminal interativo (o gerenciador pede a senha mestra):
+
+```text
+keepassxc-cli clip [-k KEY_FILE] -a ATRIBUTO DATABASE ENTRADA SEGUNDOS
+keepassxc-cli search [-k KEY_FILE] DATABASE TERMO
+```
+
+| Comando do `vault.py` | Operação | Opções e argumentos |
+|---|---|---|
+| `copy` | `clip` | `-k CAMINHO` (o `key_file`, quando existe), `-a ATRIBUTO` (`--attribute`: `password`, `username`, `url` ou `totp`), `DATABASE`, `ENTRADA` (de `GRUPO/TITULO` ou `keepass://GRUPO/TITULO`) e `SEGUNDOS` (`--seconds`, senão `clip_seconds`). O gerenciador copia e limpa a área de transferência; herda o terminal inteiro. |
+| `find` | `search` | `-k CAMINHO` (o `key_file`, quando existe), `DATABASE` e `TERMO`. Stdin e stderr ficam com o terminal; só o stdout é capturado, e o `vault.py` imprime só as linhas que começam com `/` (caminhos de entrada). |
+
 ## Operações proibidas
 
 Comandos que mostram ou exportam valores nunca entram em `operations` de nenhum adaptador: `show`, `export`, `attachment-export` e equivalentes de outros gerenciadores. Os testes de arquitetura (`tests/vault_architecture_rules.py`) reprovam a tabela que os tiver.
