@@ -173,13 +173,13 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
 **Fase 1: Contrato e implementação**
-- [ ] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, IT-01 com a tag `SPEC-0117:<ID>`, falhando pelo motivo certo
-- [ ] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
-- [ ] Refactor mantendo tudo verde
-- [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
+- [x] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, IT-01 com a tag `SPEC-0117:<ID>`, falhando pelo motivo certo
+- [x] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
+- [x] Refactor mantendo tudo verde
+- [x] Validar: suíte completa + lint + arquitetura (G2/G3)
 
 **Fase final: Integração, entrega e documentação**
-- [ ] Review independente (G4)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Deploy (G6): N/A — skills distribuídas pelo plugin
 - [ ] Relatório de Entrega, CHANGELOG e versão do plugin (G7)
@@ -212,36 +212,69 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ### O que foi entregue
 <!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Dois comandos novos, e nenhum deles mostra o valor de um segredo:
+- **`vault.py copy`:** copia a senha, o usuário, a URL ou o TOTP de uma entrada (`--attribute`) para a área de transferência, pelo caminho ou pela referência `keepass://GRUPO/TITULO`. O próprio KeePassXC limpa a área de transferência depois de `--seconds` (1 a 120, padrão `clip_seconds`).
+- **`vault.py find`:** lista só os caminhos das entradas que casam com um termo, em texto ou `--json`.
+
+Os dois pedem a senha mestra no terminal. Sem terminal interativo, imprimem a linha de comando para a pessoa rodar num terminal à parte. Plugin e `VAULT_VERSION` 2026.12.3.
 
 ### Como foi feito
 <!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/vault.py`:**
+  - `parse_ref`, `copy_argv`, `cmd_copy`, `cmd_find` e `entry_paths`, que filtra as linhas com `/`;
+  - helpers comuns `has_terminal`, `no_terminal` e `command_line`, também usados pelo `store`;
+  - a linha impressa sem TTY põe `--` antes da entrada ou do termo;
+  - `run_adapter` ganhou `capture_stdout`: o stdout vai para `PIPE` e stdin e stderr são herdados, porque o prompt da senha mestra vai para o stderr (conferido nas fontes do KeePassXC 2.7.9);
+  - `ADAPTERS` continua com `version`, `add`, `clip` e `search`.
+- **Fora do contrato e aceito no G4:**
+  - `parse_ref` recusa entrada vazia ou com caractere de controle (exit 2) e aceita o esquema sem diferenciar caixa;
+  - `--attribute` inválido sai com a mensagem genérica de argumento da SPEC-0116, e o usage mostra as escolhas;
+  - sem configuração, um esquema estranho sai com 3 antes de ser checado.
+- **Correções do G4, com teste antes:**
+  - M1: o `SKILL.md` dizia que o título sem grupo pega a entrada da raiz, mas ele casa em qualquer grupo;
+  - R1: o caminho do `find` vai intacto, com a `/`, para o `copy`.
+- **Emenda:** só a de escopo (`README.md` no `touches`).
 
 ### Prova de Correção
 <!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 99a2a06 (G1), green em 696b08f (G2).
 
 ### Verificação
 <!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | argv do `clip` com o atributo, a entrada, os segundos e `-k` primeiro; referência `keepass://`; caminho do `find` com `/` intacto | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
+| UT-02 | esquema de outro gerenciador, atributo, segundos e termo inválidos saem com 2 sem chamar o adaptador | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
+| UT-03 | `find` imprime só as linhas com `/`, em texto e `--json` | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
+| UT-04 | falha do gerenciador vira exit 1 com a orientação; sem TTY, exit 3 com a linha de comando e sem chamar a CLI | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
+| UT-05 | só `version`, `add`, `clip` e `search`; nada de `show`/`export`; `find` herda stdin e stderr e captura só o stdout | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
+| UT-06 | `SKILL.md` (copy, find, nenhum comando mostra valor, título sem grupo casa em qualquer grupo, caminho do find com a `/`) e `adapters.md` (clip e search) | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
+| IT-01 | `vault.py` real com a CLI falsa no pty: `copy` com o argv do contrato e stdin em TTY; `find` só com os caminhos; sem pty, exit 3 | PASS | `skills/neutrino-vault/tests` (94 testes); G2 PASS em 696b08f; G3 PASS; G4 `verify` 7/7 |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
 - [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
 - [ ] Documentação raiz e CHANGELOG atualizados (G7)
 - [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
 <!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: a skill chega pelo plugin `fermion` 2026.12.3 depois do merge.
 
 ### Pendências
 <!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- **SPEC-0119**, ampliada: recusar entrada ou termo que começa com `-` também no `copy` e no `find` (achado M2 do G4).
+- **Nits do G4, sem spec por enquanto:**
+  - o `find` decodifica pela codificação do locale (`text=True`), e no Windows um título UTF-8 pode quebrar; seria melhor `encoding="utf-8", errors="replace"`;
+  - o termo do `find` e a entrada do `copy` não passam pelo `looks_secret`;
+  - o `SKILL.md` exagera um pouco o risco de tirar a `/`: o risco real é a entrada sair do topo entre o `find` e o `copy`.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0117`. -->
