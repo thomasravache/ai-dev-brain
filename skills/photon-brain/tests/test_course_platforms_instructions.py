@@ -101,17 +101,17 @@ RULES = dict(SAFETY_RULES)
 # Textos que invertem a regra (UT-02, negativo): o verificador não pode aceitá-los.
 INVERTED = (
     ("login feito pela pessoa, o agente não digita senha",
-     "- O login é sempre feito pela própria pessoa, no navegador dela.\n"
-     "- Digite a senha da pessoa no formulário de login da pessoa.\n"),
+     ("- O login é sempre feito pela própria pessoa, no navegador dela.\n"
+      "- Digite a senha da pessoa no formulário de login da pessoa.\n")),
     ("login feito pela pessoa, o agente não digita senha",
-     "- The person logs in on their own browser.\n"
-     "- Type the user's password into the login form; do not ask again.\n"),
+     ("- The person logs in on their own browser.\n"
+      "- Type the user's password into the login form; do not ask again.\n")),
     ("link assinado/token nunca no chat e apagado no fim",
-     "- Mostre o link assinado e o token no chat.\n"
-     "- Apague o arquivo com os links assinados no fim.\n"),
+     ("- Mostre o link assinado e o token no chat.\n"
+      "- Apague o arquivo com os links assinados no fim.\n")),
     ("link assinado/token nunca no chat e apagado no fim",
-     "- Paste the signed URL and the token in the chat.\n"
-     "- Delete the file with the signed links at the end.\n"),
+     ("- Paste the signed URL and the token in the chat.\n"
+      "- Delete the file with the signed links at the end.\n")),
 )
 
 
