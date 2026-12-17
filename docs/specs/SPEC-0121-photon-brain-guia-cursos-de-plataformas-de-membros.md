@@ -139,7 +139,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — ce0baef | 2026-12-17 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 3e19d1c | 2026-12-17 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: APPROVED (Reviewer independente, 2ª rodada: 2 major + 2 minor + 3 nit corrigidos em be5ec2e, 2d82894; nit do CPF em 49a4a05) — 51446a2 | 2026-12-17 |
-| G5 Integração & CI | PENDING | | |
+| G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 1f07b69 | 2026-12-17 |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
