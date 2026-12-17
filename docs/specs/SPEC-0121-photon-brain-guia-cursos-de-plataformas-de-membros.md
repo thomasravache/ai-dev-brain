@@ -4,7 +4,7 @@ title: "photon-brain: guia para guardar cursos de plataformas de membros"
 tier: lite
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-17
 parent:
 depends_on: []
@@ -142,7 +142,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 1f07b69 | 2026-12-17 |
 | H2 Integração aprovada | PASS | aprovado por thomas | 2026-12-17 |
 | G6 Deploy | N/A | skills distribuídas por cópia e pelo plugin, sem deploy — mesmo critério da SPEC-0017; atualização do plugin na conta do thomas depois do merge | 2026-12-17 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 5d2ff40 | 2026-12-17 |
 
 ### Histórico de reprovações
 - G2 FAIL 2026-12-17 — test exit 0 (OK); lint exit 1 (4 unsafe fixes available with `--fix --unsafe-fixes`.) — 49a4a05
