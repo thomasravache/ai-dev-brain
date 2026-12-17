@@ -33,13 +33,16 @@ FLAGS = re.IGNORECASE
 
 # Regras de segurança (UT-02): cada regra é uma lista de grupos; algum item do guia tem de casar com todos os
 # padrões de um grupo, e todos os grupos da regra precisam ser atendidos.
-NEG = r"\b(?:nunca|jamais|n[ãa]o|never|not|no)\b|n't"
+# Negação sem "no" (em português é a preposição em+o). Nas regras com negação, ela vem ANTES do verbo ou do tema,
+# na mesma frase: "o agente nunca digita senha" passa; "digite a senha da pessoa no formulário" não.
+NEG = r"(?:\b(?:nunca|jamais|n[ãa]o|never|not)\b|n't)"
+NEG_BEFORE_TYPING = NEG + r"[^.\n]*\b(?:digit|typ|enter|preench|fill|insir|inser|informa)"
+NEG_BEFORE_CHAT = NEG + r"[^.\n]*\b(?:aparec|chat|appear|show|mostr|exib|cola|paste|conversa)"
 PERSON = r"\bpessoa\b|\busu[áa]ri[oa]\b|\bprópri[oa]\b|\bpropri[oa]\b|\bperson\b|\buser\b|\bown\b|\byourself\b"
 SAFETY_RULES = (
     ("login feito pela pessoa, o agente não digita senha", (
         (r"\blog(?:in|a|ar|ado|ada|ue|ged|s)?\b|\bentra[rd]?\b|\bsign[- ]?in\b|autentica|authenticat", PERSON),
-        (r"\bsenhas?\b|\bpasswords?\b|\bcredencia", NEG,
-         r"digit|\btyp|\benter|preench|\bfill|insir|inser|informa"),
+        (r"\bsenhas?\b|\bpasswords?\b|\bcredencia", NEG_BEFORE_TYPING),
     )),
     ("autorização explícita antes de pegar os links do player", (
         (r"autoriza|authori[sz]|permiss|consent|aprova|approv|\bsim\b|\byes\b",
@@ -47,7 +50,7 @@ SAFETY_RULES = (
          r"\blinks?\b|\bplayer\b|\burls?\b|embed|m3u8"),
     )),
     ("link assinado/token nunca no chat e apagado no fim", (
-        (r"assinad|signed|\btokens?\b", r"\bchat\b|conversa", NEG),
+        (r"assinad|signed|\btokens?\b", r"\bchat\b|conversa", NEG_BEFORE_CHAT),
         (r"assinad|signed|\btokens?\b|\blinks?\b|\burls?\b",
          r"apag|delet|remov|exclu|limp|\brm\b|wipe|clean",
          r"\bfim\b|\bfinal\b|\bend\b|termin|ao acabar|depois|after|afterwards|conclu"),
@@ -86,6 +89,30 @@ def items(text):
 
 def any_unit(units, *patterns):
     return any(all(re.search(p, u, FLAGS) for p in patterns) for u in units)
+
+
+def rule_ok(text, groups):
+    """A regra passa quando cada grupo casa inteiro dentro de um mesmo item do texto."""
+    units = items(text)
+    return all(any_unit(units, *group) for group in groups)
+
+
+RULES = dict(SAFETY_RULES)
+# Textos que invertem a regra (UT-02, negativo): o verificador não pode aceitá-los.
+INVERTED = (
+    ("login feito pela pessoa, o agente não digita senha",
+     "- O login é sempre feito pela própria pessoa, no navegador dela.\n"
+     "- Digite a senha da pessoa no formulário de login da pessoa.\n"),
+    ("login feito pela pessoa, o agente não digita senha",
+     "- The person logs in on their own browser.\n"
+     "- Type the user's password into the login form; do not ask again.\n"),
+    ("link assinado/token nunca no chat e apagado no fim",
+     "- Mostre o link assinado e o token no chat.\n"
+     "- Apague o arquivo com os links assinados no fim.\n"),
+    ("link assinado/token nunca no chat e apagado no fim",
+     "- Paste the signed URL and the token in the chat.\n"
+     "- Delete the file with the signed links at the end.\n"),
+)
 
 
 class CoursePlatformsGuideTest(unittest.TestCase):
@@ -128,6 +155,15 @@ class CoursePlatformsGuideTest(unittest.TestCase):
                 for group in groups:
                     self.assertTrue(any_unit(units, *group),
                                     f"regra de segurança ausente: {name} (nenhum item casa com {group})")
+
+
+class SafetyRulesRejectInvertedTextTest(unittest.TestCase):
+    def test_inverted_rules_do_not_pass(self):
+        """SPEC-0121:UT-02"""
+        for i, (name, text) in enumerate(INVERTED):
+            with self.subTest(f"{name} (invertido #{i})"):
+                self.assertFalse(rule_ok(text, RULES[name]),
+                                 f"o verificador aceitou um texto que inverte a regra: {text!r}")
 
 
 class SkillPointsToCoursePlatformsTest(unittest.TestCase):
