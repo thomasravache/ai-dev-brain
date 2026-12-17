@@ -1,19 +1,19 @@
 # Índice de Specs
 
-> Gerado por `spec_graph.py index` em 2026-12-04 — não edite manualmente.
+> Gerado por `spec_graph.py index` em 2026-12-17 — não edite manualmente.
 
 ## Saúde
 
 - Validação (G0): **5 erro(s), 26 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 3, approved 6, implemented 94
+- Specs: proposed 3, approved 6, in-progress 1, implemented 94
 - Impedimentos: **2 aberto(s)**, 30 resolvido(s)
 
 ## Impedimentos Abertos
 
 | Spec | ID | Tipo | Fase/Gate | Responsável | Aberto em | Idade | Descrição |
 |---|---|---|---|---|---|---|---|
-| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 17d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
-| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 3d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
+| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 30d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
+| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 16d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
 
 ## Cobertura de Pilares
 
@@ -30,21 +30,22 @@ Perfil: **minimo**
 
 ## Plano de Execução
 
-**Em andamento:** —  
+**Em andamento:** SPEC-0121  
 **Paradas por impedimento:** —  
-**Próximo lote:** SPEC-0108
+**Próximo lote:** —
 
 | Onda | Spec | Título | Tier/Tam. | Status | Prontidão | Observação |
 |---|---|---|---|---|---|---|
-| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 17d) |  |
-| 2 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073 |
-| 3 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
-| 4 | SPEC-0116 | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
-| 4 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
-| 5 | SPEC-0117 | neutrino-vault: copy e find, recuperar sem mostrar | full/S | approved | ⛔ aguarda implementação de SPEC-0116 |  |
-| 6 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ⛔ aguarda implementação de SPEC-0117 |  |
-| 7 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo |
-| 8 | SPEC-0085 | boson-atlas: guardar o que o agente descobre (notas propostas e confirmadas) e cobertura do atlas | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo; saiu da onda 7: touches vazio, não roda em paralelo |
+| 1 | SPEC-0121 | photon-brain: guia para guardar cursos de plataformas de membros | lite/S | in-progress | 🔄 em andamento |  |
+| 2 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 30d) | saiu da onda 1: arquivos em comum com SPEC-0121 |
+| 3 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0121; saiu da onda 2: arquivos em comum com SPEC-0073 |
+| 4 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
+| 5 | SPEC-0116 | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0121; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113 |
+| 5 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0121; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113 |
+| 6 | SPEC-0117 | neutrino-vault: copy e find, recuperar sem mostrar | full/S | approved | ⛔ aguarda implementação de SPEC-0116 |  |
+| 7 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ⛔ aguarda implementação de SPEC-0117 |  |
+| 8 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo; saiu da onda 7: touches vazio, não roda em paralelo |
+| 9 | SPEC-0085 | boson-atlas: guardar o que o agente descobre (notas propostas e confirmadas) e cobertura do atlas | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo; saiu da onda 7: touches vazio, não roda em paralelo; saiu da onda 8: touches vazio, não roda em paralelo |
 
 ## Épicos
 
@@ -74,6 +75,7 @@ flowchart LR
   S0028["SPEC-0028<br/>second-brain: padrões de cópia de confl…"]:::proposed
   S0083["SPEC-0083<br/>boson-atlas: coletor de infraestrutura …"]:::proposed
   S0085["SPEC-0085<br/>boson-atlas: guardar o que o agente des…"]:::proposed
+  S0121["SPEC-0121<br/>photon-brain: guia para guardar cursos …"]:::inprogress
   subgraph E0016["SPEC-0016 · Second brain: skill de segundo cérebro no Obsidian"]
     S0023["SPEC-0023<br/>second-brain: manutenção do vault (lint)"]:::implemented
   end
@@ -237,6 +239,7 @@ flowchart LR
 | [SPEC-0116](SPEC-0116-neutrino-vault-store-guarda-credencial-pelo-prompt-do-gerenc.md) | neutrino-vault: store guarda credencial pelo prompt do gerenciador | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0115 | — |
 | [SPEC-0117](SPEC-0117-neutrino-vault-copy-e-find-recuperar-sem-mostrar.md) | neutrino-vault: copy e find, recuperar sem mostrar | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0116 | — |
 | [SPEC-0118](SPEC-0118-neutrino-vault-fluxo-do-agente-e-referencia-no-photon-brain.md) | neutrino-vault: fluxo do agente e referência no photon-brain | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0117 | — |
+| [SPEC-0121](SPEC-0121-photon-brain-guia-cursos-de-plataformas-de-membros.md) | photon-brain: guia para guardar cursos de plataformas de membros | lite | feature | in-progress | 2026-12-17 | — | — | — |
 
 ## ADRs
 
