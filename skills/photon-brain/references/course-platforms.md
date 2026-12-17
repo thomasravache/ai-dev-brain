@@ -16,7 +16,7 @@ Conferido em 2026-12-17 com dois cursos reais: um na Cademi com o player ScaleUp
 - Senha padrão que a plataforma mandou por e-mail não é repetida no chat; sugira à pessoa trocá-la.
 - Pegar os links do player (embed, `.m3u8`) só com autorização explícita da pessoa no chat. Peça antes do Passo 1 e diga o que vai ser feito.
 - Link assinado e token nunca aparecem no chat, em nota ou em log: imprima só contagens, ids e hosts. Eles ficam num arquivo de trabalho com permissão 600, fora do vault, apagado no fim do trabalho (Passo 7).
-- CPF, e-mail e outros dados pessoais que a plataforma imprime nos PDFs (marca d'água) são removidos do texto extraído antes de entrar no vault (ex.: `sed -E 's/[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2}/[CPF removido]/g'`). Confira com `grep` depois do `ingest`.
+- CPF, e-mail e outros dados pessoais que a plataforma imprime nos PDFs (marca d'água) são removidos do texto extraído antes de entrar no vault. Modelo: `sed -E -e 's/[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2}/[CPF removido]/g' -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/[e-mail removido]/g'`. Depois do `ingest`, confira com `brain.py lint --only personal-data` (valida os dígitos do CPF) e com um `grep` pelo e-mail da pessoa.
 - Abas abertas pelo agente são fechadas no fim; as da pessoa ficam.
 
 ## Passo 1 — Mapear as aulas
@@ -26,7 +26,7 @@ Conferido em 2026-12-17 com dois cursos reais: um na Cademi com o player ScaleUp
 3. Em cada página de aula, pegue o endereço do iframe do player e os anexos.
 4. Grave um `manifest.json` (id, n, módulo, título, página) e, à parte, o arquivo com os embeds assinados (`chmod 600`).
 
-Se a ferramenta do navegador bloquear a saída com token ou query string, faça a página gerar o JSON e baixá-lo como arquivo (Blob com `<a download>`). O Chrome deixa só um download automático por site; os seguintes pedem um clique real: injete um botão visível e clique nele, ou peça à pessoa para permitir vários downloads.
+A ferramenta do navegador bloqueia saída com token ou query string, e é bom que bloqueie: o link assinado não deve passar pelo chat. Para tirá-lo do navegador sem passar pela conversa, faça a página gerar o JSON e baixá-lo como arquivo (Blob com `<a download>`) e mova o arquivo para a pasta de trabalho com `chmod 600`. O Chrome deixa só um download automático por site; para os seguintes, peça à pessoa para clicar no link de download ou para permitir vários downloads do site.
 
 ## Passo 2 — Baixar os vídeos
 
@@ -37,8 +37,11 @@ Os vídeos vão para uma pasta temporária fora de `/tmp`, que costuma ser peque
 A página da aula embute `player.scaleup.com.br/embed/<id>`. Pedida com o Referer do site do curso, a página do embed traz o HLS na meta `hls-prefetch-url`:
 
 ```bash
-curl -s -H "Referer: https://<site-do-curso>/" "<embed>" | grep -o 'id="hls-prefetch-url" content="[^"]*"'
+# embed.cfg (chmod 600): url = "<embed>"
+curl -s -K embed.cfg -H "Referer: https://<site-do-curso>/" | grep -o 'id="hls-prefetch-url" content="[^"]*"'
 ```
+
+A URL assinada vai por arquivo de configuração (`-K`), não na linha de comando, onde apareceria no `ps` e no histórico do shell.
 
 ### Player Hotmart (Hotmart Club)
 
@@ -48,7 +51,7 @@ A página da aula embute `cf-embed.play.hotmart.com/embed/<código>?jwtToken=...
 
 Versão: yt-dlp 2026.12.06 — conferido em 2026-12-17.
 
-O `yt-dlp` baixa o `.m3u8` com `--referer` apontando para o host do player (`https://player.scaleup.com.br/` ou `https://cf-embed.play.hotmart.com/`), até 1080p: `yt-dlp --referer <host-do-player> -f 'bv*[height<=1080]+ba/b[height<=1080]/b' --merge-output-format mp4 -o <pasta>/<id>-<slug>.mp4 <m3u8>`. Passe a URL por arquivo ou variável, nunca no texto da resposta.
+O `yt-dlp` baixa o `.m3u8` com `--referer` apontando para o host do player (`https://player.scaleup.com.br/` ou `https://cf-embed.play.hotmart.com/`), até 1080p: `yt-dlp --referer <host-do-player> -f 'bv*[height<=1080]+ba/b[height<=1080]/b' --merge-output-format mp4 -o <pasta>/<id>-<slug>.mp4 -a <arquivo-com-a-url>`. A URL assinada vai num arquivo com `chmod 600` (`-a`, uma URL por linha), nunca na linha de comando nem no texto da resposta.
 
 ### PDFs e anexos
 
@@ -58,7 +61,13 @@ Anexos costumam exigir um clique real (gesto do usuário): clique no link, ou pe
 
 Versão: faster-whisper 1.2.1 (ctranslate2 4.9.3) — conferido em 2026-12-17 numa RTX 3060 de 6 GB.
 
-- Rode sem instalar nada no sistema, com `uv` e as bibliotecas CUDA: `uv run --no-project --with faster-whisper --with nvidia-cublas-cu12 --with "nvidia-cudnn-cu12==9.*" python ...`, apontando `LD_LIBRARY_PATH` para as pastas `lib` de `nvidia.cublas` e `nvidia.cudnn` antes de reexecutar o Python.
+- Rode sem instalar nada no sistema, com `uv` e as bibliotecas CUDA: `uv run --no-project --with faster-whisper --with nvidia-cublas-cu12 --with "nvidia-cudnn-cu12==9.*" python ...`, com `LD_LIBRARY_PATH` apontando para as pastas `lib` desses pacotes. Como o carregador lê essa variável só na partida do processo, um script pequeno calcula os caminhos e reexecuta o Python com ela já definida:
+  ```python
+  import os, sys, nvidia.cublas, nvidia.cudnn
+  libs = [os.path.join(list(p.__path__)[0], "lib") for p in (nvidia.cublas, nvidia.cudnn)]
+  os.environ["LD_LIBRARY_PATH"] = ":".join(libs)
+  os.execvp(sys.executable, [sys.executable, "-I"] + sys.argv[1:])
+  ```
 - Modelo `large-v3`, `device="cuda"`, `compute_type="int8_float16"` (cabe em 6 GB), `language` do curso, `vad_filter=True`, `beam_size=5`.
 - Converta o áudio antes com `ffmpeg -i video.mp4 -ac 1 -ar 16000 cur.wav` e passe ao modelo o array numpy (lido do wav), não o arquivo: algumas versões do PyAV quebram a leitura direta.
 - Saída: uma linha `[mm:ss] texto` por segmento, em `transcripts/<id>-<slug>.txt`. Um vídeo por vez, em segundo plano; o trabalho retoma do que falta.
@@ -86,8 +95,8 @@ Versão: faster-whisper 1.2.1 (ctranslate2 4.9.3) — conferido em 2026-12-17 nu
 Versão: genanki 0.13.1 — conferido em 2026-12-17.
 
 - Gere o baralho com `genanki` a partir das linhas `Pergunta? → Resposta.` das seções `## Questions`, um subbaralho por módulo, guid estável por curso, aula e pergunta (`genanki.guid_for(curso, id + ':' + pergunta)`), para que gerar de novo atualize em vez de duplicar.
-- Importe com o Anki fechado, sem agendamento (`col.import_anki_package(...)`, `with_scheduling=False`), usando o Python do próprio Anki; reabra o Anki para sincronizar e confira no AnkiWeb.
-- Guarde o `.apkg` com `brain.py ingest ... --kind document --text-file <cartões em Markdown>` e relacione com a visão geral.
+- Importe com o Anki fechado, usando o Python do próprio Anki (conferido no Anki 26.11): `col.import_anki_package(ImportAnkiPackageRequest(package_path=..., options=ImportAnkiPackageOptions(with_scheduling=False)))`, de `anki.collection`. Reabra o Anki para sincronizar e confira no AnkiWeb.
+- Guarde o `.apkg` com `brain.py ingest <arquivo.apkg> --context C --title "..." --text-file <cartões em Markdown> --json` e relacione com a visão geral.
 
 ## Passo 7 — Conferir e limpar
 
