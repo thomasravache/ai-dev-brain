@@ -120,15 +120,15 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 7. Checklist de Implementação
 **Fase 1: Guia**
-- [ ] Red: escrever UT-01, UT-02, UT-03 em `tests/test_course_platforms_instructions.py` com a tag `SPEC-0121:<ID>` e confirmar que falham (guia e ponteiro inexistentes)
-- [ ] Green: `references/course-platforms.md`, ponteiro no `SKILL.md`, CHANGELOG `[Unreleased]` e `version` do plugin
-- [ ] Validar: suíte da photon-brain + arquitetura (G2/G3)
+- [x] Red: escrever UT-01, UT-02, UT-03 em `tests/test_course_platforms_instructions.py` com a tag `SPEC-0121:<ID>` e confirmar que falham (guia e ponteiro inexistentes)
+- [x] Green: `references/course-platforms.md`, ponteiro no `SKILL.md`, CHANGELOG `[Unreleased]` e `version` do plugin
+- [x] Validar: suíte da photon-brain + arquitetura (G2/G3)
 
 **Fase final: Integração, entrega e documentação**
-- [ ] Review independente (G4)
-- [ ] PR + CI verde (G5) e aprovação (H2)
-- [ ] Deploy: N/A (skill distribuída pelo plugin) — atualizar o plugin na conta do thomas depois do merge
-- [ ] Relatório de Entrega e CHANGELOG (G7)
+- [x] Review independente (G4)
+- [x] PR + CI verde (G5) e aprovação (H2)
+- [x] Deploy: N/A (skill distribuída pelo plugin) — atualizar o plugin na conta do thomas depois do merge
+- [x] Relatório de Entrega e CHANGELOG (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
@@ -140,8 +140,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 3e19d1c | 2026-12-17 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: APPROVED (Reviewer independente, 2ª rodada: 2 major + 2 minor + 3 nit corrigidos em be5ec2e, 2d82894; nit do CPF em 49a4a05) — 51446a2 | 2026-12-17 |
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 1f07b69 | 2026-12-17 |
-| H2 Integração aprovada | PENDING | | |
-| G6 Deploy | PENDING | | |
+| H2 Integração aprovada | PASS | aprovado por thomas | 2026-12-17 |
+| G6 Deploy | N/A | skills distribuídas por cópia e pelo plugin, sem deploy — mesmo critério da SPEC-0017; atualização do plugin na conta do thomas depois do merge | 2026-12-17 |
 | G7 Pronto & Docs | PENDING | | |
 
 ### Histórico de reprovações
@@ -157,28 +157,64 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
 
 ### O que foi entregue
+Guia `references/course-platforms.md` na photon-brain. Ele ensina a guardar um curso comprado numa plataforma de membros (Cademi com o player ScaleUp, Hotmart Club com o player da Hotmart) em 7 passos:
+1. mapear as aulas no navegador da pessoa;
+2. baixar o HLS com `yt-dlp --referer`;
+3. transcrever com `faster-whisper` na GPU;
+4. criar as notas por aula com `ingest --text-file` e `new-note --type lecture`;
+5. fazer a síntese: visão geral e guia prático;
+6. montar o Anki;
+7. conferir e limpar.
+
+O guia traz as regras de segurança:
+- o login é feito pela pessoa;
+- os links do player só são pegos com autorização explícita;
+- link assinado nunca aparece no chat nem na linha de comando, e é apagado no fim;
+- só conteúdo comprado;
+- CPF e e-mail são removidos do texto extraído.
+
+O `SKILL.md` aponta o guia.
 
 ### Como foi feito
+- **Documentação:**
+  - `references/course-platforms.md` novo, no padrão de `processors.md`: versão e data da conferência de yt-dlp 2026.12.06, faster-whisper 1.2.1 e genanki 0.13.1;
+  - ponteiro no `SKILL.md`;
+  - CHANGELOG da skill em `[Unreleased]`;
+  - plugin 2026.12.4. O `brain.py` e a `BRAIN_VERSION` não mudam (ADR-0007).
+- **Testes:** `tests/test_course_platforms_instructions.py` (UT-01 a UT-03), escritos por outro agente antes do guia. O UT-02 exige a negação antes do verbo e reprova textos com as regras invertidas.
+- **Review (G4):** na 1ª rodada, CHANGES_REQUESTED. Os achados foram:
+  - teste aceitava regra invertida;
+  - clique injetado para liberar downloads;
+  - URL assinada no argv;
+  - limpeza de dados pessoais incompleta;
+  - 3 nits.
+
+  Tudo foi corrigido em be5ec2e, 2d82894 e 49a4a05, e a 2ª rodada deu APPROVED. O G2 reprovou uma vez no lint (ruff ISC004 no teste), corrigido em ce0baef.
 
 ### Prova de Correção
-<!-- type fix: teste de regressão falhou antes (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 0de4d9e (G1), green em 35a5e7c e seguintes (G2).
 
 ### Verificação
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | guia com os dois players, yt-dlp --referer, faster-whisper com versão e data, ingest --text-file e new-note --type lecture | PASS | `test_course_platforms_instructions.py`; G2 PASS em ce0baef; G5 PASS em 1f07b69; G4 `verify` 3/3 |
+| UT-02 | guia com as cinco regras de segurança; texto com as regras invertidas reprova | PASS | `test_course_platforms_instructions.py`; G2 PASS em ce0baef; G5 PASS em 1f07b69; G4 `verify` 3/3 |
+| UT-03 | SKILL.md aponta references/course-platforms.md | PASS | `test_course_platforms_instructions.py`; G2 PASS em ce0baef; G5 PASS em 1f07b69; G4 `verify` 3/3 |
 
 ### Definição de Pronto
-- [ ] Teste de regressão falhou antes e passa depois da correção
-- [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão existente mantido
-- [ ] Disponível no ambiente-alvo via pipeline (G6)
-- [ ] Documentação/CHANGELOG atualizados quando aplicável (G7)
-- [ ] Outras ocorrências registradas como novas specs (ou nenhuma)
+- [x] Teste de regressão falhou antes e passa depois da correção
+- [x] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão existente mantido
+- [x] Disponível no ambiente-alvo via pipeline (G6)
+- [x] Documentação/CHANGELOG atualizados quando aplicável (G7)
+- [x] Outras ocorrências registradas como novas specs (ou nenhuma)
 
 ### Deploy
+Sem deploy: a skill chega pelo plugin `fermion` 2026.12.4 depois do merge. Na mesma sessão, o plugin é atualizado na conta do thomas com `claude plugin marketplace update fermion-lab` e `claude plugin update fermion@fermion-lab`.
 
 ### Pendências
+Nenhuma.
 
 ## 11. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
