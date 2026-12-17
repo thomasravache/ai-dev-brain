@@ -16,7 +16,7 @@ Conferido em 2026-12-17 com dois cursos reais: um na Cademi com o player ScaleUp
 - Senha padrão que a plataforma mandou por e-mail não é repetida no chat; sugira à pessoa trocá-la.
 - Pegar os links do player (embed, `.m3u8`) só com autorização explícita da pessoa no chat. Peça antes do Passo 1 e diga o que vai ser feito.
 - Link assinado e token nunca aparecem no chat, em nota ou em log: imprima só contagens, ids e hosts. Eles ficam num arquivo de trabalho com permissão 600, fora do vault, apagado no fim do trabalho (Passo 7).
-- CPF, e-mail e outros dados pessoais que a plataforma imprime nos PDFs (marca d'água) são removidos do texto extraído antes de entrar no vault. Modelo: `sed -E -e 's/[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2}/[CPF removido]/g' -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/[e-mail removido]/g'`. Depois do `ingest`, confira com `brain.py lint --only personal-data` (valida os dígitos do CPF) e com um `grep` pelo e-mail da pessoa.
+- CPF, e-mail e outros dados pessoais que a plataforma imprime nos PDFs (marca d'água) são removidos do texto extraído antes de entrar no vault. Modelo: `sed -E -e 's/[0-9]{3}\.?[0-9]{3}\.?[0-9]{3}-?[0-9]{2}/[CPF removido]/g' -e 's/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/[e-mail removido]/g'`. O padrão de CPF sem máscara pega qualquer sequência de 11 dígitos (telefone, código): confira o que foi trocado antes de seguir. Depois do `ingest`, confira com `brain.py lint --only personal-data` (valida os dígitos do CPF) e com um `grep` pelo e-mail da pessoa.
 - Abas abertas pelo agente são fechadas no fim; as da pessoa ficam.
 
 ## Passo 1 — Mapear as aulas
