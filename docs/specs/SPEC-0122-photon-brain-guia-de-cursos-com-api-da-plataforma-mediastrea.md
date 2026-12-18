@@ -111,7 +111,7 @@ Muda só a documentação da skill. O `brain.py` e a `BRAIN_VERSION` não mudam 
 **Outras ocorrências:** Nenhuma.
 
 ## 4. Plano de Testes (TDD)
-- Caracterização: N/A — UT-01 a UT-03 da SPEC-0121 já fixam o conteúdo atual do guia e continuam passando.
+- Caracterização: N/A — os testes da SPEC-0121 no mesmo arquivo já fixam o conteúdo atual do guia e continuam passando.
 - **UT-04** — Dado `references/course-platforms.md`, quando o teste lê o arquivo, então encontra:
   - uma seção cujo título cita Mediastream e cujo corpo cita `mdstrm` e `--referer`;
   - um item sobre mapear pela API JSON da plataforma de dentro da página logada.
@@ -151,7 +151,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — 541360e | 2026-12-18 |
-| G1 Red | PENDING | | |
+| G1 Red | FAIL | verify G1: FAIL — testes do plano sem tag no código versionado: SPEC-0122:UT-01, SPEC-01 — 35c748b | 2026-12-18 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
@@ -160,10 +160,14 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
 
+### Histórico de reprovações
+- G1 FAIL 2026-12-18 — verify G1: FAIL — testes do plano sem tag no código versionado: SPEC-0122:UT-01, SPEC-01 — 35c748b
+
 ## 9. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+| IMP-01 | 2026-12-18 | G1 | spec | a linha de Caracterização do plano cita 'UT-01 a UT-03 da SPEC-0121'; o verify lê UT-01 e UT-03 como testes desta spec e exige a tag SPEC-0122 neles | verify G1 em 35c748b | thomas | Emenda v2 — Caracterização sem os IDs dos testes da SPEC-0121 (aprovada por thomas em 2026-12-18) | 2026-12-18 |
 
 ## 10. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
@@ -196,3 +200,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
 | Versão | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| v2 | 2026-12-18 | Linha de Caracterização do plano de testes deixa de citar os IDs dos testes da SPEC-0121 | O `verify` lia esses IDs como testes desta spec (IMP-01); só redação, o plano e os contratos não mudam | Nenhuma | thomas (2026-12-18) |
