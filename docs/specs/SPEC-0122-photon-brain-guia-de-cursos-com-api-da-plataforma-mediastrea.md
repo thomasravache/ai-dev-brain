@@ -136,15 +136,15 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 7. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. -->
 **Fase 1: Guia**
-- [ ] Red: escrever UT-04 a UT-09 em `tests/test_course_platforms_instructions.py` com a tag `SPEC-0122:<ID>` e confirmar que falham (guia sem as seções novas)
-- [ ] Green: seções novas em `references/course-platforms.md`, ponteiro no `SKILL.md`, CHANGELOG `[Unreleased]` e `version` do plugin
-- [ ] Validar: suíte da photon-brain + arquitetura (G2/G3)
+- [x] Red: escrever UT-04 a UT-09 em `tests/test_course_platforms_instructions.py` com a tag `SPEC-0122:<ID>` e confirmar que falham (guia sem as seções novas)
+- [x] Green: seções novas em `references/course-platforms.md`, ponteiro no `SKILL.md`, CHANGELOG `[Unreleased]` e `version` do plugin
+- [x] Validar: suíte da photon-brain + arquitetura (G2/G3)
 
 **Fase final: Integração, entrega e documentação**
-- [ ] Review independente (G4)
-- [ ] PR + CI verde (G5) e aprovação (H2)
-- [ ] Deploy: N/A (skill distribuída pelo plugin) — atualizar o plugin na conta do thomas depois do merge
-- [ ] Relatório de Entrega e CHANGELOG (G7)
+- [x] Review independente (G4)
+- [x] PR + CI verde (G5) e aprovação (H2)
+- [x] Deploy: N/A (skill distribuída pelo plugin) — atualizar o plugin na conta do thomas depois do merge
+- [x] Relatório de Entrega e CHANGELOG (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
@@ -175,28 +175,47 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
 
 ### O que foi entregue
+O guia de plataformas de curso da photon-brain (`references/course-platforms.md`) passou a cobrir o que apareceu ao guardar a pós da UNIPDS no AVA da Platos:
+- mapear o curso pela API JSON da plataforma de dentro da página logada, sem copiar ou exportar cookie e sem levar o JSON ao chat;
+- baixar vídeo do player Mediastream com `yt-dlp --referer`;
+- transcrição sem `condition_on_previous_text`, detecção de saída degenerada e retranscrição editando a nota existente;
+- seção "Curso grande": espaço em disco, fila com limite da pasta temporária, `setsid nohup`, `flock` e resumo para os subagentes de síntese;
+- Anki com `html.escape` (guid sobre o texto sem escape), modelo reaproveitado, Anki fechado e cópia de segurança antes de importar;
+- envio com `rclone copy` antes do `rclone check --one-way` quando `files/` fica fora do sync;
+- seção "Curso liberado aos poucos": lembretes por liberação e guardar só os ids que faltam.
+
+O `SKILL.md` cita o AVA da Platos no ponteiro do guia; CHANGELOG `[Unreleased]` e plugin 2026.12.5.
 
 ### Como foi feito
+TDD com separação de papéis: o Test-writer escreveu UT-04 a UT-09 em `skills/photon-brain/tests/test_course_platforms_instructions.py` (red em 35c748b), o Implementer escreveu o guia (b24b528) e um Reviewer independente revisou em duas rodadas (correções em 22b16c6, 4e11c48 e 65d6345). A Emenda v2 tirou da linha de Caracterização os IDs dos testes da SPEC-0121, que o `verify` lia como testes desta spec (IMP-01).
 
 ### Prova de Correção
-<!-- type fix: teste de regressão falhou antes (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — type feature.
 
 ### Verificação
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-04 | Seção do player Mediastream (`mdstrm`, `--referer`) e mapeamento pela API JSON de dentro da página logada, sem exportar cookie | PASS | `test_mediastream_player_and_platform_api, test_api_rule_rejects_exported_cookie` em 35c748b (red) → 97ddb5d (green); G5 em 42eabbc |
+| UT-05 | `condition_on_previous_text=False` e refazer transcrição degenerada | PASS | `test_transcription_without_previous_text_and_degenerate_output` em 35c748b (red) → 97ddb5d (green); G5 em 42eabbc |
+| UT-06 | Seção de curso grande com `setsid`, `flock` e limite da pasta temporária | PASS | `test_large_course_section` em 35c748b (red) → 97ddb5d (green); G5 em 42eabbc |
+| UT-07 | `html.escape` no Anki e `rclone copy` antes do `rclone check` quando `files/` fica fora do sync | PASS | `test_anki_escape_and_upload_outside_sync` em 35c748b (red) → 97ddb5d (green); G5 em 42eabbc |
+| UT-08 | Seção de curso liberado aos poucos com lembrete e só os ids que faltam | PASS | `test_gradual_release_section` em 35c748b (red) → 97ddb5d (green); G5 em 42eabbc |
+| UT-09 | Ponteiro do `SKILL.md` cita a Platos | PASS | `test_skill_md_pointer_cites_platos` em 35c748b (red) → 97ddb5d (green); G5 em 42eabbc |
 
 ### Definição de Pronto
-- [ ] Teste de regressão falhou antes e passa depois da correção
-- [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão existente mantido
-- [ ] Disponível no ambiente-alvo via pipeline (G6)
-- [ ] Documentação/CHANGELOG atualizados quando aplicável (G7)
-- [ ] Outras ocorrências registradas como novas specs (ou nenhuma)
+- [x] Teste de regressão falhou antes e passa depois da correção
+- [x] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão existente mantido
+- [x] Disponível no ambiente-alvo via pipeline (G6)
+- [x] Documentação/CHANGELOG atualizados quando aplicável (G7)
+- [x] Outras ocorrências registradas como novas specs (ou nenhuma)
 
 ### Deploy
+Sem deploy: o guia chega pelo plugin `fermion` 2026.12.5 depois do merge do PR #98. G5 PASS em 42eabbc (suíte completa e arquitetura); CI do PR verde (ci 3.9 e 3.15, sdd).
 
 ### Pendências
+Nenhuma. A versão 2026.12.5 também está na branch `sdd/spec-0116`; quem entrar na `main` depois sobe a versão.
 
 ## 11. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
