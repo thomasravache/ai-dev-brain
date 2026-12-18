@@ -4,7 +4,7 @@ title: "photon-brain: guia de cursos com API da plataforma, Mediastream, curso g
 tier: lite
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-18
 parent:
 depends_on: []
@@ -135,12 +135,22 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 7. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. -->
+**Fase 1: Guia**
+- [ ] Red: escrever UT-04 a UT-09 em `tests/test_course_platforms_instructions.py` com a tag `SPEC-0122:<ID>` e confirmar que falham (guia sem as seções novas)
+- [ ] Green: seções novas em `references/course-platforms.md`, ponteiro no `SKILL.md`, CHANGELOG `[Unreleased]` e `version` do plugin
+- [ ] Validar: suíte da photon-brain + arquitetura (G2/G3)
+
+**Fase final: Integração, entrega e documentação**
+- [ ] Review independente (G4)
+- [ ] PR + CI verde (G5) e aprovação (H2)
+- [ ] Deploy: N/A (skill distribuída pelo plugin) — atualizar o plugin na conta do thomas depois do merge
+- [ ] Relatório de Entrega e CHANGELOG (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PENDING | | |
+| G0 Spec | PASS | validate: 0 erro(s) — 541360e | 2026-12-18 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
