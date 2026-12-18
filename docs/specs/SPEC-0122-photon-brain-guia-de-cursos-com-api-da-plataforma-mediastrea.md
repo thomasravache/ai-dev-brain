@@ -157,7 +157,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G4 Review | PASS | verify G1+G4: PASS; revisão: APPROVED (Reviewer independente, 2ª rodada: 1 major + 5 minors + 6 nits da 1ª rodada corrigidos em 22b16c6 e 4e11c48; minor e nits da 2ª em 65d6345) — bc2e974 | 2026-12-18 |
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 42eabbc | 2026-12-18 |
 | H2 Integração aprovada | PASS | aprovado por thomas — aprovado por thomas no chat em 2026-12-18; G5 PASS; CI do PR #98 verde | 2026-12-18 |
-| G6 Deploy | PENDING | | |
+| G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-18 |
 | G7 Pronto & Docs | PENDING | | |
 
 ### Histórico de reprovações
