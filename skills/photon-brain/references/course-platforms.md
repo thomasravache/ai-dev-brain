@@ -104,7 +104,7 @@ Versão: faster-whisper 1.2.1 (ctranslate2 4.9.3) — conferido em 2026-12-17 nu
 
 Com centenas de aulas, o trabalho leva horas e ocupa muito disco.
 
-Os modelos abaixo são de Linux (GNU coreutils e util-linux). No macOS: `du -sg <pasta>` dá o tamanho em GB, `nohup <cmd> < /dev/null > <log> 2>&1 & disown` faz o papel do `setsid nohup`, e a serialização vai por `fcntl.flock` em Python, porque não há o comando `flock`.
+Os modelos abaixo são de Linux (GNU coreutils e util-linux). No macOS: `du -sg <pasta>` dá o tamanho em GB, não há `setsid`; para rodar numa sessão nova, use `nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' -- <cmd> < /dev/null > <log> 2>&1 &` (`nohup ... & disown` sozinho não cria sessão nova), e a serialização vai por `fcntl.flock` em Python, porque não há o comando `flock`.
 
 - Meça o espaço em disco antes (`df -h` na pasta temporária e em `<files>`) e estime o total dos vídeos.
 - Baixar, transcrever e guardar correm em fila, cada etapa num processo. A pasta temporária tem um limite de tamanho: o download espera enquanto ela passa de N GB. Modelo: `while [ "$(du -s --block-size=1G <pasta> | cut -f1)" -ge <N> ]; do sleep 60; done`. Depois que a aula é guardada, o vídeo sai da pasta temporária.
@@ -138,7 +138,19 @@ Versão: genanki 0.13.1 — conferido em 2026-12-17.
 
 - Escape o texto dos campos com `html.escape` antes de criar as notas do `genanki`: o Anki lê o campo como HTML. O guid continua calculado com o texto sem escape, igual aos baralhos já gerados; o escape vale só para o campo.
 - Se a pessoa já usa um baralho com um visual de que gosta, reaproveite o modelo dele (o CSS) em vez de criar um novo.
-- Antes de abrir a coleção, veja com `pgrep -il anki` o que casa (para não esperar um processo errado) e espere até não haver processo do Anki (`while pgrep -i anki > /dev/null; do sleep 5; done`). Confira a coleção com `sqlite3 -readonly <collection.anki2> 'pragma quick_check'`, que responde `ok`, e copie a coleção antes de importar (ex.: `cp <collection.anki2> <collection.anki2>.bak`).
+- Antes de abrir a coleção, veja com `pgrep -il anki` o que casa (para não esperar um processo errado) e espere até não haver processo do Anki (`while pgrep -i anki > /dev/null; do sleep 5; done`). Antes de importar, confira a integridade da coleção só para leitura e faça uma cópia pelo backup do SQLite, que pega também o que sobrar no WAL. O `sqlite3` de linha de comando nem sempre está instalado; o Python basta:
+  ```python
+  # uso: python3 check_anki.py <collection.anki2>
+  import pathlib, sqlite3, sys
+  src = pathlib.Path(sys.argv[1]).resolve()
+  ro = sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)
+  print(ro.execute("pragma quick_check").fetchone()[0])  # deve ser "ok"
+  bak = sqlite3.connect(str(src) + ".bak")
+  ro.backup(bak)
+  bak.close()
+  ro.close()
+  ```
+  O `.bak` fica ao lado da coleção (`<collection.anki2>.bak`) e pode ser apagado depois de conferir a importação no Anki.
 - Gere o baralho com `genanki` a partir das linhas `Pergunta? → Resposta.` das seções `## Questions`, um subbaralho por módulo, guid estável por curso, aula e pergunta (`genanki.guid_for(curso, id + ':' + pergunta)`), para que gerar de novo atualize em vez de duplicar.
 - Importe com o Anki fechado, usando o Python do próprio Anki (conferido no Anki 26.11): `col.import_anki_package(ImportAnkiPackageRequest(package_path=..., options=ImportAnkiPackageOptions(with_scheduling=False)))`, de `anki.collection`. Reabra o Anki para sincronizar e confira no AnkiWeb.
 - Guarde o `.apkg` com `brain.py ingest <arquivo.apkg> --context C --title "..." --text-file <cartões em Markdown> --json` e relacione com a visão geral.
@@ -163,5 +175,5 @@ Há cursos que liberam as disciplinas ao longo de meses.
 
 - Registre na visão geral o calendário das disciplinas (as datas de liberação) e o que já foi guardado.
 - Com a autorização da pessoa, crie lembretes nas datas de liberação, no gerenciador de tarefas que ela usa.
-- Na rodada seguinte, liste de novo as aulas e guarde só os ids que ainda não estão em `<files>/<contexto>/`, em qualquer subpasta de ano. O id da plataforma vai no começo do nome do arquivo (`<id>-<slug>.mp4`): procure pelo prefixo `<id>-`, para que o id 12 não case com `123-...` (ex.: `find <files>/<contexto> -name '<id>-*'`). Se quiser, confira também o registro de ids guardados (`ingested.json`) ou as notas de aula.
+- Na rodada seguinte, liste de novo as aulas e guarde só os ids que ainda não estão em `<files>/<contexto>/`, em qualquer subpasta de ano. O id da plataforma vai no começo do nome do arquivo (`<id>-<slug>.mp4`): procure pelo prefixo `<id>-`, para que o id 12 não case com `123-...` (ex.: `find <files>/<contexto> -name '<id>-*.mp4'` para o vídeo; o prefixo sozinho casa também o PDF da mesma aula, e cada material tem a extensão dele). Se quiser, confira também o registro de ids guardados (`ingested.json`) ou as notas de aula.
 - Por fim, atualize a visão geral, o guia e o baralho. Gerar o baralho de novo não duplica os cartões, porque o guid é estável.
