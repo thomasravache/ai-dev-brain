@@ -2,7 +2,7 @@
 
 Como guardar no segundo cérebro um curso que a pessoa comprou numa plataforma de membros (Hotmart Club, Cademi e parecidas): uma nota por aula com o vídeo e a transcrição, uma visão geral, um guia prático e, se ela quiser, um baralho do Anki. O `brain.py` não muda: o fluxo usa `ingest`, `new-note`, `relate`, `index` e `lint`, como em `references/store-flow.md`. Este guia traz orientações e modelos de comando; adapte nomes de pasta e títulos a cada curso.
 
-Conferido em 2026-12-17 com dois cursos reais: um na Cademi com o player ScaleUp (114 aulas e 8 PDFs) e um no Hotmart Club com o player da Hotmart (48 aulas).
+Conferido em 2026-12-17 com dois cursos reais: um na Cademi com o player ScaleUp (114 aulas e 8 PDFs) e um no Hotmart Club com o player da Hotmart (48 aulas). Conferido em 2026-12-18 com um terceiro: um no AVA da Platos com o player Mediastream (376 aulas).
 
 ## Quando usar e limites
 
@@ -28,6 +28,16 @@ Conferido em 2026-12-17 com dois cursos reais: um na Cademi com o player ScaleUp
 
 A ferramenta do navegador bloqueia saída com token ou query string, e é bom que bloqueie: o link assinado não deve passar pelo chat. Para tirá-lo do navegador sem passar pela conversa, faça a página gerar o JSON e baixá-lo como arquivo (Blob com `<a download>`) e mova o arquivo para a pasta de trabalho com `chmod 600`. O Chrome deixa só um download automático por site; para os seguintes, peça à pessoa para clicar no link de download ou para permitir vários downloads do site.
 
+### Plataforma com API JSON
+
+Algumas plataformas montam a área do curso a partir de uma API que devolve JSON. Ao abrir a área do curso, veja nas requisições da página se ela lista disciplinas, aulas e arquivos por uma API. Se listar:
+
+- Chame a mesma API de dentro da página logada, com `fetch` e os cookies da sessão da pessoa (`credentials: "include"`). Não copie cookie nem token para fora do navegador.
+- Grave o manifesto por download de arquivo (Blob com `<a download>`), como acima.
+- O manifesto bruto pode trazer dados da pessoa (a matrícula, por exemplo). Ele fica com `chmod 600`, fora do vault, e é apagado no fim (Passo 7). No `manifest.json` de trabalho vão só id, n, disciplina, título e o endereço do vídeo.
+
+Exemplo conferido: AVA da Platos (UNIPDS/Anhanguera, `infoprod.platosedu.io`).
+
 ## Passo 2 — Baixar os vídeos
 
 Os vídeos vão para uma pasta temporária fora de `/tmp`, que costuma ser pequena (ex.: `~/.cache/<curso>-staging`), com nome `<id>-<slug>.mp4`. Rode em segundo plano, um vídeo por vez, gravando um log de `ok`/`falhou` por id. Aula sem vídeo ("sem conteúdo" na plataforma) é registrada como vazia e não ganha nota.
@@ -46,6 +56,19 @@ A URL assinada vai por arquivo de configuração (`-K`), não na linha de comand
 ### Player Hotmart (Hotmart Club)
 
 A página da aula embute `cf-embed.play.hotmart.com/embed/<código>?jwtToken=...`. Pedida com Referer `https://hotmart.com/`, a página do embed traz um JSON `__NEXT_DATA__`; o HLS está em `mediaAssets[0].url` (`vod-akm.play.hotmart.com/.../master-...m3u8`, com token).
+
+### Player Mediastream (AVA da Platos)
+
+A página da aula embute `mdstrm.com/embed/<id>`. O `yt-dlp` baixa esse embed direto, com o Referer do site do curso:
+
+```bash
+yt-dlp --referer https://<site-do-curso>/ -f 'bv*[height<=1080]+ba/b[height<=1080]/b' --merge-output-format mp4 -o <pasta>/<id>-<slug>.mp4 https://mdstrm.com/embed/<id>
+```
+
+Se o endereço do embed trouxer token na query string, ele vai num arquivo com `chmod 600` (`-a`), como abaixo.
+
+- Mídia indisponível na origem (o player ou o `yt-dlp` dizem que o vídeo não existe) é registrada como fora, no log, e contada à pessoa no fim.
+- Se a aula tiver transcrição oficial em PDF, a nota vem dela, sem marcas de tempo `[mm:ss]`.
 
 ### Download com yt-dlp
 
@@ -68,10 +91,23 @@ Versão: faster-whisper 1.2.1 (ctranslate2 4.9.3) — conferido em 2026-12-17 nu
   os.environ["LD_LIBRARY_PATH"] = ":".join(libs)
   os.execvp(sys.executable, [sys.executable, "-I"] + sys.argv[1:])
   ```
-- Modelo `large-v3`, `device="cuda"`, `compute_type="int8_float16"` (cabe em 6 GB), `language` do curso, `vad_filter=True`, `beam_size=5`.
+- Modelo `large-v3`, `device="cuda"`, `compute_type="int8_float16"` (cabe em 6 GB), `language` do curso, `vad_filter=True`, `beam_size=5` e `condition_on_previous_text=False`. Sem esse último, um trecho errado contamina os seguintes e o modelo entra em repetição. Modelo: `m.transcribe(audio, language="pt", vad_filter=True, beam_size=5, condition_on_previous_text=False)`.
 - Converta o áudio antes com `ffmpeg -i video.mp4 -ac 1 -ar 16000 cur.wav` e passe ao modelo o array numpy (lido do wav), não o arquivo: algumas versões do PyAV quebram a leitura direta.
 - Saída: uma linha `[mm:ss] texto` por segmento, em `transcripts/<id>-<slug>.txt`. Um vídeo por vez, em segundo plano; o trabalho retoma do que falta.
 - Sem GPU, use `compute_type="int8"` na CPU (bem mais lento) ou o processador `video` de `references/processors.md`.
+- Detecte saída degenerada: muitas linhas de uma ou duas palavras, ou a mesma linha repetida em sequência. Modelo: conte as linhas com até duas palavras e as repetições seguidas; se passarem de uma fração grande do total (ex.: 30%), a transcrição é degenerada.
+- Transcrição degenerada: transcreva de novo a partir do vídeo já guardado (em `files/<contexto>/`) e reescreva o texto extraído da nota de fonte e o corpo da nota de aula.
+- Antes de dizer que uma transcrição está cortada, confira com `ffprobe -v error -show_entries format=duration -of csv=p=0 <video.mp4>` que a última marca de tempo chega perto da duração do vídeo. O `vad_filter` pula silêncio e música, então um fim sem fala não é corte.
+
+## Curso grande
+
+Com centenas de aulas, o trabalho leva horas e ocupa muito disco.
+
+- Meça o espaço em disco antes (`df -h` na pasta temporária e na pasta de `files/`) e estime o total dos vídeos.
+- Baixar, transcrever e guardar correm em fila, cada etapa num processo. A pasta temporária tem um limite de tamanho: o download espera enquanto ela passa de N GB. Modelo: `while [ "$(du -s --block-size=1G <pasta> | cut -f1)" -ge <N> ]; do sleep 60; done`. Depois que a aula é guardada, o vídeo sai da pasta temporária.
+- Processos longos rodam desligados da sessão: `setsid nohup <cmd> < /dev/null > <log> 2>&1 &`. Cada etapa grava um arquivo de marcação por id (ex.: `done/<id>.ok`) para retomar do que falta.
+- Quando mais de um script chama o `brain.py`, as chamadas vão em série com `flock`: `flock <arquivo.lock> python3 brain.py ...` (ou `fcntl.flock` em Python).
+- Para a síntese, gere um resumo curto por aula (`digest/<id>.md`: título, módulo e pontos-chave) e passe aos subagentes os resumos, não as transcrições inteiras.
 
 ## Passo 4 — Notas por aula
 
@@ -89,11 +125,17 @@ Versão: faster-whisper 1.2.1 (ctranslate2 4.9.3) — conferido em 2026-12-17 nu
 - Um guia prático em passo a passo, para usar na hora (ex.: "Guia da Semana na Cozinha", "Guia de Treino de Pilotagem").
 - `brain.py relate` entre a visão geral, o guia e as notas que já existiam no contexto.
 - `brain.py index --context C` e `brain.py lint --only broken-link`.
+- Quando documentos oficiais se contradizem (o regulamento diz uma coisa e o manual outra), registre as duas versões, com a fonte de cada uma, em vez de escolher uma.
+- Segredos ditos ou mostrados em aula (chave de API, senha de demonstração) viram `[removido]` nas notas, no guia e nos cartões.
+- Nomes de alunos e de outras pessoas que aparecem nas aulas são omitidos.
 
 ## Passo 6 — Anki (opcional)
 
 Versão: genanki 0.13.1 — conferido em 2026-12-17.
 
+- Escape o texto dos campos com `html.escape` antes de criar as notas do `genanki`: o Anki lê o campo como HTML.
+- Se a pessoa já usa um baralho com um visual de que gosta, reaproveite o modelo dele (o CSS) em vez de criar um novo.
+- Antes de abrir a coleção, espere até não haver processo do Anki (`while pgrep -i anki > /dev/null; do sleep 5; done`) e confira a coleção com `pragma quick_check` (`sqlite3 <collection.anki2> 'pragma quick_check'` responde `ok`).
 - Gere o baralho com `genanki` a partir das linhas `Pergunta? → Resposta.` das seções `## Questions`, um subbaralho por módulo, guid estável por curso, aula e pergunta (`genanki.guid_for(curso, id + ':' + pergunta)`), para que gerar de novo atualize em vez de duplicar.
 - Importe com o Anki fechado, usando o Python do próprio Anki (conferido no Anki 26.11): `col.import_anki_package(ImportAnkiPackageRequest(package_path=..., options=ImportAnkiPackageOptions(with_scheduling=False)))`, de `anki.collection`. Reabra o Anki para sincronizar e confira no AnkiWeb.
 - Guarde o `.apkg` com `brain.py ingest <arquivo.apkg> --context C --title "..." --text-file <cartões em Markdown> --json` e relacione com a visão geral.
@@ -101,6 +143,22 @@ Versão: genanki 0.13.1 — conferido em 2026-12-17.
 ## Passo 7 — Conferir e limpar
 
 - Confira os arquivos e o vault no provedor (ex.: `rclone check <files/C> <remoto>:files/C` e o mesmo para as notas do vault).
-- Apague a pasta temporária dos vídeos e os arquivos com embeds e links assinados.
+- Se o sync automático do vault deixa `files/` de fora (por exemplo, o filtro do `rclone bisync` exclui `files/`), envie os arquivos antes de conferir:
+  ```bash
+  rclone copy <vault-root>/files/<contexto> <remoto>:files/<contexto> --transfers 4
+  rclone check --one-way <vault-root>/files/<contexto> <remoto>:files/<contexto>
+  ```
+- Conte as notas do curso no remoto e compare com o número local (ex.: `rclone lsf -R --files-only --include '*.md' <remoto>:<pasta-das-notas> | wc -l`).
+- `missing-file` do `lint` em notas antigas cujos arquivos estão só no provedor não é defeito do curso novo. Confira que nenhum aviso cita as notas dele.
+- Apague a pasta temporária dos vídeos, os arquivos com embeds e links assinados e o manifesto bruto da API.
 - Feche as abas que o agente abriu.
 - Conte à pessoa o que entrou (aulas, PDFs, cartões), o que ficou de fora (aulas vazias) e os pontos a conferir no vídeo.
+
+## Curso liberado aos poucos
+
+Há cursos que liberam as disciplinas ao longo de meses.
+
+- Registre na visão geral o calendário das disciplinas (as datas de liberação) e o que já foi guardado.
+- Com a autorização da pessoa, crie lembretes nas datas de liberação, no gerenciador de tarefas que ela usa.
+- Na rodada seguinte, liste de novo as aulas e guarde só os ids que ainda não estão em `files/<contexto>/`. O id da plataforma vai no começo do nome do arquivo (`<id>-<slug>.mp4`), então basta comparar a lista nova com os nomes.
+- Por fim, atualize a visão geral, o guia e o baralho. Gerar o baralho de novo não duplica os cartões, porque o guid é estável.
