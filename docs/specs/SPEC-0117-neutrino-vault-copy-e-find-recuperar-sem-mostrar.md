@@ -193,7 +193,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 696b08f | 2026-12-16 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — b87060d | 2026-12-16 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: reviewer (subagente): APPROVED — re-revisão após as correções do M1 e do R1 (conferidas nas fontes do KeePassXC 2.7.9); M2 foi para a SPEC-0119; nits nas Pendências — c79a276 | 2026-12-16 |
-| G5 Integração & CI | PENDING | | |
+| G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — af74734 | 2026-12-18 |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
