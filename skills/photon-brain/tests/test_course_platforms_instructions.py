@@ -19,7 +19,8 @@ O que o contrato exige que esteja escrito (as checagens aceitam português ou in
     Acrescentado pela SPEC-0122 (o corpo de uma seção inclui as subseções dela):
         uma seção cujo título cita Mediastream e cujo corpo cita `mdstrm` e `--referer` (UT-04);
         numa seção que cita API e JSON, um item sobre chamar a API da plataforma de dentro da página logada
-        (sessão/cookies da pessoa) (UT-04);
+        (sessão/cookies da pessoa) e um item que proíbe, com a negação antes do verbo, copiar ou exportar o
+        cookie/token para fora da página (UT-04; texto que manda exportar o cookie reprova);
         `condition_on_previous_text=False` (UT-05);
         uma seção que trata de saída degenerada da transcrição e de transcrever de novo (UT-05);
         uma seção cujo título cita curso grande e cujo corpo cita `setsid`, `flock` e, num item, o limite de
@@ -128,6 +129,19 @@ MEDIASTREAM = r"media\s?stream"
 API_JSON = r"\bAPI\b[\s\S]*\bJSON\b|\bJSON\b[\s\S]*\bAPI\b"
 LOGGED_IN = r"logad|logged[- ]?in|\bsess[ãa]o\b|\bsession\b|\bcookies?\b"
 IN_PAGE = r"p[áa]gina|\bpage\b|\bfetch\b|navegador|browser"
+# UT-04: o cookie/token não sai da página. A negação vem ANTES do verbo, na mesma frase, como nas regras de
+# segurança da SPEC-0121 ("nunca copie nem exporte o cookie" passa; "exporte os cookies" não); "sem copiar" vale.
+EXPORT_VERB = r"\b(?:cop|export|lev|envi|tir|extra|send|tak|leak|vaz)"
+NEG_BEFORE_EXPORT = NEG + r"[^.\n]*" + EXPORT_VERB + r"|\b(?:sem|without)\s+" + EXPORT_VERB.replace(r"\b", "", 1)
+API_IN_PAGE_RULE = (
+    (r"\bAPI\b", LOGGED_IN, IN_PAGE),
+    (r"\bcookies?\b|\btokens?\b", NEG_BEFORE_EXPORT),
+)
+# Textos que mandam levar o cookie para fora da página (UT-04, negativo): o verificador não pode aceitá-los.
+INVERTED_API = (
+    "- Exporte os cookies da sessão do navegador e chame a API com curl fora da página.\n",
+    "- Copie o cookie da página e use a API no terminal.\n",
+)
 DEGENERATE = r"degenera"
 RETRANSCRIBE = (r"re-?transcr|transcr\w*[^.\n]{0,60}(?:de novo|novamente|outra vez|again)|"
                 r"(?:de novo|novamente|again)[^.\n]{0,60}transcr")
@@ -204,9 +218,12 @@ class CoursePlatformsGuideTest(unittest.TestCase):
         with self.subTest("API JSON chamada de dentro da página logada"):
             api = [body for t, body in found if re.search(API_JSON, t + "\n" + body, FLAGS)]
             self.assertTrue(api, "nenhuma seção cita a API JSON da plataforma")
-            self.assertTrue(any(any_unit(items(body), r"\bAPI\b", LOGGED_IN, IN_PAGE) for body in api),
+            self.assertTrue(any(any_unit(items(body), *API_IN_PAGE_RULE[0]) for body in api),
                             ("nenhum item diz para chamar a API da plataforma de dentro da página logada "
                              "(sessão/cookies da pessoa)"))
+            self.assertTrue(any(any_unit(items(body), *API_IN_PAGE_RULE[1]) for body in api),
+                            ("nenhum item da seção da API proíbe (negação antes do verbo) copiar ou exportar o "
+                             "cookie/token para fora da página"))
 
     def test_transcription_without_previous_text_and_degenerate_output(self):
         """SPEC-0122:UT-05"""
@@ -270,6 +287,14 @@ class SafetyRulesRejectInvertedTextTest(unittest.TestCase):
             with self.subTest(f"{name} (invertido #{i})"):
                 self.assertFalse(rule_ok(text, RULES[name]),
                                  f"o verificador aceitou um texto que inverte a regra: {text!r}")
+
+
+    def test_api_rule_rejects_exported_cookie(self):
+        """SPEC-0122:UT-04"""
+        for i, text in enumerate(INVERTED_API):
+            with self.subTest(f"cookie levado para fora da página (invertido #{i})"):
+                self.assertFalse(rule_ok(text, API_IN_PAGE_RULE),
+                                 f"o verificador aceitou um texto que leva o cookie para fora da página: {text!r}")
 
 
 class SkillPointsToCoursePlatformsTest(unittest.TestCase):
