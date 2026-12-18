@@ -4,7 +4,7 @@ title: "photon-brain: guia de cursos com API da plataforma, Mediastream, curso g
 tier: lite
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-18
 parent:
 depends_on: []
@@ -158,7 +158,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 42eabbc | 2026-12-18 |
 | H2 Integração aprovada | PASS | aprovado por thomas — aprovado por thomas no chat em 2026-12-18; G5 PASS; CI do PR #98 verde | 2026-12-18 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-18 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 36a6d27 | 2026-12-18 |
 
 ### Histórico de reprovações
 - G1 FAIL 2026-12-18 — verify G1: FAIL — testes do plano sem tag no código versionado: SPEC-0122:UT-01, SPEC-01 — 35c748b
