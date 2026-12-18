@@ -5,8 +5,8 @@
 ## Saúde
 
 - Validação (G0): **6 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 5, approved 5, implemented 96
-- Impedimentos: **2 aberto(s)**, 30 resolvido(s)
+- Specs: proposed 5, approved 5, implemented 97
+- Impedimentos: **2 aberto(s)**, 31 resolvido(s)
 
 ## Impedimentos Abertos
 
@@ -242,6 +242,7 @@ flowchart LR
 | [SPEC-0119](SPEC-0119-neutrino-vault-store-recusa-titulo-e-grupo-que-comecam-com-h.md) | neutrino-vault: store recusa título e grupo que começam com hífen | lite | fix | proposed | 2026-12-11 | SPEC-0114 | SPEC-0116 | — |
 | [SPEC-0120](SPEC-0120-photon-brain-e-neutrino-vault-detector-de-segredo-pega-rotul.md) | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite | fix | proposed | 2026-12-11 | — | — | — |
 | [SPEC-0121](SPEC-0121-photon-brain-guia-cursos-de-plataformas-de-membros.md) | photon-brain: guia para guardar cursos de plataformas de membros | lite | feature | implemented | 2026-12-17 | — | — | — |
+| [SPEC-0122](SPEC-0122-photon-brain-guia-de-cursos-com-api-da-plataforma-mediastrea.md) | photon-brain: guia de cursos com API da plataforma, Mediastream, curso grande e liberação aos poucos | lite | feature | implemented | 2026-12-18 | — | — | — |
 
 ## ADRs
 
