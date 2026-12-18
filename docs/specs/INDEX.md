@@ -1,19 +1,19 @@
 # Índice de Specs
 
-> Gerado por `spec_graph.py index` em 2026-12-16 — não edite manualmente.
+> Gerado por `spec_graph.py index` em 2026-12-18 — não edite manualmente.
 
 ## Saúde
 
 - Validação (G0): **6 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 5, approved 4, in-progress 1, implemented 95
+- Specs: proposed 5, approved 4, in-progress 1, implemented 96
 - Impedimentos: **2 aberto(s)**, 30 resolvido(s)
 
 ## Impedimentos Abertos
 
 | Spec | ID | Tipo | Fase/Gate | Responsável | Aberto em | Idade | Descrição |
 |---|---|---|---|---|---|---|---|
-| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 29d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
-| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 15d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
+| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 31d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
+| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 17d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
 
 ## Cobertura de Pilares
 
@@ -38,7 +38,7 @@ Perfil: **minimo**
 |---|---|---|---|---|---|---|
 | 1 | SPEC-0117 | neutrino-vault: copy e find, recuperar sem mostrar | full/S | in-progress | 🔄 em andamento |  |
 | 1 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) |  |
-| 2 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 29d) | saiu da onda 1: arquivos em comum com SPEC-0117 |
+| 2 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 31d) | saiu da onda 1: arquivos em comum com SPEC-0117 |
 | 3 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0117; saiu da onda 2: arquivos em comum com SPEC-0073 |
 | 4 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
 | 5 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ⛔ aguarda implementação de SPEC-0117 | saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113 |
@@ -242,6 +242,7 @@ flowchart LR
 | [SPEC-0118](SPEC-0118-neutrino-vault-fluxo-do-agente-e-referencia-no-photon-brain.md) | neutrino-vault: fluxo do agente e referência no photon-brain | full | feature | approved | 2026-12-01 | SPEC-0114 | SPEC-0117 | — |
 | [SPEC-0119](SPEC-0119-neutrino-vault-store-recusa-titulo-e-grupo-que-comecam-com-h.md) | neutrino-vault: store, copy e find recusam nome e termo que começam com hífen | lite | fix | proposed | 2026-12-11 | SPEC-0114 | SPEC-0116, SPEC-0117 | — |
 | [SPEC-0120](SPEC-0120-photon-brain-e-neutrino-vault-detector-de-segredo-pega-rotul.md) | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite | fix | proposed | 2026-12-11 | — | — | — |
+| [SPEC-0121](SPEC-0121-photon-brain-guia-cursos-de-plataformas-de-membros.md) | photon-brain: guia para guardar cursos de plataformas de membros | lite | feature | implemented | 2026-12-17 | — | — | — |
 
 ## ADRs
 

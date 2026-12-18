@@ -9,6 +9,9 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`).
 
 ## [Unreleased]
 
+### Added
+- `references/course-platforms.md`: guia para guardar um curso comprado numa plataforma de membros (Cademi com o player ScaleUp, Hotmart Club com o player da Hotmart): mapear as aulas no navegador da pessoa, baixar o HLS com `yt-dlp --referer`, transcrever com `faster-whisper` na GPU, notas por aula com `ingest --text-file` e `new-note --type lecture`, visão geral, guia e Anki, com as regras de segurança (login pela pessoa, autorização explícita, links assinados fora do chat e apagados, só conteúdo comprado, CPF removido do texto). `SKILL.md` aponta o guia. Só documentação: o `brain.py` e a `BRAIN_VERSION` não mudam (ADR-0007) (SPEC-0121).
+
 ### Fixed
 - Regra de arquitetura de processo (`tests/brain_architecture_rules.py`, `subprocess_findings`): fora de `run_processor` passa a reportar também `from subprocess import ...`, `import subprocess as x`, `from os import system`/`popen`/`exec*`/`spawn*` e as chamadas feitas pelo apelido ou pelo nome importado, como a regra da `boson-atlas`. A regra é por nome e não pega acesso dinâmico (`__import__`, `importlib`, `getattr`). Só teste: o `brain.py` e a `BRAIN_VERSION` não mudam (ADR-0007) (SPEC-0062).
 
