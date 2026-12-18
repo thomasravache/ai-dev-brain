@@ -4,7 +4,7 @@ title: "neutrino-vault: copy e find, recuperar sem mostrar"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-01
 parent: SPEC-0114
 depends_on: [SPEC-0116]
@@ -196,7 +196,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — af74734 | 2026-12-18 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-18 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-18 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 0e26897 | 2026-12-18 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-16 — CHANGES REQUESTED (revisão de fc817dc): SKILL.md diz que TITULO sem grupo pega a entrada da raiz, mas o keepassxc-cli casa o título em qualquer grupo e pode copiar a credencial errada (M1); M2 vai para a SPEC-0119 — 35d34ce
