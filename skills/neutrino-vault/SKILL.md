@@ -26,10 +26,11 @@ Rode `python3 <skill-dir>/scripts/vault.py <comando>`, onde `<skill-dir>` é a p
 | `vault.py init --manager keepassxc --database CAMINHO [--key-file CAMINHO] [--cli CAMINHO] [--clip-seconds N] [--force] [--json]` | Grava a configuração local desta máquina (`$VAULT_CONFIG_HOME/config.yml`, senão `~/.config/neutrino-vault/config.yml`) e imprime o caminho. Arquivo existente sem `--force` sai com 2 (`já existe: <caminho> (use --force)`). Gerenciador sem adaptador ou `--clip-seconds` fora de 1..120 sai com 2 sem gravar. |
 | `vault.py config [--json]` | Configuração efetiva: os padrões (`clip_seconds` 10) e a CLI resolvida (a de `cli`, senão o PATH, senão os locais conhecidos do adaptador). Exit 3 sem configuração; exit 2 com configuração inválida. |
 | `vault.py doctor [--json]` | Uma linha `OK\|AVISO\|ERRO <item> — <detalhe>` por item, nesta ordem: `config`, `manager`, `database`, `key_file` (só se configurado), `cli` (caminho e versão; roda só `--version`, com timeout de 10 s) e `clip_seconds`. Exit 0 sem ERRO, 1 com ERRO, 3 sem configuração. |
+| `vault.py store --title TITULO [--group GRUPO] [--username U] [--url URL] [--notes TEXTO] (--prompt \| --generate [--length N]) [--json]` | Guarda uma credencial no cofre (veja **Guardar uma credencial**). Só roda num terminal interativo; imprime `ref: keepass://GRUPO/TITULO`. Exit 0 guardou, 1 o gerenciador não guardou, 2 campo inválido ou com cara de segredo, 3 sem terminal interativo ou sem configuração. |
 
 Chaves e recusas da configuração: `references/config.md`. Contrato do adaptador e operações permitidas e proibidas: `references/adapters.md`.
 
-Guardar (`store`), copiar (`copy`) e achar (`find`) chegam nas próximas versões (SPEC-0116 e SPEC-0117).
+Copiar (`copy`) e achar (`find`) chegam na próxima versão (SPEC-0117).
 
 ## Antes de qualquer fluxo
 
@@ -51,3 +52,24 @@ Converse com a pessoa; o `vault.py init` não é interativo e recebe tudo por fl
 5. Rode `vault.py init --manager keepassxc --database <caminho> [...]` e depois `vault.py doctor`. Mostre os ERRO e AVISO e como resolver cada um.
 
 A senha mestra nunca entra na configuração: a pessoa a digita no prompt do KeePassXC a cada operação.
+
+## Guardar uma credencial (`store`)
+
+Quando a pessoa pede "guarda essas credenciais pra mim", o agente **nunca pede o valor** do segredo (senha, token, PIN): ele passa ao `vault.py store` só o que não é segredo, e o valor é digitado ou gerado dentro do próprio gerenciador. Uma chamada por credencial.
+
+1. Combine com a pessoa o **título** (`--title`, 1..100 caracteres, sem `/`), o **grupo** (`--group`, ex.: `Trabalho` ou `Trabalho/Sistemas`; sem ele, a raiz do banco) e, se houver, **usuário** (`--username`), **URL** (`--url`) e **notas** (`--notes`). O grupo precisa existir no cofre: a skill não cria grupos (peça para a pessoa criar no app).
+2. Escolha o modo:
+   - `--prompt`: a pessoa digita o valor no prompt escondido do `keepassxc-cli`;
+   - `--generate [--length N]`: o próprio gerenciador gera o valor (padrão 24, de 8 a 128 caracteres), com letras, números e símbolos.
+3. O `store` **só roda num terminal interativo**, porque o gerenciador pede a senha mestra e o valor lá. Se o agente não tem terminal interativo (o caso comum), o comando sai com 3 e imprime a linha completa: mostre essa linha à pessoa e peça para ela rodar num terminal à parte, fora do Claude Code (outra janela de terminal; o modo de comando do próprio agente também roda sem terminal interativo, e o `store` sairia com 3 de novo). Nunca canalize nada para o stdin dele.
+4. A referência é determinística: `keepass://GRUPO/TITULO` (sem grupo: `keepass://TITULO`), com os mesmos valores de `--group` e `--title`. O agente monta a referência a partir deles, sem precisar ver a saída do `store` (que roda no terminal da pessoa); a pessoa só confirma que o gerenciador guardou a entrada. O `store` também a imprime no fim (`ref: keepass://GRUPO/TITULO`; com `--json`: `ref`, `entry`, `manager` e `generated`). É essa referência, e nunca o valor, que pode ir para uma nota (por exemplo, na photon-brain).
+
+Recusas (exit 2, nada roda):
+
+- texto com cara de segredo em qualquer campo (`senha: ...`, `token=...`, token de provedor, `PIN 1234`, bloco PEM): `isso parece um segredo em --<campo>`. A mensagem não repete o valor; o valor vai só no prompt do gerenciador (`--prompt`);
+- título ou segmento de grupo vazio, longo, com `/`, caractere de controle ou espaço nas pontas; usuário, URL ou notas com mais de 500 caracteres; quebra de linha fora das notas;
+- os dois modos juntos, nenhum modo, ou `--length` sem `--generate` ou fora de 8..128.
+
+Exit 1 quando o gerenciador não guarda (senha mestra errada, entrada que já existe, grupo que não existe): a mensagem dele aparece acima da orientação, e o `store` não tenta de novo.
+
+Usuário, URL e notas vão em argumento para o `keepassxc-cli` (não são segredos, mas aparecem na lista de processos enquanto ele roda): **não ponha dado pessoal sensível nas notas** (documento, dado de saúde, endereço); deixe isso para o próprio app do gerenciador.

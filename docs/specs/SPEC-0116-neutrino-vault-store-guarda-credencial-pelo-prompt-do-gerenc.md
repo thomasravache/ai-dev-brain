@@ -4,13 +4,13 @@ title: "neutrino-vault: store guarda credencial pelo prompt do gerenciador"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: implemented
 created: 2026-12-01
 parent: SPEC-0114
 depends_on: [SPEC-0115]
 consumes_contract: []
 contract_version: 1
-touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/SKILL.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/tests/test_store.py, skills/neutrino-vault/tests/test_store_cli.py, skills/neutrino-vault/tests/fakes.py, .claude-plugin/plugin.json]
+touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/SKILL.md, skills/neutrino-vault/references/adapters.md, skills/neutrino-vault/CHANGELOG.md, skills/neutrino-vault/tests/test_store.py, skills/neutrino-vault/tests/test_store_cli.py, skills/neutrino-vault/tests/fakes.py, .claude-plugin/plugin.json, README.md]
 adrs: [ADR-0028]
 external: []
 size: M
@@ -200,30 +200,36 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
 **Fase 1: Contrato e implementação**
-- [ ] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, UT-07, IT-01 com a tag `SPEC-0116:<ID>`, falhando pelo motivo certo
-- [ ] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
-- [ ] Refactor mantendo tudo verde
-- [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
+- [x] Red: UT-01, UT-02, UT-03, UT-04, UT-05, UT-06, UT-07, IT-01 com a tag `SPEC-0116:<ID>`, falhando pelo motivo certo
+- [x] Green: implementar o mínimo para passar, seguindo o padrão de referência da seção 4
+- [x] Refactor mantendo tudo verde
+- [x] Validar: suíte completa + lint + arquitetura (G2/G3)
 
 **Fase final: Integração, entrega e documentação**
-- [ ] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Deploy (G6): N/A — skills distribuídas pelo plugin
-- [ ] Relatório de Entrega, CHANGELOG e versão do plugin (G7)
+- [x] Review independente (G4)
+- [x] Integração + CI verde (G5) e H2
+- [x] Deploy (G6): N/A — skills distribuídas pelo plugin
+- [x] Relatório de Entrega, CHANGELOG e versão do plugin (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — db0be7a (árvore suja) | 2026-12-01 |
-| G1 Red | PENDING | | |
-| G2 Green | PENDING | | |
-| G3 Arquitetura | PENDING | | |
-| G4 Review | PENDING | | |
-| G5 Integração & CI | PENDING | | |
-| H2 Integração aprovada | PENDING | | |
-| G6 Deploy | PENDING | | |
-| G7 Pronto & Docs | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=24)) — 714689d | 2026-12-11 |
+| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 43f76c3 | 2026-12-11 |
+| G3 Arquitetura | PASS | arch_test exit 0 (OK) — 199102b | 2026-12-11 |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: reviewer (subagente): APPROVED — re-revisão após as correções dos achados 1, 2, 5 e R1/R2; achados 3 e 4 viraram SPEC-0120 e SPEC-0119; nits nas Pendências — 74fdfad | 2026-12-11 |
+| G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 71a672b | 2026-12-11 |
+| H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-11 |
+| G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-11 |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 94cccab | 2026-12-11 |
+
+### Histórico de reprovações
+- G2 FAIL 2026-12-11 — test exit 0 (OK); lint exit 127 (/bin/sh: 1: uvx: not found) — c066181
+- G2 PASS 2026-12-11 — depois de 1 reprovação(ões)
+- G4 FAIL 2026-12-11 — CHANGES REQUESTED (revisão de 599820e): SKILL.md manda rodar o store com ! no Claude Code, que não tem TTY (major); ref não chega ao agente quando a pessoa roda no terminal dela; argparse ecoa o valor em flag desconhecida — 113599c
+- G4 PASS 2026-12-11 — depois de 1 reprovação(ões)
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
@@ -235,38 +241,78 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ### O que foi entregue
 <!-- comportamento entregue do ponto de vista do usuário/sistema -->
+O comando `vault.py store` guarda uma credencial no cofre da pessoa.
+- **O que o agente passa:** só título, grupo, usuário, URL e notas.
+- **O valor:** a pessoa digita no prompt escondido do `keepassxc-cli` (`--prompt`), ou o gerenciador gera o valor (`--generate`, `--length` 8 a 128).
+- **Terminal:** o comando só roda num terminal interativo. Sem um, imprime a linha de comando para a pessoa rodar num terminal à parte e sai com 3.
+- **Saída:** imprime `ref: keepass://GRUPO/TITULO` (`--json` com `ref`, `entry`, `manager` e `generated`). A referência é determinística, e o agente a monta de `--group`/`--title` sem precisar da saída.
+- **Recusas:** campos com cara de segredo e argumentos inválidos são recusados com exit 2, sem repetir o valor.
+- **Versão:** plugin e `VAULT_VERSION` 2026.12.2.
 
 ### Como foi feito
 <!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/vault.py`:**
+  - `check_name`, `check_store`, `entry_path`, `store_argv`, `store_command` e `cmd_store`, mais o subparser `store`, com `--prompt` e `--generate` num grupo exclusivo obrigatório;
+  - a execução passa só pelo `run_adapter("keepassxc", "add", argv, interactive=True)` da SPEC-0115, e o processo herda o terminal;
+  - o detector `looks_secret` copia de `brain.py` as expressões `TOKEN_RE_SECRET`, `SECRET_LABEL_RE`, `SECRET_PIN_RE` e `SECRET_PLACEHOLDER_RE`, com um comentário que aponta a origem, e acrescenta o bloco PEM;
+  - ordem das checagens: campos (exit 2), configuração (exit 3), TTY (exit 3);
+  - a linha impressa sem TTY começa por `sys.executable` e usa `--opt=valor` com `shlex.quote`.
+- **Fora do contrato e aceito no G4:**
+  - um `OSError` ao iniciar o gerenciador, inclusive a CLI não encontrada, vira exit 1 com mensagem própria;
+  - a subclasse `Parser` faz todo erro de argumento sair com o usage, uma mensagem fixa e exit 2, sem nunca repetir o argv. Isso vale para todos os subcomandos.
+- **Achados do G4 corrigidos com teste antes:**
+  - o `SKILL.md` mandava rodar com `!` no Claude Code, que não tem TTY;
+  - a referência não chegava ao agente;
+  - o argparse repetia o valor em erros de argumento.
+- **Emendas:** só a de escopo, que põe `README.md` no `touches`, sem mudança de contrato.
 
 ### Prova de Correção
 <!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 714689d (G1), green em 43f76c3 (G2).
 
 ### Verificação
 <!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | argv do `add` na ordem do contrato: `--prompt`, `--generate --length`, `-k` primeiro, entrada sem grupo | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| UT-02 | sem TTY em stdin ou stdout: exit 3, linha de comando que o `shlex.split` devolve aos mesmos argumentos, CLI não chamada | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| UT-03 | campos inválidos do contrato saem com 2 sem chamar o adaptador | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| UT-04 | `looks_secret` e recusa de campo com cara de segredo sem repetir o valor; erros de argumento nunca repetem o argv | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| UT-05 | uma chamada, em lista, sem shell, sem `input=` nem stdin em pipe | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| UT-06 | gerenciador saindo com 1: exit 1 com a orientação, sem nova tentativa | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| UT-07 | `SKILL.md` (modos, terminal à parte, referência determinística, nunca pede o valor) e `adapters.md` (opções do `add` do `keepassxc-cli` 2.7) | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
+| IT-01 | `vault.py` real com `keepassxc-cli` falso: no pty recebe o argv com stdin em TTY e imprime o `ref:`; sem pty sai com 3 sem chamar a CLI | PASS | `skills/neutrino-vault/tests` (68 testes); G2 PASS em 43f76c3; G3 PASS; G4 `verify` 8/8 |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
 <!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: a skill chega pelo plugin `fermion` 2026.12.2 depois do merge.
 
 ### Pendências
 <!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- **SPEC-0119:** recusar título e grupo que começam com `-` (achado 4 do G4).
+- **SPEC-0120:** o detector de segredo pega o valor na linha seguinte ao rótulo e o rótulo em frase, nas duas skills (achado 3 do G4).
+- **Nits do G4, sem spec por enquanto:**
+  - o erro de argumento poderia citar o nome da opção, nunca o valor;
+  - C1 e Unicode de controle (U+2028, `\x85`) são aceitos no título, e ESC é aceito em `--username`/`--url`;
+  - Ctrl+C no prompt do gerenciador mostra um traceback;
+  - a linha impressa sem TTY só serve em shell POSIX;
+  - faltam casos-limite no UT-03 (grupo com mais de 200 caracteres, campos com mais de 500, `\r` e quebra de linha em `--url`).
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0116`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (sem mudança de contrato) | 2026-12-11 | `touches` passa a incluir `README.md` | A linha da `neutrino-vault` no README dizia que o `store` chegaria nesta spec; documentação raiz do G7, como na SPEC-0115 | Nenhuma | thomas (2026-12-11, no chat) |
