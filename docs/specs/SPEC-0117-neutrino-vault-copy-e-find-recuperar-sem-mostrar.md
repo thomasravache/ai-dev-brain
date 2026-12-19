@@ -216,7 +216,7 @@ Dois comandos novos, e nenhum deles mostra o valor de um segredo:
 - **`vault.py copy`:** copia a senha, o usuário, a URL ou o TOTP de uma entrada (`--attribute`) para a área de transferência, pelo caminho ou pela referência `keepass://GRUPO/TITULO`. O próprio KeePassXC limpa a área de transferência depois de `--seconds` (1 a 120, padrão `clip_seconds`).
 - **`vault.py find`:** lista só os caminhos das entradas que casam com um termo, em texto ou `--json`.
 
-Os dois pedem a senha mestra no terminal. Sem terminal interativo, imprimem a linha de comando para a pessoa rodar num terminal à parte. `VAULT_VERSION` 2026.12.3 e plugin 2026.12.6 (depois do merge da `main` com a SPEC-0121 e da SPEC-0116).
+Os dois pedem a senha mestra no terminal. Sem terminal interativo, imprimem a linha de comando para a pessoa rodar num terminal à parte. `VAULT_VERSION` 2026.12.3 e plugin 2026.12.7 (depois do merge da `main` com a SPEC-0121, a SPEC-0116 e a SPEC-0122).
 
 ### Como foi feito
 <!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
@@ -266,7 +266,7 @@ N/A — `type: feature`. Red em 99a2a06 (G1), green em 696b08f (G2).
 
 ### Deploy
 <!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
-Sem deploy: a skill chega pelo plugin `fermion` 2026.12.6 depois do merge. G5 PASS em af74734 (suíte completa e arquitetura no resultado integrado com a `main`).
+Sem deploy: a skill chega pelo plugin `fermion` 2026.12.7 depois do merge. G5 PASS em af74734 (suíte completa e arquitetura no resultado integrado com a `main`).
 
 ### Pendências
 <!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
