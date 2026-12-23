@@ -3174,15 +3174,11 @@ def cmd_index(project: Project, stdout: bool):
     if settings["index_policy"] == "release":
         print("index_policy: release — o INDEX.md só muda no comando `release`; `index --stdout` mostra o atual")
         return 0
-    write_index(project, text)
-    return 0
-
-
-def write_index(project: Project, text: str):
     project.specs_dir.mkdir(parents=True, exist_ok=True)
     dest = project.specs_dir / "INDEX.md"
     dest.write_text(text, encoding="utf-8")
     print(f"escrito: {project.rel(dest)}")
+    return 0
 
 
 def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
@@ -3555,9 +3551,9 @@ GATE_PILLAR = {"G3": "arquitetura", "G6": "entrega"}
 MANUAL_PREFIX = "MANUAL:"
 
 
-def run_shell(command: str, cwd: Path, own_group=False, env=None):
+def run_shell(command: str, cwd: Path, own_group=False, env=None, show=False):
     """(exit, última linha da saída). own_group: o comando roda num grupo próprio, para uma interrupção encerrar também
-    os filhos dele. env: variáveis somadas ao ambiente atual."""
+    os filhos dele. env: variáveis somadas ao ambiente atual. show: imprime a saída inteira."""
     full_env = dict(os.environ, **env) if env else None
     with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           encoding="utf-8", errors="replace", start_new_session=own_group, env=full_env) as process:
@@ -3569,6 +3565,9 @@ def run_shell(command: str, cwd: Path, own_group=False, env=None):
         except BaseException:  # inclusive SystemExit (exit_on_signals) e Ctrl-C
             stop_process(process, own_group)
             raise
+    if show:
+        print(out, end="")
+        print(err, end="", file=sys.stderr)
     lines = [l.strip() for l in (out + "\n" + err).splitlines() if l.strip()]
     summary = next((l for l in reversed(lines) if not l.startswith("---")), "")
     return process.returncode, summary[:90]
@@ -4846,6 +4845,16 @@ UNRELEASED_RE = re.compile(r"^## \[?unreleased\b", re.IGNORECASE)
 CHANGELOG_END_RE = re.compile(r"^## |^\[[^\]]+\]: ")  # próxima versão, ou os links do fim do arquivo
 
 
+CHANGELOG_ITEM_RE = re.compile(r"^[ \t]*[-*+] .*(?:\n[ \t]+\S.*)*", re.MULTILINE)
+CITED_RE = re.compile(r"\(\s*SPEC-\d{4,}(?:\s*(?:[,;]|\be\b)\s*SPEC-\d{4,})*\s*\)")
+
+
+def cited_specs(text: str) -> set:
+    """Specs que já têm entrada no CHANGELOG: as de parênteses só com IDs, num item da lista. Citação de passagem não conta."""
+    return {sid for item in CHANGELOG_ITEM_RE.findall(text) for group in CITED_RE.findall(item)
+            for sid in SPEC_REF_RE.findall(group)}
+
+
 def add_unreleased(text: str, entries: dict) -> str:
     """O CHANGELOG com `entries` no fim de cada categoria do `[Unreleased]`, criado se faltar; o resto fica igual."""
     eol = "\r" if "\r\n" in text else ""
@@ -4882,6 +4891,8 @@ def release_marker_commit(project: Project, marker: str) -> str:
         die(f"release_marker '{marker}' precisa ser um caminho dentro do projeto, relativo à raiz dele")
     if run_git(project.root, "cat-file", "-t", f"HEAD:./{marker}")[1].strip() != "blob":
         die(f"release_marker '{marker}' não é um arquivo commitado no git")
+    if run_git(project.root, "rev-parse", "--is-shallow-repository")[1].strip() == "true":
+        die("clone raso: sem o histórico completo não dá para achar a última versão; rode `git fetch --unshallow` antes")
     return run_git(project.root, "rev-list", "-1", "HEAD", "--", marker, env={"GIT_LITERAL_PATHSPECS": "1"})[1].strip()
 
 
@@ -4900,76 +4911,165 @@ def implemented_at(project: Project, commit: str) -> set:
     return found
 
 
+def index_implemented(project: Project):
+    """IDs que o INDEX.md da HEAD mostra como `implemented`; None se ele não está no git."""
+    index = (project.specs_dir / "INDEX.md").relative_to(project.root).as_posix()
+    code, text, _ = run_git(project.root, "cat-file", "blob", f"HEAD:./{index}", encoding="utf-8", errors="replace")
+    if code != 0:
+        return None
+    rows = [dict(zip(header, row)) for header, table in parse_tables(text) if "ID" in header for row in table]
+    return {sid for row in rows if row.get("Status") == "implemented" for sid in SPEC_REF_RE.findall(row["ID"])[:1]}
+
+
+def release_specs(project: Project, marker: str, policy: str) -> list:
+    """Specs fechadas que ainda não saíram numa versão. Com a política `release`, o INDEX.md só muda na versão: a spec que ele
+    não mostra fechada também entra, mesmo que o commit do marcador já a tenha (squash, rebase, marcador mudado à toa)."""
+    before = implemented_at(project, marker)
+    shown = index_implemented(project) if policy == "release" else None
+    if shown is not None:
+        before &= shown
+    return sorted((d for sid, d in project.specs.items() if d.status == "implemented" and d.tier != "epic" and sid not in before),
+                  key=lambda d: (len(d.id), d.id))
+
+
 def cmd_release(project: Project, dry_run: bool):
     """Monta o PR de versão com as specs fechadas desde a última: índice, CHANGELOG e `release_prepare`. Não commita."""
     settings, problems = release_settings(project)
     if problems:
         die(f"sdd-config: {problems[0]}")
     marker = release_marker_commit(project, settings["release_marker"])
-    if run_git(project.root, "status", "--porcelain", "--untracked-files=all", "--", ".")[1].strip():
+    code, dirty, err = run_git(project.root, "status", "--porcelain", "--untracked-files=all", "--", ".")
+    if code != 0:
+        die(f"o `git status` falhou, e sem ele não dá para saber se há mudança sem commit: {err.strip()}")
+    if dirty.strip():
         die("árvore suja: há mudança sem commit no projeto; faça commit ou guarde antes do `release`")
-    before = implemented_at(project, marker)
-    docs = sorted((d for sid, d in project.specs.items() if d.status == "implemented" and d.tier != "epic" and sid not in before),
-                  key=lambda d: (len(d.id), d.id))
+    docs = release_specs(project, marker, settings["index_policy"])
     if not docs:
         print(f"nenhuma spec fechada desde a última versão ({marker[:7]})")
         return 3
+    changelog = project.root / project.cfg("changelog", "CHANGELOG.md")
+    name = project.rel(changelog)
+    try:
+        old = changelog.read_bytes().decode("utf-8") if changelog.is_file() else None
+    except (OSError, UnicodeDecodeError) as error:
+        die(f"não dá para ler {name} em UTF-8: {error}")
+
     ids = " ".join(d.id for d in docs)
     print(f"Specs da versão (desde {marker[:7]}): {ids}\n")
-
-    changelog = project.root / project.cfg("changelog", "CHANGELOG.md")
-    old = changelog.read_bytes().decode("utf-8") if changelog.is_file() else None
-    cited = set(SPEC_REF_RE.findall(old or ""))
+    cited = cited_specs(old or "")
     entries = changelog_entries(d for d in docs if d.id not in cited)
-    command = settings["release_prepare"]
     if dry_run or old is None:
         print_changelog(entries)
+    if old is None:
+        print(f"{name} não existe: as entradas só são impressas")
+    elif not cited.isdisjoint(ids.split()):
+        print(f"Sem entrada nova, já citadas em {name}: {' '.join(sid for sid in ids.split() if sid in cited)}")
+    command = settings["release_prepare"]
     if dry_run:
-        print(f"CHANGELOG: {project.rel(changelog)}{' (não existe: as entradas só são impressas)' if old is None else ''}")
         print(f"release_prepare: {command or '(vazio)'}\n--dry-run: nada foi gravado")
         return 0
+    changes = {project.specs_dir / "INDEX.md": build_index(project).encode("utf-8")}
+    if old is not None and entries:
+        changes[changelog] = add_unreleased(old, entries).encode("utf-8")
+    return run_release(project, changes, command, ids)
 
-    index = project.specs_dir / "INDEX.md"
-    written = {index: index.read_bytes() if index.exists() else None}
-    if old is not None:
-        written[changelog] = changelog.read_bytes()
-    code, summary = 1, "interrompido"
+
+def run_release(project: Project, changes: dict, command: str, ids: str) -> int:
+    """Grava `changes` ({arquivo: bytes}) e roda o `release_prepare`. Se ele falha ou é interrompido, desfaz; se mexe no
+    HEAD, só avisa: desfazer commit ou troca de branch é da pessoa."""
+    before = {path: path.read_bytes() if path.exists() else None for path in changes}
+    head, code = head_state(project.root), None
+    moved = False
     try:
         with exit_on_signals():
-            write_index(project, build_index(project))
-            if old is not None and entries:
-                changelog.write_bytes(add_unreleased(old, entries).encode("utf-8"))
-                print(f"escrito: {project.rel(changelog)}")
-            code, summary = (run_shell(command, project.root, own_group=True, env={"SDD_RELEASE_SPECS": ids}) if command
-                             else (0, "nenhum comando"))
+            for path, content in changes.items():
+                path.write_bytes(content)
+                print(f"escrito: {project.rel(path)}")
+            code = run_shell(command, project.root, own_group=True, env={"SDD_RELEASE_SPECS": ids}, show=True)[0] if command else 0
     finally:
-        if code != 0:
-            with hold_signals():
-                undo_release(project, written)
-    if code != 0:
-        print(f"erro: release_prepare falhou: exit {code} ({summary}); os arquivos versionados voltaram ao que eram",
-              file=sys.stderr)
+        with hold_signals():
+            moved = head_state(project.root) != head
+            if code != 0:
+                print("erro: o `release` foi interrompido" if code is None else f"erro: release_prepare falhou: exit {code}",
+                      file=sys.stderr)
+            if moved:
+                warn_moved_head(project.root, head)
+            elif code != 0:
+                undo_release(project, before, changes)
+    if code != 0 or moved:
         return 1
-    print(f"release_prepare: {summary}\nNada foi commitado: confira o diff e abra o PR de versão.")
+    print("Nada foi commitado: confira o diff e abra o PR de versão.")
     return 0
 
 
-def undo_release(project: Project, written: dict):
-    """Volta os arquivos versionados do projeto e os de `written` ({arquivo: bytes de antes, ou None se não existia}).
-    Arquivo novo do comando não é apagado, é listado."""
-    run_git(project.root, "reset", "-q", "--", ".")
-    code, _, err = run_git(project.root, "checkout", "-q", "--", ".")
-    if code != 0:
-        print(f"aviso: o git não restaurou os arquivos: {err.strip()}", file=sys.stderr)
-    for path, content in written.items():
+def head_state(root: Path) -> tuple:
+    """(SHA do HEAD, branch); a branch é "" com o HEAD solto."""
+    return tuple(run_git(root, *args)[1].strip() for args in (("rev-parse", "HEAD"), ("symbolic-ref", "-q", "--short", "HEAD")))
+
+
+def warn_moved_head(root: Path, before: tuple):
+    (old, old_branch), (new, new_branch) = before, head_state(root)
+    back = [] if new_branch == old_branch else [f"git switch {old_branch}" if old_branch else f"git switch --detach {old}"]
+    print(f"erro: o commit ou a branch mudou durante o release_prepare: era {old[:12]} ({old_branch or 'HEAD solto'}), agora é "
+          f"{new[:12]} ({new_branch or 'HEAD solto'}). Nada foi restaurado.\nPara desfazer, mantendo os arquivos como estão: "
+          f"{' && '.join([*back, f'git reset {old}'])}", file=sys.stderr)
+
+
+def undo_release(project: Project, before: dict, changes: dict):
+    """Desfaz o `release` sem perder trabalho da pessoa. `before`: {arquivo: bytes de antes, ou None se não existia}, para o
+    que o git não acompanha. Arquivo novo do comando não é apagado, é listado."""
+    done = restore_tracked(project.root)
+    for path, content in before.items():
+        now = path.read_bytes() if path.exists() else None
+        if now == content:
+            continue
+        if now not in (None, changes[path]):  # alguém mexeu nele depois do `release`, e o git não o restaurou
+            code, blob, _ = run_git(project.root, "hash-object", "-w", "--no-filters", "--", str(path))
+            if code != 0:
+                print(f"aviso: {project.rel(path)} não voltou: não foi possível guardar o conteúdo de agora", file=sys.stderr)
+                done = False
+                continue
+            print(f"{project.rel(path)}: o conteúdo de agora ficou guardado; veja com `git cat-file blob {blob.strip()}`",
+                  file=sys.stderr)
         if content is None:
-            path.unlink(missing_ok=True)
-        elif not path.exists() or path.read_bytes() != content:
+            path.unlink()
+        else:
             path.write_bytes(content)
     created = run_git(project.root, "ls-files", "-z", "--others", "--exclude-standard", encoding="utf-8", errors="replace")[1]
     if created:
         print("arquivos novos do release_prepare, que não foram apagados: " + ", ".join(created.rstrip("\0").split("\0")),
               file=sys.stderr)
+    print("arquivos restaurados: o git não vê mais diferença nos arquivos versionados do projeto" if done
+          else "confira com `git status`: há arquivo que não voltou ao que era", file=sys.stderr)
+
+
+def restore_tracked(root: Path) -> bool:
+    """Volta ao HEAD só os arquivos do projeto que o git vê como mudados, depois de guardar o estado de agora num commit solto.
+    True se, no fim, o git não vê mais diferença. Os nomes vão por stdin e valem como nomes, não como padrões."""
+    def git(*args, names=None):
+        return run_git(root, *args, input=names, env={"GIT_LITERAL_PATHSPECS": "1"}, encoding="utf-8", errors="surrogateescape")
+
+    diff = ("diff", "HEAD", "--name-only", "--no-renames", "--relative", "-z")
+    code, changed, err = git(*diff)
+    if code == 0 and not changed:
+        return True
+    if code == 0:
+        code, saved, err = git("stash", "create")
+        if code == 0 and not saved.strip():
+            code, err = 1, "o `git stash create` não guardou o estado de agora"
+    if code == 0:
+        print(f"o estado de antes da restauração ficou guardado no commit {saved.strip()}; para trazer um arquivo de lá: "
+              f"`git checkout {saved.strip()[:12]} -- <arquivo>`", file=sys.stderr)
+    for command in ("reset", "checkout"):  # o reset tira do stage o arquivo novo do comando, e o checkout não o apaga
+        if code == 0 and changed:
+            code, _, err = git(command, "-q", "--pathspec-from-file=-", "--pathspec-file-nul", names=changed)
+        if code == 0:
+            code, changed, err = git(*diff)
+    if code == 0 and not changed:
+        return True
+    reason = (err.strip().splitlines() or ["ainda há diferença em " + ", ".join(changed.rstrip("\0").split("\0"))])[0]
+    print(f"aviso: o git não conseguiu voltar os arquivos versionados (precisa do git 2.25 ou mais novo): {reason}", file=sys.stderr)
+    return False
 
 
 # ---------------------------------------------------------------- retro (retrospectiva entre projetos, SPEC-0074)

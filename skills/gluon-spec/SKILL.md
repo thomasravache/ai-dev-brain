@@ -63,7 +63,7 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `set ID [ID ...] key=value ...` | Update frontmatter (`today` = current date; lists as `[A, B]`) |
 | `impacted SPEC-X` | Specs affected by a change in SPEC-X |
 | `index [--stdout]` | Regenerate `docs/specs/INDEX.md` (status, waves, Mermaid graph, ADRs); with `index_policy: release` it writes nothing, and `--stdout` shows the current index |
-| `release [--dry-run]` | Builds the version PR from the specs closed since the last commit that changed `release_marker`: writes `INDEX.md`, adds the entries to `[Unreleased]` in `changelog` and runs `release_prepare` with `SDD_RELEASE_SPECS`. Commits nothing. Exit 1: `release_prepare` failed and tracked files were restored; 2: dirty tree or invalid config; 3: nothing to release |
+| `release [--dry-run]` | Builds the version PR from the specs closed since the last commit that changed `release_marker` (with `index_policy: release`, also those `INDEX.md` doesn't show as `implemented` yet): writes `INDEX.md`, adds the entries to `[Unreleased]` in `changelog`, lists the specs already there and runs `release_prepare` with `SDD_RELEASE_SPECS`. Commits nothing. Exit 1: `release_prepare` failed (tracked files are restored, after the current state is saved in a git object) or moved `HEAD` (nothing is restored; the message says how to undo it); 2: dirty tree, shallow clone or invalid config; 3: nothing to release |
 | `pillars` | Coverage of the delivery pillars required by `pillars.profile` (covered, proposed, waived, **without decision**) and recurring N/A — see `references/pillars.md` |
 | `living-docs [--init]` | Coverage of the living docs in `living_docs` (journey guide, system map): critical journeys and accepted ADRs cited or missing; `--init` creates the missing ones from the templates (never overwrites) |
 | `new-adr --baseline <pillar>` | Creates a pillar's ADR with verifiable rules already written and blanks for the project's tool choices (always `proposed`) |
@@ -288,7 +288,7 @@ Cancelling: `set SPEC-X status=deprecated` and add `> Deprecated: <motivo>` unde
 - **`status` before every step.** Never rely on memory of the process; the files are the state.
 
 - **No implementation code in the Architect role.** Without subagents, switch roles explicitly (solo mode in `references/multi-agent.md`) — all gates still apply.
-- **Single writer for SDD records.** Only the Architect edits `docs/specs/` and `docs/adr/` (status, checklist, gates, impediments, amendments, delivery report), in the main checkout. Subagents report; they never edit spec files in their worktrees — so the index is always current and branches never conflict on specs.
+- **Single writer for SDD records.** Only the Architect edits `docs/specs/` and `docs/adr/` (status, checklist, gates, impediments, amendments, delivery report), in the main checkout. Subagents report; they never edit spec files in their worktrees — so branches never conflict on specs, and the index stays current (with `index_policy: release`, `index --stdout` shows the current one).
 - **No untracked stop.** Every question goes to *Questões em Aberto* and every impediment to the *Registro de Impedimentos* before anything else happens.
 - **No self-approval.** H1, H2 and production releases only from the human, in chat.
 - **No silent deviation** from the existing architecture: `type: migration` or an approved ADR, or it's a G4 blocker.
