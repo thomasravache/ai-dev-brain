@@ -24,6 +24,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 from test_abuse_cases import before_plan, case, table, without_security
+from test_private_mode import PrivateEnv, commit_file
 from test_security_scans import gate_row, pass_until
 from test_spec_graph import SKILL, Project, git, sg
 
@@ -276,6 +277,62 @@ class ForgottenTriggerTest(PathsTest):
         with self.subTest("arquivo de teste"):
             self.change("tests/preço novo.py", kind="test")
             self.assertIn("[G1] PASS  commits red só alteram testes\n", self.verify().stdout)
+
+    def test_pr_check_reads_odd_file_names_like_common_ones(self):
+        """SPEC-0134:UT-01 — no `pr-check`, o PR com nome acentuado, com espaço ou aspas tem a mesma saída que o de nome
+        comum, com o nome legível: dentro de `touches`, fora dele e em PR `[no-spec]`."""
+        self.p.configure()
+        self.declare("none")
+        git(self.root, "branch", "livre", "main")
+        spec = ("--title", f"feat: x [{self.sid}]", "--body", f"## Como foi testado\n\nRefs: {self.sid}")
+        free = ("--title", "docs: x [no-spec]", "--body", "")
+        for label, branch, args, path, words in (
+                ("dentro de touches", "sdd/cupom", spec, "src/billing/{}.py", None),
+                ("fora de touches", "sdd/cupom", spec, "lib/{}.py", "touches"),
+                ("[no-spec], documento", "livre", free, "guia/{}.md", None),
+                ("[no-spec], código", "livre", free, "src/{}.py", "[no-spec] altera arquivos")):
+            git(self.root, "switch", "-q", branch)
+            outputs = {}
+            for name in ("comum", "preço", 'cupom "vip" novo'):
+                self.p.commit(f"feat(app): change\n\nRefs: {self.sid}", path.format(name))
+                outputs[name] = self.p.run("pr-check", "--base", "main", *args).stdout
+                git(self.root, "reset", "-q", "--hard", "HEAD~1")
+            common, file = outputs.pop("comum"), path.format("comum")
+            self.assertEqual(file in common, bool(words), f"preparo do teste: {common}")
+            self.assertIn(words or "pr-check", common, "preparo do teste")
+            for name, output in outputs.items():
+                with self.subTest(label, name=name):
+                    self.assertEqual(output, common.replace(file, path.format(name)))
+
+    def test_lite_spec_and_private_mode_follow_the_same_rule(self):
+        """SPEC-0134:UT-01 — a spec `lite` e o modo privado, que só tem a branch para achar os arquivos, também reprovam; com
+        o gatilho declarado e com caso, calam."""
+        config = f"security:\n  cases: fail\n  paths:\n    {BILLING}\n"
+
+        def check(run, path, sid):
+            text = without_security(path.read_text(encoding="utf-8"))
+            section = f"### Casos de Abuso\n{table(case('AB-01', 'dinheiro'))}"
+            for value, body, found in (("none", text, 1), ("[dinheiro]", before_plan(text, section), 0)):
+                path.write_text(body.replace("\nstatus: ", f"\nsecurity: {value}\nstatus: ", 1), encoding="utf-8")
+                out = run("verify", sid)
+                lines = [line for line in out.stdout.splitlines() if cites("dinheiro", line)]
+                self.assertEqual(len(lines), found, out.stdout + out.stderr)
+                self.assertTrue(all(line.startswith("[G4] FAIL") and COUPON in line for line in lines), lines)
+
+        with self.subTest("lite"):
+            sid = self.p.new("lite", "Desconto")
+            self.p.fill(sid, touches="[src/**]")
+            self.p.configure(BILLING)
+            self.p.commit(f"feat(app): change\n\nRefs: {sid}", COUPON)
+            check(self.p.run, self.p.path(sid), sid)
+        with self.subTest("modo privado"):
+            e = PrivateEnv(self.tmp / "privado")
+            e.init()
+            self.assertEqual(e.run("new", "--tier", "lite", "--title", "Desconto").returncode, 0)
+            (e.spec_root / "sdd-config.yml").write_text(BASE_CONFIG + config, encoding="utf-8")
+            subprocess.run(["git", "switch", "-q", "-c", "fix/desconto"], cwd=e.repo, env=e.env, check=True)
+            commit_file(e, COUPON, "x = 1\n", "corrige desconto")
+            check(e.run, next((e.spec_root / "specs").glob("SPEC-0001-*.md")), "SPEC-0001")
 
     def test_renamed_file_counts_in_both_paths(self):
         """SPEC-0134:UT-01 — arquivo movido para fora do caminho sensível, ou para dentro dele, é arquivo sensível."""
