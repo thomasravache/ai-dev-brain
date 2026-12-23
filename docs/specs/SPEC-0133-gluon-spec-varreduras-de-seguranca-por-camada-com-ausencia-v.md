@@ -195,6 +195,17 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|---|---|---|---|---|
 | IMP-01 | 2026-12-23 | G1 | spec | A seção 5 diz que a última linha da varredura vai para a evidência 'já mascarada como hoje', mas não existe máscara: run_shell só corta em 90 caracteres. Um segredo na última linha da camada secrets seria gravado na spec e visto pelo agente | busca por máscara no spec_graph.py: nenhuma. Proposta de emenda: na camada secrets a evidência e a saída trazem só o código de saída; nas outras, a última linha cortada em 90 caracteres, como hoje | thomas (emenda) | Emenda v2 — a camada secrets grava e mostra só o código de saída; aprovada por thomas em 2026-12-23 | 2026-12-23 |
 
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-23T13:52:32Z | review | major | configuracao-invalida-falha-aberta | 8d7efeb: linha de security que o leitor de YAML não entende some em silêncio: 'secrets: >-' roda '>-' e passa; valor em duas linhas, chave entre aspas, tabulação, recuo diferente e chave repetida perdem a varredura |  |  |  |
+| ACH-02 | 2026-12-23T13:52:32Z | review | minor | saida-nao-utf8-derruba-o-gate | 8d7efeb: saída que não é UTF-8 derruba o gate com traceback, sem rodar as outras camadas nem registrar |  |  |  |
+| ACH-03 | 2026-12-23T13:52:33Z | review | minor | documentacao-incompleta | 8d7efeb: SKILL.md (etapa 7) e multi-agent.md não citam --env production nem as camadas do G5 |  |  |  |
+| ACH-04 | 2026-12-23T13:52:33Z | review | minor | regra-sem-teste | 8d7efeb: espaços em volta do --env e --env vazio não têm teste |  |  |  |
+| ACH-05 | 2026-12-23T13:52:33Z | review | minor | evidencia-de-etapa-perdida | 8d7efeb: o G6 de produção sobrescreve o resultado da varredura feita em teste |  |  |  |
+| ACH-06 | 2026-12-23T13:52:33Z | review | minor | ambiente-desconhecido-roda-varredura | 8d7efeb: --env live e --env prod-eu contam como teste e rodam dynamic |  |  |  |
+
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
