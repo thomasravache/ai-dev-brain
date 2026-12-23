@@ -333,10 +333,11 @@ class DeclarationTest(PropertyTest):
                     self.assert_charged(self.put(tier, body, before=before), label)
 
     def test_placeholder_is_not_a_reason(self):
-        """SPEC-0135:UT-03 — (ACH-04) texto de modelo não é motivo, em "Nenhuma — …" nem no "N/A — …" de Casos de Abuso; um
-        motivo de verdade entre parênteses, ou com aspas e crases, continua aceito."""
-        placeholders = ("<motivo>", "(motivo)", "`motivo`", "\"motivo\"", "'motivo'", "…", "...", "N/A")
-        real = (f"({REASON})", f"\"Ajuda\": {REASON}", f"`ajuda.md`: {REASON}", f"o motivo é que {REASON}")
+        """SPEC-0135:UT-03 — (ACH-04, ACH-07) texto de modelo não é motivo, em "Nenhuma — …" nem no "N/A — …" de Casos de
+        Abuso, com ou sem `<` e `>`; um motivo de verdade é aceito, também entre parênteses, aspas, crases ou esses sinais."""
+        placeholders = ("<motivo>", "(motivo)", "`motivo`", "\"motivo\"", "'motivo'", "…", "...", "N/A", "<N/A>", "<>")
+        real = (f"({REASON})", f"\"Ajuda\": {REASON}", f"`ajuda.md`: {REASON}", f"o motivo é que {REASON}",
+                "<só muda texto da ajuda>", "<Botao> muda de cor")
 
         def copied(word, sid):
             """O exemplo que a própria mensagem de erro mostra entre aspas, sem o começo."""
@@ -356,7 +357,7 @@ class DeclarationTest(PropertyTest):
         for tier in TIERS:
             self.configure(FAIL)
             example = copied("Nenhuma", self.put(tier))
-            for reason in (*placeholders, example):
+            for reason in (*placeholders, example, example.strip("<>")):
                 for text in (f"Nenhuma — {reason}", f"- **Nenhuma**: {reason}", f"**Nenhuma — {reason}**"):
                     with self.subTest("Nenhuma, texto de modelo", tier=tier, text=text):
                         self.assert_charged(self.put(tier, text), text, "dinheiro")
@@ -365,7 +366,7 @@ class DeclarationTest(PropertyTest):
                     self.assert_clean(self.put(tier, f"Nenhuma — {reason}"), reason)
             self.configure(policies["fail"][0])
             example = copied("N/A", abuse_reason("motivo"))
-            for reason in (*placeholders, example):
+            for reason in (*placeholders, example, example.strip("<>")):
                 with self.subTest("N/A, texto de modelo", tier=tier, reason=reason):
                     sid = abuse_reason(reason)
                     for block, level in policies.values():
@@ -437,6 +438,7 @@ class TableTest(PropertyTest):
             for label, row, words in (
                     ("ID com um dígito", inv("INV-2"), ["INV-2"]), ("ID com letra no fim", inv("INV-02x"), ["INV-02x"]),
                     ("ID com outro prefixo", inv("PROP-02"), ["PROP-02"]), ("ID de teste", inv("UT-02"), ["UT-02"]),
+                    ("número de fatura no lugar do ID", inv("INV-2024-001"), ["INV-2024-001"]),
                     ("sem ID", inv("", rule="regra sem ID"), [no_id]),
                     ("sem origem", inv("INV-02", origin=""), ["INV-02", "origem"]),
                     ("origem com traço", inv("INV-02", origin="—"), ["INV-02", "origem"]),
@@ -513,6 +515,65 @@ class TableTest(PropertyTest):
                 with self.subTest(label, tier=tier, status="proposed"):
                     self.assert_charged(self.put(tier, body), label, "dinheiro")
                     self.assert_clean(self.put(tier, body, security="[acesso]"), "fora de risco")
+
+    def test_invoice_number_is_not_a_property_id(self):
+        """SPEC-0135:UT-07 — (ACH-06) `INV-2024-001`, número de fatura numa célula, não faz da seção de outro assunto uma
+        seção de propriedades, nem sozinha nem ao lado de uma tabela de propriedades."""
+        everywhere = {**SILENT, "fail": FAIL, "warn": WARN}
+        invoices = "| Campo | Exemplo |\n|---|---|\n| fatura | {} |"
+        for tier in TIERS:
+            for label, body in (("a célula toda", invoices.format("INV-2024-001")),
+                                ("no meio da célula", invoices.format("ex.: INV-2024-001, INV-2024-002")),
+                                ("sem barra final", bare(*invoices.format("INV-2024-001").split("\n")))):
+                for status in ("approved", "in-progress", "implemented"):
+                    with self.subTest(label, tier=tier, status=status):
+                        self.assert_clean(self.put(tier, body, status=status), label, everywhere)
+                with self.subTest(label, tier=tier, status="proposed"):
+                    self.assert_charged(self.put(tier, body), label, "dinheiro")
+            with self.subTest("ao lado da tabela de propriedades", tier=tier):
+                body = f"{props(inv('INV-01'))}\n\n{invoices.format('INV-2024-001')}"
+                self.assert_clean(self.put(tier, body), "tabela vizinha", everywhere)
+
+    def test_two_contract_columns_make_a_property_table(self):
+        """SPEC-0135:UT-05 — (guarda, ACH-08) duas colunas do contrato bastam para a tabela ser conferida, e `ID` é uma."""
+        no_id = ("linha 1", "sem id")
+        for tier in TIERS:
+            for columns, row, word in (("ID | Origem", "A1 | contrato", "A1"), ("ID | Testes", "A1 | UT-01", "A1"),
+                                       ("Nome | ID | Entradas e bordas", "total | A1 | zero", "A1"),
+                                       ("Origem | Testes", "contrato | UT-01", no_id),
+                                       ("Para toda entrada… | Nome | Origem", "vale | total | contrato", no_id)):
+                rule = "|".join("---" for _ in columns.split("|"))
+                self.assert_table_error(columns, tier, f"| {columns} |\n|{rule}|\n| {row} |", word, security="[acesso]")
+
+    def test_neighbor_table_of_another_subject_is_not_checked(self):
+        """SPEC-0135:UT-05 — (guarda, ACH-08) na mesma seção, a tabela bem formada de outro assunto não é conferida."""
+        good = props(inv("INV-01"))
+        for tier in TIERS:
+            for other in ("| Nome | Tipo |\n|---|---|\n| total | decimal |", "| Nome | Origem |\n|---|---|\n| total | API |"):
+                for body in (f"{good}\n\n{other}", f"{other}\n\n{good}"):
+                    for status in ("proposed", "in-progress"):
+                        with self.subTest(tier=tier, status=status, body=body):
+                            self.assert_clean(self.put(tier, body, status=status), "tabela vizinha",
+                                              {**SILENT, "fail": FAIL, "warn": WARN})
+
+    def test_broken_row_without_id_is_an_error(self):
+        """SPEC-0135:UT-05 — (guarda, ACH-08) linha quebrada sem ID, numa seção com tabela de propriedades, é acusada."""
+        good, lost = inv("INV-01"), inv("", rule="regra solta")
+        for tier in TIERS:
+            for label, body in (("sem a barra final", props(good, bare(lost))),
+                                ("sem a barra inicial", props(good, "regra solta | contrato | zero | UT-01 |")),
+                                ("depois de uma linha em branco", props(good, "", lost))):
+                self.assert_table_error(label, tier, body, "regra solta")
+
+    def test_reason_counts_in_any_of_the_sections(self):
+        """SPEC-0135:UT-03 — (guarda, ACH-08) "Nenhuma — motivo" vale em qualquer uma das seções Propriedades."""
+        none, other = f"Nenhuma — {REASON}", "| Nome | Tipo |\n|---|---|\n| total | decimal |"
+        for tier in TIERS:
+            again = HEADING[tier].replace("6.3", "6.4")
+            for label, first, second in (("na primeira", none, other), ("na última", other, none),
+                                         ("na primeira, com a última vazia", none, "")):
+                with self.subTest(label, tier=tier):
+                    self.assert_clean(self.put(tier, f"{first}\n\n{again}\n{second}"), label)
 
     def test_property_row_never_disappears(self):
         """SPEC-0135:UT-05 — (ACH-02) linha INV-NN em segunda tabela, sem barras, em segunda seção ou numa tabela com outras
