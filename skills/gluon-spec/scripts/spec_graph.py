@@ -2109,19 +2109,24 @@ def abuse_cases(doc: Doc):
 
 
 def unread_rows(text: str) -> list:
-    """Linhas começadas com `|` que o parse_tables não lê: sem a barra final, ou em bloco sem cabeçalho e separadora."""
-    unread, block = [], []
-    for line in [*text.split("\n"), ""]:
-        line = line.strip()
-        if line.startswith("|") and line.endswith("|") and len(line) > 1:
-            block.append(line)
-            continue
-        if not parse_tables("\n".join(block)):
-            unread += block
-        block = []
-        if line.startswith("|"):
-            unread.append(line)
-    return [line for line in unread if re.search(r"\w", line)]
+    """Linhas de tabela que o parse_tables não lê: sem a barra do começo ou do fim, ou em bloco sem cabeçalho e separadora.
+    A linha sem barra corta a tabela; só ela é apontada, porque as de baixo voltam a ser lidas com a correção."""
+    unread = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        lines = [line.strip() for line in paragraph.split("\n")]
+        if not any(line.startswith("|") for line in lines):
+            continue  # texto comum com `|` no meio
+        broken, blocks = [], [[]]
+        for line in lines:
+            if line.startswith("|") and line.endswith("|") and len(line) > 1:
+                blocks[-1].append(line)
+                continue
+            blocks.append([])
+            if CELL_SPLIT_RE.search(line) and re.search(r"\w", line):
+                broken.append(line)
+        unread += broken or [line for block in blocks if not parse_tables("\n".join(block))
+                             for line in block if re.search(r"\w", line)]
+    return unread
 
 
 def validate_abuse_cases(project: Project, doc: Doc, defined, add):
@@ -2133,8 +2138,8 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     seen, covered = set(), set()
     for line in unread_rows(text):
         cid = ABUSE_ID_RE.search(line)
-        add("ERROR", sid, f"{ABUSE_SECTION}: linha fora da tabela ({cid.group() if cid else line[:60]}) — confira a barra "
-                          "final, a linha separadora e linhas em branco no meio")
+        add("ERROR", sid, f"{ABUSE_SECTION}: linha fora da tabela ({cid.group() if cid else line[:60]}) — confira as barras "
+                          "do começo e do fim, a linha separadora e linhas em branco no meio")
     for header, rows in tables:
         cols = [norm(c) for c in header]
         for number, row in enumerate(rows, start=1):
@@ -2165,7 +2170,7 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     if not declared:
         add(level, sid, f"security não declarado: liste os gatilhos da mudança ({', '.join(known)}) ou use none")
     elif declared == ["none"]:
-        reasons = [r.strip(" \t.:;—–-") for r in re.findall(r"^[ \t]*N/A\b(.*)", text, re.MULTILINE)]
+        reasons = [r.strip(" \t.:;*—–-") for r in re.findall(r"^[ \t>*-]*N/A\b(.*)", text, re.MULTILINE)]
         if seen:
             add(level, sid, f"security: none junto de casos em {ABUSE_SECTION}: declare os gatilhos deles ou tire os casos")
         elif not any(r and norm(r) != "motivo" for r in reasons):

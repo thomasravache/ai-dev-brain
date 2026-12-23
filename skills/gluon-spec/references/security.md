@@ -42,7 +42,7 @@ Login, sign-up, roles, plans, sessions, any route or record that is not for ever
 | `admin-no-cadastro` | sign-up or profile update with an extra field, such as `role=admin` | the field is ignored or refused; the role comes only from the server | v5.0.0-15.3.3 | send the extra field and read the account back: ordinary role; a normal sign-up works |
 | `forca-bruta-codigo` | many guesses of a login or recovery code | attempts are limited per account and the code expires and works once | v5.0.0-6.6.3, v5.0.0-6.5.1, v5.0.0-6.5.5 | exceed the limit, then send the right code: refused; right code within the limit: works, and fails the second time |
 | `sessao-apos-logout` | reuse the old session or token after logout | 401: the session ended on the server, not only in the browser | v5.0.0-7.4.1 | keep the token, log out, call again: denied; before logout: works |
-| `cookie-de-sessao-exposto` | script in the page reads the session cookie, or it travels without HTTPS or from another site | cookie with `HttpOnly`, `Secure` and the right `SameSite` | v5.0.0-3.3.4, v5.0.0-3.3.1, v5.0.0-3.3.2 | read the attributes in the login response; the next request with the cookie works |
+| `cookie-de-sessao-exposto` | script in the page reads the session cookie, or it travels without HTTPS or from another site | cookie with `HttpOnly`, `Secure`, the right `SameSite` and a name starting with `__Host-` (`__Secure-` when it must work in subdomains) | v5.0.0-3.3.4, v5.0.0-3.3.1, v5.0.0-3.3.2 | read the attributes and the `__Host-` or `__Secure-` prefix of the name in the login response; the next request with the cookie works |
 
 ## Money (`dinheiro`)
 
@@ -142,8 +142,8 @@ security:
 - `cases`: what `validate` does with a `proposed` spec without `security`, with `none` without a reason, or with a trigger without a case: error (`fail`), warning (`warn`, the default without the key) or nothing (`off`).
 - `extra`: a new trigger, used like the others.
 - `waived`: a default trigger or one from `extra` that is still accepted, but no longer needs a case. The reason is required and **a person decides it**.
-- When the table exists, its errors always count, in any status and with any `cases`: ID repeated or outside `AB-NN`, unknown trigger, case without a test or with a test that isn't in the plan, and a line starting with `|` that is outside the table (no final bar, blank line in the middle).
+- When the table exists, its errors always count, in any status and with any `cases`: ID repeated or outside `AB-NN`, unknown trigger, case without a test or with a test that isn't in the plan, and a table row that is outside the table (no first or final bar, blank line in the middle).
 - An invalid `security` configuration fails `validate`, G0 and `pr-check`, and the message says the key.
-- With `none`, the reason goes on its own line, starting with "N/A", and the section has no cases.
+- With `none`, the reason goes on its own line, starting with "N/A" (a list item, quote or bold is fine), and the section has no cases.
 - Specs already approved are not charged for what is missing.
 - `extra` and `waived` take one trigger per line. The one-line form `{upload: "x"}` is refused by `validate`; `{}` means empty.
