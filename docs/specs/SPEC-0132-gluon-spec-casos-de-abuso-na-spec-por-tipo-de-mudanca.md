@@ -256,6 +256,7 @@ Toda spec nova diz se a mudança mexe com acesso, dinheiro, dados de usuário, u
   - os 14 ataques citados na seção 2 foram escritos no plano, a partir da conversa de 2026-12-23;
   - `cases: off` não desliga os erros de uma tabela existente, como diz o contrato;
   - a preparação de um teste da SPEC-0006 mudou uma linha, porque o modelo passou a ter dois `waived`; as asserções não mudaram.
+- **O primeiro CI do PR falhou** num teste que herdava uma variável do GitHub Actions (ACH-14). A correção, em 2c89c9b, só isola o ambiente do teste, sem mudar asserção. O diff foi conferido pelo Architect, sem nova rodada do Reviewer, e o G5 foi refeito com a variável ligada.
 - **Limites aceitos:**
   - spec antiga com uma seção "Casos de Abuso" em outro formato passa a ter erro;
   - texto com `|` colado na tabela é acusado como linha dela; uma linha em branco resolve (ACH-13);
@@ -263,23 +264,23 @@ Toda spec nova diz se a mudança mexe com acesso, dinheiro, dados de usuário, u
   - o `status` não mostra configuração inválida.
 
 ### Prova de Correção
-N/A — `type: feature`. Red em 9cc5c38 (G1), ea8f973 e 342ecd2 (revisões); green em 61af2b7 (G2 em 6cc957c).
+N/A — `type: feature`. Red em 9cc5c38 (G1), ea8f973 e 342ecd2 (revisões); green em 61af2b7 (G2 em 6cc957c); ajuste do ambiente do teste em 2c89c9b.
 
 ### Verificação
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
-| UT-01 | Dada uma spec com dois gatilhos e um caso testado para cada, quando `validate` roda com `fail`, então não há erro | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-02 | Dada uma spec `proposed` sem `security`, quando `validate` roda, então há erro com `fail` e aviso com `warn` | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-03 | Dado um gatilho declarado sem caso, quando `validate` roda, então a mensagem diz qual gatilho | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-04 | Dado `security: none`, quando falta o motivo, então é cobrado; com o motivo, passa | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-05 | Dado um caso sem teste ou com teste fora do plano, quando `validate` roda, então há erro com o ID do caso, em `full` e em `lite` | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-06 | Dada cada tabela malformada, quando `validate` roda, então há erro com a linha | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-07 | Dados `extra` e `waived`, quando `validate` roda, então o gatilho próprio vale e o dispensado não é cobrado | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-08 | Dada a mesma spec incompleta, quando não há a chave ou ela é `off`, então há aviso ou nada | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-09 | Dada uma spec aprovada antes desta mudança, quando `validate` roda com `fail`, então a saída é igual à de hoje | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-10 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| UT-11 | Dado o catálogo, quando comparado com os gatilhos do script, então cada um tem seção e caso, e os itens da lista de origem aparecem | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
-| IT-01 | Num projeto temporário, `new` cria a spec com a seção nova, o G0 reprova até os casos terem teste, e passa depois | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-01 | Dada uma spec com dois gatilhos e um caso testado para cada, quando `validate` roda com `fail`, então não há erro | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-02 | Dada uma spec `proposed` sem `security`, quando `validate` roda, então há erro com `fail` e aviso com `warn` | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-03 | Dado um gatilho declarado sem caso, quando `validate` roda, então a mensagem diz qual gatilho | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-04 | Dado `security: none`, quando falta o motivo, então é cobrado; com o motivo, passa | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-05 | Dado um caso sem teste ou com teste fora do plano, quando `validate` roda, então há erro com o ID do caso, em `full` e em `lite` | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-06 | Dada cada tabela malformada, quando `validate` roda, então há erro com a linha | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-07 | Dados `extra` e `waived`, quando `validate` roda, então o gatilho próprio vale e o dispensado não é cobrado | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-08 | Dada a mesma spec incompleta, quando não há a chave ou ela é `off`, então há aviso ou nada | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-09 | Dada uma spec aprovada antes desta mudança, quando `validate` roda com `fail`, então a saída é igual à de hoje | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-10 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| UT-11 | Dado o catálogo, quando comparado com os gatilhos do script, então cada um tem seção e caso, e os itens da lista de origem aparecem | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
+| IT-01 | Num projeto temporário, `new` cria a spec com a seção nova, o G0 reprova até os casos terem teste, e passa depois | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em 5284e12; G4 `verify` |
 
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
@@ -295,7 +296,7 @@ N/A — `type: feature`. Red em 9cc5c38 (G1), ea8f973 e 342ecd2 (revisões); gre
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` 2026.12.11 depois do merge. G5 PASS em dc097c0.
+Sem deploy: chega pelo plugin `fermion` 2026.12.11 depois do merge. G5 PASS em 5284e12.
 
 ### Pendências
 - PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório cobram os casos de abuso.
