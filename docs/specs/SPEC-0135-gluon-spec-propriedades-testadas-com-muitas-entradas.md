@@ -176,16 +176,29 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=636, skipped=1)) — 63a5684 | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
-| G4 Review | PENDING | | |
+| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 9177868, 1 major e 4 minors (ACH-01 a ACH-05) | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
 
+### Histórico de reprovações
+- G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 9177868, 1 major e 4 minors (ACH-01 a ACH-05) — 9177868
+
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-23T16:45:25Z | review | major | erro-falso-em-texto | 9177868: seção Propriedades de outro assunto, com coluna Origem ou Testes ou linha sem barra, passa a reprovar spec aprovada em projeto sem a chave |  |  |  |
+| ACH-02 | 2026-12-23T16:45:25Z | review | minor | linha-de-tabela-ignorada | 9177868: linha INV-NN em segunda tabela, em tabela sem a barra inicial ou em segunda seção some sem aviso |  |  |  |
+| ACH-03 | 2026-12-23T16:45:26Z | review | minor | requisito-nao-corresponde | 9177868: ADR de base diz que toda biblioteca fixa a semente, mas no CsCheck ela só repete a primeira entrada |  |  |  |
+| ACH-04 | 2026-12-23T16:45:26Z | review | minor | motivo-de-fachada | 9177868: 'Nenhuma — <motivo>', '…', 'N/A' e o texto da própria mensagem passam como motivo |  |  |  |
+| ACH-05 | 2026-12-23T16:45:26Z | review | minor | regra-sem-teste | 9177868: linha não lida não deve gerar também o aviso de seção ausente, e nenhum teste prova |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
@@ -228,3 +241,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | Bloco `properties` sem `policy` vale `warn`; sem `triggers`, vale `[dinheiro]`; `triggers: []` não pede nada. Gatilho dispensado em `security.waived` não é cobrado. A seção que falta só é cobrada em spec `proposed`; erro de tabela ou de "Nenhuma" ao lado de tabela preenchida vale sempre. Configuração inválida ou que o leitor não entende reprova no `validate`, no G0 e no `pr-check`. `test_property` roda no G5 logo depois de `test`, também no modo privado, e pode ser usado em `guard --run` | Pontos que o contrato deixava em aberto, achados no G1 | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | É tabela de propriedades a que tem ao menos duas das cinco colunas do contrato ou alguma célula `INV-N`. Seção chamada Propriedades sem isso, e sem "Nenhuma — motivo", é de outro assunto e não é conferida; em spec `proposed` com gatilho pedido, conta como seção ausente. Toda linha `INV-N` da seção é lida ou acusada, também em segunda tabela ou segunda seção. | ACH-01 e ACH-02 da revisão | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
