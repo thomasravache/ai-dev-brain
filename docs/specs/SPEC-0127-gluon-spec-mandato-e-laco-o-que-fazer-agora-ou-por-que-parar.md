@@ -167,8 +167,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -208,7 +208,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-08 | 2026-12-23T21:49:07Z | review | minor | parada-que-nao-para | e784e3b, por leitura: stop ignora em silêncio worktree que não consegue confirmar: caminho com quebra de linha, .git quebrado, git worktree list que falha, disco desmontado | teste:skills/gluon-spec/tests/test_mandate.py::test_stop_tells_which_worktree_it_could_not_check | falhou em bdbcc77, antes da correção; passa em d1d1810 (manual) | 2027-06-21 |
 | ACH-09 | 2026-12-23T21:49:07Z | review | minor | erro-sem-tratamento | e784e3b, por leitura: erro de sistema fora de pasta inexistente ou sem permissão derruba o stop antes de encerrar qualquer mandato | teste:skills/gluon-spec/tests/test_mandate.py::test_stop_tells_which_worktree_it_could_not_check | falhou em bdbcc77, antes da correção; passa em d1d1810 (casos de laço de links) (manual) | 2027-06-21 |
 | ACH-10 | 2026-12-23T22:03:54Z | review | minor | regra-sem-teste | e784e3b: quebras propositais que passam: outro repositório no lugar de uma worktree, PASS só na tabela depois de 3 FAILs, pasta e raiz sem permissão, motivo sem escape e campo repetido entre aspas | teste:skills/gluon-spec/tests/test_mandate.py::test_another_repository_in_place_of_a_worktree_is_left_alone | falha com a regra quebrada de propósito numa cópia, como as outras cinco guardas do mesmo commit; passa em 4b91e4d (manual) | 2027-06-21 |
-| ACH-11 | 2026-12-23T22:21:42Z | review | minor | regra-sem-teste | 3b1b3a4: passam sem a comparação com --show-toplevel e sem o aviso de caminho com quebra de linha no git sem -z |  |  |  |
+| ACH-11 | 2026-12-23T22:21:42Z | review | minor | regra-sem-teste | 3b1b3a4: passam sem a comparação com --show-toplevel e sem o aviso de caminho com quebra de linha no git sem -z | teste:skills/gluon-spec/tests/test_mandate.py::test_a_folder_inside_the_main_checkout_is_not_a_worktree | falha sem a comparação numa cópia, e test_an_older_git_without_z falha sem o aviso; passam em 8141642 (manual) | 2027-06-21 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
