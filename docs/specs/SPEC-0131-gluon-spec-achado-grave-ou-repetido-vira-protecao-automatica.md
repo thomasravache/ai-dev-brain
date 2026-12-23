@@ -229,6 +229,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
 | IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0078:CH-02 (skills/gluon-spec/tests/test_gate_history.py) exige a mesma saída do validate com e sem histórico de reprovações, mas o contrato v2 (UT-14) manda avisar quando há G4 reprovado sem achado; a seção 7.1 afirmava que a suíte atual continuaria verde | suíte da gluon-spec em 556a332: 326 testes, só este falha, e a única diferença é o aviso novo; com guardrails policy off o teste passa | thomas (emenda) | Emenda 3 — SPEC-0078:CH-02 roda com guardrails policy off | 2026-12-23 |
+| IMP-02 | 2026-12-23 | G4 | spec | Revisão independente em 556a332 (CHANGES_REQUESTED): a tabela só guarda o dia, então dois achados da mesma classe no mesmo dia podem cobrar a spec errada; e o guard compara um checkout limpo no --red com a pasta da pessoa no HEAD, então arquivo não versionado ou dependência ignorada pelo git viram prova falsa | os três casos reproduzidos pela CLI em projetos temporários | thomas (emenda) |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
