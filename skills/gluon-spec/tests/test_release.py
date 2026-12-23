@@ -33,6 +33,7 @@ CONFIG = "docs/specs/sdd-config.yml"
 INDEX = "docs/specs/INDEX.md"
 CHANGELOG = "CHANGELOG.md"
 MARKER = "app/version.txt"
+DIRTY = r"árvore suja|sem commit|não commitad"
 OLD_INDEX = "# índice da última versão\n"
 CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 
@@ -83,7 +84,7 @@ if mode.startswith("mess"):
     Path("gerado").mkdir()
     Path("gerado/novo.txt").write_text("feito pelo comando\\n", encoding="utf-8")
 if mode == "mess-staged":
-    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "add", "-A", "."], check=True)
 sys.exit(code)
 '''
 
@@ -245,6 +246,25 @@ class ReleaseTest(unittest.TestCase):
                          "o release_prepare roda uma vez, com SDD_RELEASE_SPECS em ordem crescente")
         return out
 
+    def check_changelog(self, p: Repo, *ids, header=HEADER, hand=UNRELEASED, released=RELEASED):
+        """Só o miolo do `[Unreleased]` muda: ganha as entradas de `ids` e mantém o que estava escrito."""
+        text = (p.root / CHANGELOG).read_bytes().decode("utf-8")
+        self.assertTrue(text.startswith(header), f"o cabeçalho mudou:\n{text}")
+        self.assertTrue(text.endswith(released), f"as versões anteriores mudaram:\n{text}")
+        self.assertEqual(text.count("## [Unreleased]"), 1, text)
+        section = unreleased(text)
+        titles = re.findall(r"^### (.+?)\s*$", section, re.MULTILINE)
+        self.assertEqual(len(titles), len(set(titles)), f"cada categoria aparece uma vez só:\n{section}")
+        written = groups(hand)
+        wanted = self.entries(p, *ids) if ids else {}
+        self.assertEqual({category: sorted(lines) for category, lines in groups(section).items()},
+                         {category: sorted(written.get(category, []) + wanted.get(category, []))
+                          for category in {*written, *wanted}}, section)
+        for lines in wanted.values():
+            self.assertEqual([line for line in section.splitlines() if line in lines], lines, "em ordem crescente de spec")
+        for block in re.findall(r"^- .*(?:\n  .*)*", hand, re.MULTILINE):
+            self.assertIn(block + "\n", section, "a entrada escrita à mão continua inteira")
+
 
 # ---------------------------------------------------------------- index_policy
 
@@ -281,6 +301,20 @@ class IndexPolicyTest(ReleaseTest):
         self.assertEqual((p.root / INDEX).read_bytes(), OLD_INDEX.encode())
         self.configure(p, "index_policy: commit\n")
         self.assertEqual(p.run("index", "--stdout").stdout, current.stdout)
+
+    def test_private_mode_ignores_the_policy(self):
+        """SPEC-0125:UT-01 (modo privado: o índice não está no repositório do time, e o `index` grava como sempre)"""
+        e = PrivateRepo(self.tmp / "privado")
+        e.init()
+        write(e.spec_root, "sdd-config.yml", "base_branch: main\nindex_policy: release\n")
+        self.assertEqual(e.run("new", "--tier", "full", "--title", "Carrinho").returncode, 0)
+        out = e.run("index")
+        self.assertEqual(out.returncode, 0, seen(out))
+        self.assertIn("escrito: ", out.stdout)
+        self.assertNotIn("--stdout", out.stdout + out.stderr, "sem o aviso da política")
+        index = e.spec_root / "specs/INDEX.md"
+        self.assertTrue(index.exists(), f"o `index` grava no spec_root{seen(out)}")
+        self.assertIn("[SPEC-0001]", index.read_text(encoding="utf-8"))
 
 
 class CompatibilityTest(ReleaseTest):
@@ -389,6 +423,8 @@ class ReleaseFailureTest(ReleaseTest):
                 self.assertIn("release_prepare", out.stdout + out.stderr)
                 after, new_head, new_status = self.state(p.root)
                 self.assertEqual(new_head, head, "nada é commitado")
+                self.assertLessEqual(set(git(p.root, "diff", "--cached", "--name-only").split()), {"gerado/novo.txt"},
+                                     "o que o comando pôs no stage também volta")
                 created = {name: after.pop(name) for name in set(after) - set(files)}
                 self.assertEqual(after, files, "os arquivos versionados voltam ao que eram")
                 if mode == "ok":
@@ -397,6 +433,24 @@ class ReleaseFailureTest(ReleaseTest):
                     self.assertEqual(created, {"gerado/novo.txt": b"feito pelo comando\n"},
                                      "arquivo que o comando criou não é apagado")
                     self.assertIn("gerado/novo.txt", out.stdout + out.stderr, "e a saída diz qual é")
+
+    def test_index_born_in_a_failed_release_goes_away(self):
+        """SPEC-0125:UT-05 (projeto sem INDEX.md: o que o próprio release criou some; o que o comando criou fica)"""
+        for mode, left in (("ok", set()), ("mess", {"gerado/novo.txt"}), ("mess-staged", {"gerado/novo.txt"})):
+            with self.subTest(mode=mode):
+                p = self.project(prepare=f"release_prepare: {json.dumps(self.command(mode, 1))}\n")
+                git(p.root, "rm", "-q", INDEX)
+                self.close(p, "SPEC-0002")
+                files = self.state(p.root)[0]
+                out = p.run("release")
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertIsNotNone(self.ran()[0]["index"], "o índice já estava gravado quando o comando rodou")
+                after = self.state(p.root)[0]
+                self.assertEqual(set(after) - set(files), left, f"arquivos novos depois da falha{seen(out)}")
+                self.assertEqual({name: after.get(name) for name in files}, files)
+                self.assertLessEqual(set(git(p.root, "diff", "--cached", "--name-only").split()), left)
+                for name in left:
+                    self.assertIn(name, out.stdout + out.stderr)
 
     def test_command_that_does_not_exist_is_a_failure(self):
         """SPEC-0125:UT-05 (comando que o shell não acha)"""
@@ -456,7 +510,7 @@ class ReleaseFailureTest(ReleaseTest):
                     self.close(p, *closed)
                     dirty(p.root)
                     out = self.refused(p, 2)
-                    self.assertRegex((out.stdout + out.stderr).lower(), r"árvore suja|sem commit|não commitad",
+                    self.assertRegex((out.stdout + out.stderr).lower(), DIRTY,
                                      f"a mensagem deveria dizer que há mudança sem commit{seen(out)}")
                     self.assertNotIn("release_marker", out.stdout + out.stderr, "o marcador está certo")
 
@@ -480,25 +534,6 @@ class ReleaseFailureTest(ReleaseTest):
 # ---------------------------------------------------------------- integração
 
 class ReleaseFlowTest(ReleaseTest):
-    def check_changelog(self, p: Repo, *ids, header=HEADER, hand=UNRELEASED, released=RELEASED):
-        """Só o miolo do `[Unreleased]` muda: ganha as entradas de `ids` e mantém o que estava escrito."""
-        text = (p.root / CHANGELOG).read_bytes().decode("utf-8")
-        self.assertTrue(text.startswith(header), f"o cabeçalho mudou:\n{text}")
-        self.assertTrue(text.endswith(released), f"as versões anteriores mudaram:\n{text}")
-        self.assertEqual(text.count("## [Unreleased]"), 1, text)
-        section = unreleased(text)
-        titles = re.findall(r"^### (.+?)\s*$", section, re.MULTILINE)
-        self.assertEqual(len(titles), len(set(titles)), f"cada categoria aparece uma vez só:\n{section}")
-        written = groups(hand)
-        wanted = self.entries(p, *ids) if ids else {}
-        self.assertEqual({category: sorted(lines) for category, lines in groups(section).items()},
-                         {category: sorted(written.get(category, []) + wanted.get(category, []))
-                          for category in {*written, *wanted}}, section)
-        for lines in wanted.values():
-            self.assertEqual([line for line in section.splitlines() if line in lines], lines, "em ordem crescente de spec")
-        for block in re.findall(r"^- .*(?:\n  .*)*", hand, re.MULTILINE):
-            self.assertIn(block + "\n", section, "a entrada escrita à mão continua inteira")
-
     def test_release_writes_index_and_changelog_and_calls_the_command(self):
         """SPEC-0125:IT-01 — processo de verdade, chamado de uma subpasta."""
         p = self.project(prepare=f"release_prepare: {json.dumps(self.command('bump'))}\n")
@@ -570,6 +605,61 @@ class ReleaseFlowTest(ReleaseTest):
                 self.assertEqual(len(self.ran()), 1 if prepare is None else 0)
                 self.assertEqual((p.root / INDEX).read_text(encoding="utf-8") + "\n", p.run("index", "--stdout").stdout)
                 self.check_changelog(p, "SPEC-0002")
+
+
+class SubfolderTest(ReleaseTest):
+    """O projeto fica em apps/loja de um repositório que tem outras coisas, com mudanças ainda sem commit."""
+
+    def subproject(self, mode: str, code: int):
+        """(projeto, raiz do repositório). A raiz tem um arquivo com o mesmo caminho do marcador, mudado depois."""
+        top = self.tmp / "mono"
+        shutil.copytree(_BASE["tmp"] / "base", top / "apps/loja", ignore=shutil.ignore_patterns(".git"))
+        git(top, "init", "-q", "-b", "main")
+        for name in ("mudado.txt", "no-stage.txt"):
+            write(top, f"outro/{name}", "v1\n")
+        p = Repo(top / "apps/loja")
+        self.configure(p, "index_policy: release\n", f'release_marker: "{MARKER}"\n',
+                       f"release_prepare: {json.dumps(self.command(mode, code))}\n")
+        self.close(p, "SPEC-0003")
+        write(top, MARKER, "de outro projeto\n")
+        commit(top, "chore: versão de outro projeto")
+        write(top, "outro/no-stage.txt", "v2\n")
+        git(top, "add", "-A")
+        write(top, "outro/mudado.txt", "v2\n")
+        write(top, "outro/novo.txt", "novo\n")
+        return p, top
+
+    def test_only_the_project_counts(self):
+        """SPEC-0125:IT-01 (projeto numa subpasta: marcador e specs lidos em relação a ele; o resto não atrapalha)"""
+        p, top = self.subproject("bump", 0)
+        outside = git(top, "status", "--porcelain")
+        self.released(p, "SPEC-0003")
+        self.check_changelog(p, "SPEC-0003")
+        changed = {f" M apps/loja/{name}" for name in (INDEX, CHANGELOG, MARKER)}
+        self.assertEqual(set(git(top, "status", "--porcelain").splitlines()), {*outside.splitlines(), *changed})
+
+    def test_dirty_project_in_a_subfolder(self):
+        """SPEC-0125:UT-06 (na subpasta, a mudança sem commit do próprio projeto continua valendo)"""
+        p, _ = self.subproject("ok", 0)
+        write(p.root, "novo.txt", "x\n")
+        out = self.refused(p, 2)
+        self.assertRegex((out.stdout + out.stderr).lower(), DIRTY)
+
+    def test_failure_does_not_touch_the_rest_of_the_repository(self):
+        """SPEC-0125:UT-05 (projeto numa subpasta: só voltam os arquivos dele, e o stage dos outros fica)"""
+        for mode in ("mess", "mess-staged"):
+            with self.subTest(mode=mode):
+                shutil.rmtree(self.tmp / "mono", ignore_errors=True)
+                p, top = self.subproject(mode, 1)
+                files, head, status = self.state(top)
+                out = p.run("release")
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertIn("gerado/novo.txt", out.stdout + out.stderr)
+                self.assertNotIn("outro/novo.txt", out.stdout + out.stderr, "esse arquivo não é do comando")
+                after, new_head, new_status = self.state(top)
+                self.assertEqual(after.pop("apps/loja/gerado/novo.txt", None), b"feito pelo comando\n")
+                self.assertEqual((after, new_head), (files, head))
+                self.assertEqual([line for line in new_status.splitlines() if "gerado/" not in line], status.splitlines())
 
 
 class TwoPullRequestsTest(ReleaseTest):

@@ -271,6 +271,22 @@ class ReleaseVersionTest(unittest.TestCase):
         again = copy.release()
         self.assertEqual(again.returncode, 3, f"o marcador andou: nada a versionar\n{again.stdout}{again.stderr}")
 
+    def test_spec_of_a_skill_that_only_changed_tests(self):
+        """SPEC-0125:UT-07 — a skill não sobe, e a entrada espera no `[Unreleased]` dela pela próxima versão."""
+        copy = self.copy()
+        copy.close("SPEC-0002", "Coletor mais coberto", "skills/boson-atlas/tests/**", kind="refactor",
+                   files=["skills/boson-atlas/tests/test_x.py"])
+        self.released(copy)
+        atlas = changelog_of("boson-atlas")
+        self.assertEqual(copy.plugin(), "2026.12.15")
+        self.assertEqual({skill: copy.constant(skill) for skill in SKILLS}, {skill: SKILLS[skill][2] for skill in SKILLS})
+        self.assertEqual(copy.changed(), {INDEX, PLUGIN_JSON, TOOL_COPY, atlas})
+        before, title, after = old_changelog("boson-atlas").partition("## [Unreleased]\n")
+        text = copy.read(atlas)
+        self.assertTrue(text.startswith(before + title) and text.endswith(after.lstrip("\n")), text)
+        middle = text[len(before + title):-len(after.lstrip("\n"))]
+        self.assertEqual([line for line in middle.splitlines() if line], ["### Changed", "- Coletor mais coberto (SPEC-0002)"])
+
     def test_no_skill_changed(self):
         """SPEC-0125:UT-07 — o plugin sobe sempre, para o marcador andar; nenhum CHANGELOG muda."""
         copy = self.copy()
@@ -328,8 +344,10 @@ class CheckTest(unittest.TestCase):
         self.r.write(CONFIG, RELEASE)
         self.base = self.r.commit("base")
 
-    def plugin(self, version: str):
-        self.r.write(PLUGIN_JSON, json.dumps({"name": "fermion", "version": version}, indent=2) + "\n")
+    def plugin(self, version: str, **fields):
+        data = {"name": "fermion", "version": version, "description": "Skills", "mcpServers": {"fermion": {"command": "python3"}}}
+        data.update(fields)
+        self.r.write(PLUGIN_JSON, json.dumps({key: value for key, value in data.items() if value is not None}, indent=2) + "\n")
 
     def restart(self, base=None):
         self.r.git("reset", "-q", "--hard", base or self.base)
@@ -426,6 +444,18 @@ class ReleasePolicyCheckTest(CheckTest):
                 change()
                 self.r.commit("chore: versão com outra mudança")
                 self.verdict(1, rel)
+
+    def test_version_pr_only_changes_the_version_in_the_plugin_json(self):
+        """SPEC-0125:UT-08 — outro campo do plugin.json é mudança de comportamento; a mensagem diz o campo ou o arquivo."""
+        for label, fields in (("valor de dentro", {"mcpServers": {"fermion": {"command": "node"}}}),
+                              ("campo removido", {"mcpServers": None}), ("campo novo", {"hooks": "./hooks.json"}),
+                              ("descrição", {"description": "Outra"})):
+            with self.subTest(change=label):
+                self.restart()
+                self.version_pr()
+                self.plugin("2026.12.15", **fields)
+                self.r.commit("chore: versão com outro campo mudado")
+                self.assertRegex(self.verdict(1), rf"plugin\.json|{next(iter(fields))}")
 
     def test_unreadable_policy_is_refused(self):
         """SPEC-0125:UT-08 — sem saber a política, a checagem reprova, mesmo com a versão maior."""
