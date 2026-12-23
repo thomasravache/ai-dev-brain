@@ -4,7 +4,7 @@ title: "Fermion: o que é o conjunto e seus princípios, com agnóstico em prime
 tier: lite
 type: feature
 user_facing: false
-status: proposed
+status: in-progress
 created: 2026-12-23
 parent:
 depends_on: []
@@ -13,8 +13,8 @@ touches: [README.md, AGENTS.md, .claude-plugin/plugin.json, .claude-plugin/marke
 adrs: []
 external: []
 size: S
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0123 — Fermion: o que é o conjunto e seus princípios, com agnóstico em primeiro
@@ -84,6 +84,12 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 7. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. -->
+- [ ] Red: UT-01 a UT-06 em `tests/plugin/test_fermion_identity.py` com a tag `SPEC-0123:<ID>`, falhando pelo motivo certo
+- [ ] Green: README, `AGENTS.md`, `plugin.json`, `marketplace.json`, mandato 0 e versão da `gluon-spec`, cópia em `tools/sdd/`
+- [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
