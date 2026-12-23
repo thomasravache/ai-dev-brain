@@ -4,7 +4,7 @@ title: "gluon-spec: varreduras de segurança por camada, com ausência visível"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0065
 depends_on: [SPEC-0132]
