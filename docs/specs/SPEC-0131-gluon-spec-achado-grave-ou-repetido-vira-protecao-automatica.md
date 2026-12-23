@@ -148,7 +148,7 @@ G4 reprovado no histórico sem nenhum achado → aviso, só em spec approved ou 
 ## 7. Artefato B — Plano de Testes (TDD)
 
 ### 7.1 Testes de Caracterização
-- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+- N/A — a suíte atual da área já fixa o comportamento e continua verde, com uma exceção: o SPEC-0078:CH-02 passa a usar `guardrails` com `policy: off`, porque monta um G4 reprovado sem achado, caso em que o UT-14 manda avisar (Emenda 3).
 
 ### 7.2 Testes Unitários
 - **UT-01** — Dada uma spec com e sem a seção, quando `finding` roda, então a linha ACH-NN aparece na seção certa e o resto do arquivo não muda.
@@ -228,7 +228,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
-| IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0078:CH-02 (skills/gluon-spec/tests/test_gate_history.py) exige a mesma saída do validate com e sem histórico de reprovações, mas o contrato v2 (UT-14) manda avisar quando há G4 reprovado sem achado; a seção 7.1 afirmava que a suíte atual continuaria verde | suíte da gluon-spec em 556a332: 326 testes, só este falha, e a única diferença é o aviso novo; com guardrails policy off o teste passa | thomas (emenda) |  |  |
+| IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0078:CH-02 (skills/gluon-spec/tests/test_gate_history.py) exige a mesma saída do validate com e sem histórico de reprovações, mas o contrato v2 (UT-14) manda avisar quando há G4 reprovado sem achado; a seção 7.1 afirmava que a suíte atual continuaria verde | suíte da gluon-spec em 556a332: 326 testes, só este falha, e a única diferença é o aviso novo; com guardrails policy off o teste passa | thomas (emenda) | Emenda 3 — SPEC-0078:CH-02 roda com guardrails policy off | 2026-12-23 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
@@ -271,3 +271,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
 | 2 | 2026-12-23 | Prova exige o arquivo da regra igual nos dois commits (`--rule`) e árvore limpa, com `--cwd`; repetição cobra só o achado novo, contando com ele, e `0` desliga; destino pode ser trocado; formato do `--json`; "Revisar em" em todo destino menos `spec:`; specs entregues não ganham aviso | Pontos vagos achados ao escrever os testes; sem o arquivo da regra, um commit anterior a ela serviria de prova falsa | Nenhuma (a SPEC-0134 depende da implementação, sem fixar a versão do contrato) | thomas (2026-12-23, no chat) |
+| 3 (sem mudança de contrato público) | 2026-12-23 | O teste SPEC-0078:CH-02 (`skills/gluon-spec/tests/test_gate_history.py`) roda com `guardrails` `policy: off`; a seção 7.1 registra a exceção | IMP-01: o teste exigia saída idêntica do `validate` no caso em que o UT-14 manda avisar | SPEC-0078 (implemented; a proteção não muda: o histórico continua invisível para a leitura dos gates) | thomas (2026-12-23, no chat) |
