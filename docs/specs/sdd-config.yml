@@ -58,7 +58,8 @@ mutation: ""
 # --- Arquitetura e segurança (G3, G5) ---
 # Exemplos: "dotnet test --filter Category=Architecture" | "npx depcruise src" | "lint-imports"
 arch_test: "python3 -m unittest discover -s skills/gluon-spec/tests -p test_architecture.py && python3 -m unittest discover -s skills/photon-brain/tests -p test_architecture.py && python3 -m unittest discover -s skills/boson-atlas/tests -p test_architecture.py && python3 -m unittest discover -s skills/neutrino-vault/tests -p test_architecture.py && python3 -m unittest discover -s mcp/tests -p test_architecture.py && python3 -m unittest discover -s tests/plugin -p test_session_start.py && python3 -m unittest discover -s tests/plugin -p test_fermion_doctor.py -k DoctorArchitectureTest"
-# Auditoria de dependências + segredos. Exemplos: "npm audit --audit-level=high" | "dotnet list package --vulnerable" | "gitleaks detect"
+# Auditoria de dependências. Exemplos: "npm audit --audit-level=high" | "dotnet list package --vulnerable"
+# Varredura de segredos vai em security.scans.secrets: aqui a última linha da saída é gravada na evidência.
 security_scan: ""
 
 # --- Achados que viram proteção (G4) ---
@@ -69,12 +70,19 @@ guardrails:
   repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
   review_days: 180                 # prazo para rever a proteção; 0 desliga
 
-# --- Casos de abuso (G0) ---
+# --- Casos de abuso (G0) e varreduras por camada (G5, G6) ---
 # A spec declara em `security` o que a mudança toca e lista os casos de abuso com teste (SPEC-0132, references/security.md).
 security:
   cases: fail                      # off | warn (só avisa) | fail (reprova o G0), em spec proposed
   extra: {}                        # gatilhos próprios, um por linha: gatilho: "o que ele cobre"
   waived: {}                       # dispensados no projeto inteiro, um por linha: gatilho: "motivo"
+  # Um comando por camada (SPEC-0133). "" = ainda sem varredura: aparece na evidência do G5, sem reprovar.
+  scans:
+    secrets: ""
+    dependencies: ""
+    code: ""
+    iac: "N/A — o repositório não tem infraestrutura como código"
+    dynamic: "N/A — não há aplicação no ar: a entrega é um plugin"
 
 # --- CI/CD e ambientes (G5, G6) ---
 # Como conferir o pipeline da branch/PR. Exemplo: "gh pr checks --watch"
