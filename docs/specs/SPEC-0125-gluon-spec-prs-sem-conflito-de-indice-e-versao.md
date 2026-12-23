@@ -100,6 +100,8 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 | Nada a versionar | nenhuma spec nova | exit 3, nada gravado | UT-04 |
 | Marcador inválido | sem `release_marker` ou arquivo fora do git | exit 2, diz a chave | UT-06 |
 | Falha | `release_prepare` com exit diferente de 0 | exit 1 e arquivos restaurados | UT-05 |
+| Versão deste repositório | skills mudadas desde a última versão | script sobe o plugin e só as skills que mudaram, fecha os CHANGELOGs e atualiza `tools/sdd/` | UT-07 |
+| Checagem da versão | `index_policy: release` | PR comum passa sem subir a versão; PR de versão precisa subir e não leva outra mudança | UT-08 |
 | Dois PRs | duas branches com specs diferentes | as duas entram na base sem conflito | IT-02 |
 
 ## 7. Artefato B — Plano de Testes (TDD)
@@ -114,6 +116,8 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 - **UT-04** — Dado nenhum fechamento novo, quando `release` roda, então sai com 3.
 - **UT-05** — Dado `release_prepare` que falha, quando `release` roda, então sai com 1 e os arquivos voltam ao estado anterior.
 - **UT-06** — Dado um projeto sem `release_marker` ou com um arquivo fora do git, quando `release` roda, então sai com 2 e diz a chave.
+- **UT-07** — Dado este repositório copiado para um temporário com uma skill mudada, quando o script de versão roda, então sobem a versão do plugin e a dessa skill, as outras ficam iguais e o CHANGELOG dela ganha a seção da versão.
+- **UT-08** — Dada a política `release`, a checagem da SPEC-0056 aceita PR comum sem versão nova e reprova PR de versão que não sobe ou que muda comportamento; sem a política, vale a regra de hoje.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Num repositório git temporário, `release` grava índice e CHANGELOG e chama o comando com `SDD_RELEASE_SPECS`.
@@ -149,7 +153,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-06, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
+- [ ] Red: UT-01 a UT-08, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
 - [ ] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
 - [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
 
@@ -218,3 +222,6 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0125`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Comando:** spec da versão é a `implemented` agora que não estava assim no commit do marcador; épico não entra, as filhas sim. Ordem das conferências: política e marcador, árvore suja, nada novo. Com `index_policy: release`, `index` sem `--stdout` avisa e não grava. `release` funciona também com `commit`; no modo privado sai com 2, porque o índice não está no repositório do time. Política inválida reprova também no `validate`. As entradas vão para `[Unreleased]` do arquivo de `changelog`, sem repetir spec já citada; sem o arquivo, são impressas. Nada é commitado. | Pontos em aberto achados antes do G1 | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Falha do `release_prepare`:** os arquivos versionados voltam ao que eram; arquivo novo que o comando criou não é apagado, é listado. | Não apagar o que a ferramenta não criou | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Neste repositório:** o PR de versão sempre sobe o plugin, para o marcador andar. UT-07 e UT-08 novos: o script e a checagem estavam nos objetivos, mas sem teste no plano. | Regra sem teste | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
