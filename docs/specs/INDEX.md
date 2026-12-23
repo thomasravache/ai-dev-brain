@@ -5,7 +5,7 @@
 ## Saúde
 
 - Validação (G0): **11 erro(s), 30 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 9, approved 9, in-progress 2, implemented 104
+- Specs: proposed 10, approved 9, in-progress 2, implemented 104
 - Impedimentos: **2 aberto(s)**, 35 resolvido(s)
 
 ## Impedimentos Abertos
@@ -39,6 +39,7 @@ Perfil: **minimo**
 | 1 | SPEC-0125 | gluon-spec: PRs sem conflito de índice e versão | full/M | in-progress | 🔄 em andamento |  |
 | 1 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) |  |
 | 2 | SPEC-0135 | gluon-spec: propriedades testadas com muitas entradas | full/M | in-progress | 🔄 em andamento | saiu da onda 1: arquivos em comum com SPEC-0125 |
+| 2 | SPEC-0143 | CI: suítes em jobs paralelos, para o PR esperar menos | lite/S | proposed | ⏳ aguardando aprovação (H1) |  |
 | 3 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 36d) | saiu da onda 1: arquivos em comum com SPEC-0125; saiu da onda 2: arquivos em comum com SPEC-0135 |
 | 4 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0125; saiu da onda 2: arquivos em comum com SPEC-0135; saiu da onda 3: arquivos em comum com SPEC-0073 |
 | 5 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
@@ -93,6 +94,7 @@ flowchart LR
   S0138["SPEC-0138<br/>gluon-spec: gates em projeto que fica n…"]:::proposed
   S0139["SPEC-0139<br/>gluon-spec: erro claro na configuração …"]:::proposed
   S0140["SPEC-0140<br/>gluon-spec: caminho sensível que não ca…"]:::proposed
+  S0143["SPEC-0143<br/>CI: suítes em jobs paralelos, para o PR…"]:::proposed
   subgraph E0016["SPEC-0016 · Second brain: skill de segundo cérebro no Obsidian"]
     S0023["SPEC-0023<br/>second-brain: manutenção do vault (lint)"]:::implemented
   end
@@ -159,6 +161,7 @@ flowchart LR
   S0131 --> S0138
   S0133 --> S0139
   S0134 --> S0140
+  S0125 --> S0143
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -311,6 +314,7 @@ flowchart LR
 | [SPEC-0140](SPEC-0140-gluon-spec-caminho-sensivel-que-nao-casa-ou-fica-fora-dos-co.md) | gluon-spec: caminho sensível que não casa ou fica fora dos commits da spec | lite | fix | proposed | 2026-12-23 | — | SPEC-0134 | — |
 | [SPEC-0141](SPEC-0141-fermion-skills-que-se-lembram-umas-das-outras-consultar-e-gu.md) | fermion: skills que se lembram umas das outras, consultar e guardar o que se aprende no trabalho | epic | feature | proposed | 2026-12-23 | — | — | — |
 | [SPEC-0142](SPEC-0142-fermion-automelhoria-com-base-no-uso-real-e-em-pesquisa-de-m.md) | fermion: automelhoria com base no uso real e em pesquisa de mercado | epic | feature | proposed | 2026-12-23 | — | — | — |
+| [SPEC-0143](SPEC-0143-ci-suites-em-jobs-paralelos-para-o-pr-esperar-menos.md) | CI: suítes em jobs paralelos, para o PR esperar menos | lite | feature | proposed | 2026-12-23 | — | SPEC-0125 | — |
 
 ## ADRs
 
