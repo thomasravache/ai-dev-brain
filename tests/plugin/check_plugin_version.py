@@ -122,7 +122,8 @@ def release_findings(base, base_version):
     changed = [path for path in git("diff", "--name-only", "--no-renames", "-z", start, "HEAD").split("\0") if path]
     others = [path for path in changed if path != PLUGIN_JSON and path not in RELEASE_FILES and not only_version(path, start)]
     if others:
-        findings.append(f"plugin-version: o PR de versão não leva outra mudança, e este muda {', '.join(others)}; "
+        names = ", ".join(others[:10]) + (f" e mais {len(others) - 10}" if len(others) > 10 else "")
+        findings.append(f"plugin-version: o PR de versão não leva outra mudança, e este muda {names}; "
                         "ponha essa mudança num PR comum, sem subir a versão")
     return findings
 
