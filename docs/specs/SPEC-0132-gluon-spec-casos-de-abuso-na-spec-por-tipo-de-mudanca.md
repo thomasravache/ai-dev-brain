@@ -199,7 +199,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — c201c50 | 2026-12-23 |
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=108, skipped=1)) — 9cc5c38 | 2026-12-23 |
-| G2 Green | PENDING | | |
+| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 6cc957c | 2026-12-23 |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 48a0864 — 3 major (configuração inválida desliga a cobrança no validate por spec e no G0; dois testes do catálogo não provam o bloqueio) e 7 minor | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
