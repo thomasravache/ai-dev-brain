@@ -78,6 +78,7 @@ GUARDRAIL_POLICIES = ("off", "warn", "fail")
 GUARDRAIL_DEFAULTS = {"policy": "warn", "severities": ["blocker", "major"], "repeat_threshold": 2, "review_days": 180}
 # Casos de Abuso (SPEC-0132): o tipo da mudança pede os casos; as perguntas e os casos prontos estão em references/security.md.
 ABUSE_SECTION = "Casos de Abuso"
+NO_ABUSE_EXAMPLE = "por que nada sensível muda"  # nas mensagens; copiado, não vale como motivo
 SECURITY_TRIGGERS = ("acesso", "dinheiro", "dados-usuario", "upload", "integracao", "ia", "recurso-caro")
 SECURITY_POLICIES = ("off", "warn", "fail")
 SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "paths": {}, "scans": {}}
@@ -87,9 +88,10 @@ SCAN_MISSING = "varredura não configurada"
 PRODUCTION_ENVS = ("production", "prod", "prd", "producao")  # comparados depois do norm()
 # Propriedades (SPEC-0135): regras provadas com muitas entradas geradas; a prática está em references/testing.md.
 PROPERTIES_SECTION = "Propriedades"
+NO_PROPERTY_EXAMPLE = "por que nenhuma regra vale para toda entrada"
 PROPERTY_COLUMNS = ("ID", "Para toda entrada…", "Origem", "Entradas e bordas", "Testes")
 PROPERTY_DEFAULTS = {"policy": "warn", "triggers": ["dinheiro"]}
-PROPERTY_ID_RE = re.compile(r"\bINV-\d")
+PROPERTY_ID_RE = re.compile(r"\bINV-\d+(?!-?\d)")  # INV-2024-001 é número de fatura
 NO_PROPERTY_RE = re.compile(r"^[ \t>*-]*Nenhuma[ \t*]*[:—–-](.*)", re.MULTILINE)
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
@@ -2284,9 +2286,9 @@ def abuse_cases(doc: Doc):
 
 
 def written_reason(text: str) -> bool:
-    """O texto depois de "N/A" ou "Nenhuma" diz um motivo? Vazio, "motivo", "N/A" e um "<exemplo>" copiado não dizem."""
-    text = text.strip(" \t.…:;*—–-\"'`“”‘’()")
-    return not re.fullmatch(r"<[^<>]*>", text) and norm(text) not in ("", "motivo", "n/a")
+    """O texto depois de "N/A" ou "Nenhuma" diz um motivo? Vazio, "motivo", "N/A" e o exemplo das mensagens não dizem."""
+    text = text.strip(" \t.…:;*—–-\"'`“”‘’()<>")
+    return norm(text) not in ("", "motivo", "n/a", norm(NO_ABUSE_EXAMPLE), norm(NO_PROPERTY_EXAMPLE))
 
 
 def line_cells(line: str) -> list:
@@ -2399,7 +2401,7 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
         if cases:
             add(level, sid, f"security: none junto de casos em {ABUSE_SECTION}: declare os gatilhos deles ou tire os casos")
         elif not any(map(written_reason, reasons)):
-            add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <por que nada sensível muda>\"")
+            add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <{NO_ABUSE_EXAMPLE}>\"")
     else:
         for trigger in declared:
             if trigger not in covered and trigger not in settings["waived"]:
@@ -2426,7 +2428,7 @@ def validate_properties(project: Project, doc: Doc, defined, add):
     if asking:
         add("ERROR" if settings["policy"] == "fail" else "WARN", doc.id,
             f"{PROPERTIES_SECTION}: seção ausente ou vazia, pedida por {', '.join(asking)}: declare ao menos uma propriedade "
-            "com teste ou escreva \"Nenhuma — <por que nenhuma regra vale para toda entrada>\"")
+            f"com teste ou escreva \"Nenhuma — <{NO_PROPERTY_EXAMPLE}>\"")
 
 
 def gate_status(cell: str) -> str:

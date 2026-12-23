@@ -12,13 +12,13 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 ## [2026.12.7] - 2026-12-23
 
 ### Added
-- Propriedades na spec (SPEC-0135): a tabela `Propriedades` dos modelos `full` (seção 6.3) e `lite` (dentro de Mudança Proposta) declara regras que valem para toda entrada, como "o cupom é aceito no máximo uma vez", com a origem e os testes que as provam com muitas entradas geradas. Se a tabela existe, ID repetido ou fora de `INV-NN`, linha sem origem, sem teste, com teste fora do plano ou que ficou fora da tabela é erro no `validate`, também em segunda tabela ou segunda seção. Seção `Propriedades` de outro assunto (sem duas colunas do contrato nem célula `INV-N`) não é conferida.
+- Propriedades na spec (SPEC-0135): a tabela `Propriedades` dos modelos `full` (seção 6.3) e `lite` (dentro de Mudança Proposta) declara regras que valem para toda entrada, como "o cupom é aceito no máximo uma vez", com a origem e os testes que as provam com muitas entradas geradas. Se a tabela existe, ID repetido ou fora de `INV-NN`, linha sem origem, sem teste, com teste fora do plano ou que ficou fora da tabela é erro no `validate`, também em segunda tabela ou segunda seção. Seção `Propriedades` de outro assunto (sem duas colunas do contrato nem célula `INV-N`; número de fatura como `INV-2024-001` não conta) não é conferida.
 - Chave opcional `properties` no sdd-config (SPEC-0135): `policy` (`off`, `warn` ou `fail`) decide se o `validate` cobra a seção na spec `proposed` com um gatilho de `triggers` (padrão: `[dinheiro]`); "Nenhuma — motivo" também atende. Sem a chave nada é cobrado, e projeto novo nasce com `warn`. Configuração inválida, ou linha que o leitor de YAML não entende, reprova o `validate`, o G0 e o `pr-check`.
 - Chave opcional `test_property` (SPEC-0135): a rodada maior dos testes de propriedade, que o G5 roda logo depois de `test`, também no modo privado. `guard --run` aceita a chave.
 - Prática em `references/testing.md` e opções de biblioteca por linguagem, com licença e manutenção, no ADR de base `testes` (SPEC-0135). ADR já criado não muda.
 
 ### Changed
-- Em Casos de Abuso, texto de enfeite depois de "N/A —" (`<motivo>`, `…`, `N/A` ou o exemplo da própria mensagem) não vale mais como motivo de `security: none` (SPEC-0135). A mesma regra vale para "Nenhuma —" em `Propriedades`.
+- Em Casos de Abuso, texto de enfeite depois de "N/A —" (`motivo`, `…`, `N/A` ou o exemplo da própria mensagem, com ou sem `<` e `>`) não vale mais como motivo de `security: none` (SPEC-0135). A mesma regra vale para "Nenhuma —" em `Propriedades`.
 
 ## [2026.12.6] - 2026-12-23
 
