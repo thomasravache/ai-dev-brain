@@ -62,6 +62,20 @@ Exemplo do thomas: ao entrar numa empresa nova, ele aprende os approaches dela e
 
 Não vale: o que a documentação oficial já diz, detalhe que só serve no projeto e o que já está no cofre.
 
+**Exemplo do thomas (2026-12-23):** numa empresa, o time usa ou cria uma arquitetura para resolver um problema. Isso deve ficar guardado para ele consultar no photon-brain depois, como experiência profissional e como solução reaproveitável. Sem sujeira: não guardar tudo, só o que é importante de verdade e resolve problemas no futuro.
+
+**Formato que sai do exemplo (a discutir):** uma nota curta por solução, achada pelo problema.
+- **Problema**, em palavras genéricas, com as restrições que pesaram (volume, prazo, time, custo).
+- **Solução**, a ideia da arquitetura e por que ela venceu as outras opções.
+- **Quando usar e quando não.**
+- **Resultado**, o que melhorou e o que faria diferente.
+- **Meu papel**, o que a pessoa decidiu e fez: é o que serve para a experiência profissional.
+
+**Contra a sujeira (a discutir):**
+- O normal é não sugerir nada. Spec comum fecha sem sugestão.
+- Antes de sugerir, procurar no cofre: se já existe nota do mesmo problema, propor completar aquela, não criar outra.
+- Sugestão recusada não volta, e a que ficar esquecida na inbox é avisada, nunca vira nota sozinha.
+
 **Primeira proposta para o modo de guardar (a discutir):** chave por projeto com `off`, `inbox` (padrão) e `ask`. Em `inbox`, o texto vai para a inbox do photon-brain como sugestão e a pessoa aprova quando processar. Em projeto marcado como de empresa, o padrão é `ask`: o texto aparece antes de sair do projeto.
 
 ## 4. Decomposição
