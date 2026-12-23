@@ -65,8 +65,10 @@ _BASE = {}
 
 def setUpModule():
     tmp = Path(tempfile.mkdtemp()).resolve()
-    _BASE.update(tmp=tmp, home=os.environ.get("SDD_CONFIG_HOME"))
-    os.environ["SDD_CONFIG_HOME"] = str(tmp / "user")  # o registro da máquina de quem roda fica fora do teste
+    # O registro da máquina de quem roda fica fora do teste; sem GITHUB_ACTIONS, a saída não repete as linhas em anotações.
+    env = {"SDD_CONFIG_HOME": str(tmp / "user"), "GITHUB_ACTIONS": ""}
+    _BASE.update(tmp=tmp, env={name: os.environ.get(name) for name in env})
+    os.environ.update(env)
     root = tmp / "base"
     root.mkdir()
     p = Project(root)
@@ -79,10 +81,11 @@ def setUpModule():
 
 
 def tearDownModule():
-    if _BASE["home"] is None:
-        os.environ.pop("SDD_CONFIG_HOME", None)
-    else:
-        os.environ["SDD_CONFIG_HOME"] = _BASE["home"]
+    for name, value in _BASE["env"].items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
     shutil.rmtree(_BASE["tmp"], ignore_errors=True)
 
 
