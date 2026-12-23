@@ -161,7 +161,7 @@ G4 reprovado no histórico sem nenhum achado → aviso, só em spec approved ou 
 ## 7. Artefato B — Plano de Testes (TDD)
 
 ### 7.1 Testes de Caracterização
-- N/A — a suíte atual da área já fixa o comportamento e continua verde, com uma exceção: o SPEC-0078:CH-02 passa a usar `guardrails` com `policy: off`, porque monta um G4 reprovado sem achado, caso em que o UT-14 manda avisar (Emenda 3).
+- N/A — a suíte atual da área já fixa o comportamento e continua verde, com uma exceção: o teste de caracterização do histórico de gates (da SPEC-0078) passa a usar `guardrails` com `policy: off`, porque monta um G4 reprovado sem achado, caso em que o UT-14 manda avisar (Emenda 3).
 
 ### 7.2 Testes Unitários
 - **UT-01** — Dada uma spec com e sem a seção, quando `finding` roda, então a linha ACH-NN aparece na seção certa e o resto do arquivo não muda.
@@ -238,11 +238,14 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=35, skipped=1)) — edc7e29 | 2026-12-23 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 34898fe | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 6ae275e | 2026-12-23 |
-| G4 Review | PENDING | | |
+| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 34898fe — 2 major (ID de outra spec no plano de testes; prova roda na raiz do git quando o projeto fica em subpasta) e 4 minor | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
+
+### Histórico de reprovações
+- G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 34898fe — 2 major (ID de outra spec no plano de testes; prova roda na raiz do git quando o projeto fica em subpasta) e 4 minor — 1eb442f
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
@@ -250,6 +253,20 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|---|---|---|---|---|
 | IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0078:CH-02 (skills/gluon-spec/tests/test_gate_history.py) exige a mesma saída do validate com e sem histórico de reprovações, mas o contrato v2 (UT-14) manda avisar quando há G4 reprovado sem achado; a seção 7.1 afirmava que a suíte atual continuaria verde | suíte da gluon-spec em 556a332: 326 testes, só este falha, e a única diferença é o aviso novo; com guardrails policy off o teste passa | thomas (emenda) | Emenda 3 — SPEC-0078:CH-02 roda com guardrails policy off | 2026-12-23 |
 | IMP-02 | 2026-12-23 | G4 | spec | Revisão independente em 556a332 (CHANGES_REQUESTED): a tabela só guarda o dia, então dois achados da mesma classe no mesmo dia podem cobrar a spec errada; e o guard compara um checkout limpo no --red com a pasta da pessoa no HEAD, então arquivo não versionado ou dependência ignorada pelo git viram prova falsa | os três casos reproduzidos pela CLI em projetos temporários | thomas (emenda) | Emenda 4 — Data com hora em UTC, prova em checkouts limpos, --red ancestral do HEAD e morte por sinal recusada | 2026-12-23 |
+
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-23T11:30:44Z | review | major | repeticao-ordem-ambigua | 556a332: achados da mesma classe no mesmo dia cobravam a spec errada, porque a tabela só guardava o dia |  |  |  |
+| ACH-02 | 2026-12-23T11:30:44Z | review | major | prova-com-arquivo-fora-do-git | 556a332: o guard rodava o HEAD na pasta da pessoa, e arquivo não versionado fazia a prova passar |  |  |  |
+| ACH-03 | 2026-12-23T11:30:44Z | review | major | prova-com-arquivo-fora-do-git | 556a332: dependência ignorada pelo git fazia o --red falhar pelo ambiente, e não pela regra |  |  |  |
+| ACH-04 | 2026-12-23T11:30:45Z | review | major | id-de-outra-spec-no-plano | 34898fe: citar SPEC-0078:CH-02 na seção 7 faz o verify cobrar CH-02 desta spec |  |  |  |
+| ACH-05 | 2026-12-23T11:30:45Z | review | major | prova-fora-do-projeto | 34898fe: com o projeto numa subpasta do repositório, o guard roda o comando na raiz do git |  |  |  |
+| ACH-06 | 2026-12-23T11:30:45Z | review | minor | repeticao-ordem-ambigua | 34898fe: dois finding no mesmo segundo podem cobrar o achado anterior |  |  |  |
+| ACH-07 | 2026-12-23T11:30:45Z | review | minor | limpeza-incompleta | 34898fe: hook post-checkout que falha deixa registro de worktree |  |  |  |
+| ACH-08 | 2026-12-23T11:30:45Z | review | minor | limpeza-incompleta | 34898fe: SIGTERM durante a limpeza deixa a worktree temporária |  |  |  |
+| ACH-09 | 2026-12-23T11:30:45Z | review | minor | regra-sem-teste | 34898fe: seis regras quebradas de propósito não eram pegas por test_findings.py |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
