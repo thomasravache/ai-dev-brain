@@ -1,7 +1,7 @@
 ---
 id: ADR-0030
 title: Segurança por casos de abuso na spec, com requisito ASVS citado por versão; varredura complementa
-status: proposed
+status: accepted
 origin: decision
 date: 2026-12-23
 pillars: []

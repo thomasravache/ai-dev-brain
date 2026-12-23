@@ -4,7 +4,7 @@ title: "gluon-spec: gatilho de segurança conferido pelos arquivos e roteiro do 
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-23
 parent: SPEC-0065
 depends_on: [SPEC-0131, SPEC-0132]
@@ -15,8 +15,8 @@ touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, s
 adrs: [ADR-0001, ADR-0005, ADR-0030]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0134 — gluon-spec: gatilho de segurança conferido pelos arquivos e roteiro do revisor
@@ -153,7 +153,16 @@ Nenhuma
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_security_paths.py`, com a tag `SPEC-0134:<ID>`, falhando pelo motivo certo
+- [ ] Green: `security.paths` no `verify`, roteiro do revisor e ADRs de base
+- [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->

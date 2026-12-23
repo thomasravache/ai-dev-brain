@@ -3,13 +3,13 @@ id: SPEC-0065
 title: "gluon-spec: segurança como parte da spec e dos gates"
 tier: epic
 type: feature
-status: proposed
+status: approved
 created: 2026-11-16
 depends_on: []
 adrs: [ADR-0030]
 external: []
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0065 — gluon-spec: segurança como parte da spec e dos gates (Épico)
