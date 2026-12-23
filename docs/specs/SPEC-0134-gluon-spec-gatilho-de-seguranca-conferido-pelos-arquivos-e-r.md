@@ -183,6 +183,19 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
 
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-23T15:34:29Z | review | minor | nome-de-arquivo-depende-do-idioma | dc56fd6: caminho com acento em paths não casa quando o idioma da máquina não é UTF-8 |  |  |  |
+| ACH-02 | 2026-12-23T15:34:29Z | review | minor | submodulo-escapa-do-gatilho | dc56fd6: pasta sensível que é submódulo ou link simbólico não casa com pasta/** |  |  |  |
+| ACH-03 | 2026-12-23T15:34:30Z | review | minor | regra-sem-teste | dc56fd6: spec proposed sem o campo, falha do git e quebra de linha no nome não têm teste |  |  |  |
+| ACH-04 | 2026-12-23T15:34:30Z | review | minor | mensagem-repetida | dc56fd6: pr-check repete o erro de configuração uma vez por spec | spec:SPEC-0140 | — | — |
+| ACH-05 | 2026-12-23T15:34:30Z | review | minor | spec-aberta-afetada | dc56fd6: SPEC-0119 e SPEC-0120 tocam o neutrino-vault e não declaram integracao | spec:SPEC-0119 | — | — |
+| ACH-06 | 2026-12-23T15:34:30Z | review | minor | caminho-que-nunca-casa | dc56fd6: padrão escrito errado em paths nunca casa e ninguém avisa | spec:SPEC-0140 | — | — |
+| ACH-07 | 2026-12-23T15:34:30Z | review | minor | commit-fora-da-conta | dc56fd6: arquivo sensível alterado em commit de merge, sem Refs ou de spec não citada não é comparado com paths | spec:SPEC-0140 | — | — |
+| ACH-08 | 2026-12-23T15:34:30Z | review | minor | maiusculas-no-caminho | dc56fd6: paths diferencia maiúsculas e o guia não diz |  |  |  |
+
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 

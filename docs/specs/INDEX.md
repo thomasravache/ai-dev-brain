@@ -4,8 +4,8 @@
 
 ## Saúde
 
-- Validação (G0): **9 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 8, approved 11, in-progress 1, implemented 103
+- Validação (G0): **9 erro(s), 28 aviso(s)** — rode `spec_graph.py validate`
+- Specs: proposed 9, approved 11, in-progress 1, implemented 103
 - Impedimentos: **2 aberto(s)**, 35 resolvido(s)
 
 ## Impedimentos Abertos
@@ -56,6 +56,7 @@ Perfil: **minimo**
 | 17 | SPEC-0136 | gluon-spec: o plano de testes pode citar teste de outra spec | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0134; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0135; saiu da onda 11: arquivos em comum com SPEC-0137; saiu da onda 12: arquivos em comum com SPEC-0130; saiu da onda 13: arquivos em comum com SPEC-0083; saiu da onda 14: arquivos em comum com SPEC-0085; saiu da onda 15: arquivos em comum com SPEC-0119; saiu da onda 16: arquivos em comum com SPEC-0120 |
 | 18 | SPEC-0138 | gluon-spec: gates em projeto que fica numa subpasta do repositório | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0134; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0135; saiu da onda 11: arquivos em comum com SPEC-0137; saiu da onda 12: arquivos em comum com SPEC-0130; saiu da onda 13: arquivos em comum com SPEC-0083; saiu da onda 14: arquivos em comum com SPEC-0085; saiu da onda 15: arquivos em comum com SPEC-0119; saiu da onda 16: arquivos em comum com SPEC-0120; saiu da onda 17: arquivos em comum com SPEC-0136 |
 | 19 | SPEC-0139 | gluon-spec: erro claro na configuração que o leitor não entende | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0134; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0135; saiu da onda 11: arquivos em comum com SPEC-0137; saiu da onda 12: arquivos em comum com SPEC-0130; saiu da onda 13: arquivos em comum com SPEC-0083; saiu da onda 14: arquivos em comum com SPEC-0085; saiu da onda 15: arquivos em comum com SPEC-0119; saiu da onda 16: arquivos em comum com SPEC-0120; saiu da onda 17: arquivos em comum com SPEC-0136; saiu da onda 18: arquivos em comum com SPEC-0138 |
+| 20 | SPEC-0140 | gluon-spec: caminho sensível que não casa ou fica fora dos commits da spec | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0135; saiu da onda 11: arquivos em comum com SPEC-0137; saiu da onda 12: arquivos em comum com SPEC-0130; saiu da onda 13: arquivos em comum com SPEC-0083; saiu da onda 14: arquivos em comum com SPEC-0085; saiu da onda 15: arquivos em comum com SPEC-0119; saiu da onda 16: arquivos em comum com SPEC-0120; saiu da onda 17: arquivos em comum com SPEC-0136; saiu da onda 18: arquivos em comum com SPEC-0138; saiu da onda 19: arquivos em comum com SPEC-0139 |
 
 ## Épicos
 
@@ -90,6 +91,7 @@ flowchart LR
   S0136["SPEC-0136<br/>gluon-spec: o plano de testes pode cita…"]:::proposed
   S0138["SPEC-0138<br/>gluon-spec: gates em projeto que fica n…"]:::proposed
   S0139["SPEC-0139<br/>gluon-spec: erro claro na configuração …"]:::proposed
+  S0140["SPEC-0140<br/>gluon-spec: caminho sensível que não ca…"]:::proposed
   subgraph E0016["SPEC-0016 · Second brain: skill de segundo cérebro no Obsidian"]
     S0023["SPEC-0023<br/>second-brain: manutenção do vault (lint)"]:::implemented
   end
@@ -155,6 +157,7 @@ flowchart LR
   S0129 --> S0137
   S0131 --> S0138
   S0133 --> S0139
+  S0134 --> S0140
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -304,6 +307,7 @@ flowchart LR
 | [SPEC-0137](SPEC-0137-fermion-maquina-ativa-vigiada-e-com-retomada-no-modo-autonom.md) | fermion: máquina ativa, vigiada e com retomada no modo autônomo | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0129 | — |
 | [SPEC-0138](SPEC-0138-gluon-spec-gates-em-projeto-que-fica-numa-subpasta-do-reposi.md) | gluon-spec: gates em projeto que fica numa subpasta do repositório | lite | fix | proposed | 2026-12-23 | — | SPEC-0131 | — |
 | [SPEC-0139](SPEC-0139-gluon-spec-erro-claro-na-configuracao-que-o-leitor-nao-enten.md) | gluon-spec: erro claro na configuração que o leitor não entende | lite | fix | proposed | 2026-12-23 | — | SPEC-0133 | — |
+| [SPEC-0140](SPEC-0140-gluon-spec-caminho-sensivel-que-nao-casa-ou-fica-fora-dos-co.md) | gluon-spec: caminho sensível que não casa ou fica fora dos commits da spec | lite | fix | proposed | 2026-12-23 | — | SPEC-0134 | — |
 
 ## ADRs
 
