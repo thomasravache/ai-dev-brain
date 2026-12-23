@@ -4,7 +4,7 @@
 
 ## Saúde
 
-- Validação (G0): **10 erro(s), 30 aviso(s)** — rode `spec_graph.py validate`
+- Validação (G0): **11 erro(s), 31 aviso(s)** — rode `spec_graph.py validate`
 - Specs: proposed 9, approved 10, in-progress 1, implemented 104
 - Impedimentos: **2 aberto(s)**, 35 resolvido(s)
 
@@ -77,6 +77,7 @@ Perfil: **minimo**
 | SPEC-0114 | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | approved | 3/5 implementadas |
 | SPEC-0124 | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | approved | 2/8 implementadas |
 | SPEC-0141 | fermion: skills que se lembram umas das outras, consultar e guardar o que se aprende no trabalho | proposed | 0/0 implementadas |
+| SPEC-0142 | fermion: automelhoria com base no uso real e em pesquisa de mercado | proposed | 0/0 implementadas |
 
 ## Grafo de Dependências
 
@@ -309,6 +310,7 @@ flowchart LR
 | [SPEC-0139](SPEC-0139-gluon-spec-erro-claro-na-configuracao-que-o-leitor-nao-enten.md) | gluon-spec: erro claro na configuração que o leitor não entende | lite | fix | proposed | 2026-12-23 | — | SPEC-0133 | — |
 | [SPEC-0140](SPEC-0140-gluon-spec-caminho-sensivel-que-nao-casa-ou-fica-fora-dos-co.md) | gluon-spec: caminho sensível que não casa ou fica fora dos commits da spec | lite | fix | proposed | 2026-12-23 | — | SPEC-0134 | — |
 | [SPEC-0141](SPEC-0141-fermion-skills-que-se-lembram-umas-das-outras-consultar-e-gu.md) | fermion: skills que se lembram umas das outras, consultar e guardar o que se aprende no trabalho | epic | feature | proposed | 2026-12-23 | — | — | — |
+| [SPEC-0142](SPEC-0142-fermion-automelhoria-com-base-no-uso-real-e-em-pesquisa-de-m.md) | fermion: automelhoria com base no uso real e em pesquisa de mercado | epic | feature | proposed | 2026-12-23 | — | — | — |
 
 ## ADRs
 
