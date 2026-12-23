@@ -743,9 +743,9 @@ class NextTest(MandateTest):
 
     def test_the_skill_says_when_an_impediment_is_solved(self):
         """SPEC-0127:UT-04 — o SKILL.md só deixa usar `resolve` quando a causa sumiu; o que espera a pessoa, só ela fecha."""
-        self.assert_skill_says("resolve, só, causa que sumiu, e a resposta da pessoa", r"`?resolve\b", r"\bonly\b", r"\bcause\b",
+        self.assert_skill_says("resolve, só, causa que sumiu, e a resposta da pessoa, também para a ação recusada", r"`?resolve\b", r"\bonly\b", r"\bcause\b",
                                r"\b(gone|cleared|no longer|went away|disappeared)\b", r"\bperson\b",
-                               r"\b(answer|reply|response)")
+                               r"\b(refus|denied\b)[^.]*\bonly\b[^.]*\b(answer|reply|response)")
 
     def test_the_skill_says_what_to_do_with_a_refused_action(self):
         """SPEC-0127:UT-04 — ação recusada pela ferramenta: não tentar por outro caminho, registrar e seguir, sem parar."""
@@ -1582,6 +1582,20 @@ class WorktreeTest(MandateTest):
                 self.assertEqual(files(broken.root), before)
                 self.assert_ended([current, last], self.clock)
 
+    def test_a_folder_inside_the_main_checkout_is_not_a_worktree(self):
+        """SPEC-0127:IT-01 — (guarda) worktree dentro do principal, sem o `.git`: ali o git responde pelo principal, não por ela."""
+        current, last = self.shared("revisao")
+        git(current.root, "worktree", "add", "-q", "-b", "dentro", str(current.root / "dentro"))
+        inside = Repo(current.root / "dentro")
+        (inside.root / ".git").unlink()
+        self.assertEqual(git(inside.root, "rev-parse", "--show-toplevel").strip(), str(current.root), "preparo do teste")
+        before = files(inside.root)
+        out = self.command(current, "stop", "--by", "bruno")
+        self.assertEqual(out.returncode, 1, seen(out))
+        self.assertIn(str(inside.root), out.stderr, "o erro diz qual não foi conferida")
+        self.assertEqual(files(inside.root), before)
+        self.assert_ended([current, last], NOW)
+
     def test_another_repository_in_place_of_a_worktree_is_left_alone(self):
         """SPEC-0127:IT-01 — (guarda) outro repositório na pasta de uma worktree apagada: o mandato dele não é deste projeto."""
         current, gone, last = self.shared("entrega", "revisao")
@@ -1672,18 +1686,21 @@ class WorktreeTest(MandateTest):
                 again = self.command(current, "stop", "--by", "bruno")
                 self.assertEqual(again.returncode, 1, f"sem conferir todas, não é sucesso{seen(again)}")
 
+    def git_that_refuses(self, pattern: str):
+        """No PATH, um `git` que falha nos argumentos do padrão (do `case` do shell) e no resto é o de verdade."""
+        fake = Path(tempfile.mkdtemp(dir=self.tmp))
+        (fake / "git").write_text(f"""#!/bin/sh
+case "$*" in {pattern}) echo "fatal: falha de mentira" >&2; exit 129 ;; esac
+exec {shlex.quote(shutil.which("git"))} "$@"
+""", encoding="utf-8")
+        (fake / "git").chmod(0o755)
+        return mock.patch.dict(os.environ, {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"})
+
     @unittest.skipIf(os.name == "nt", "usa um script de shell no lugar do git")
     def test_stop_tells_when_git_cannot_list_the_worktrees(self):
         """SPEC-0127:IT-01 — se `git worktree list` falha, a atual é encerrada, e a saída diz que faltou conferir as outras."""
         current, _ = self.shared("entrega")
-        fake = current.root.parent / "bin"
-        fake.mkdir()
-        (fake / "git").write_text(f"""#!/bin/sh
-case "$*" in *"worktree list"*) echo "fatal: falha de mentira" >&2; exit 128 ;; esac
-exec {shlex.quote(shutil.which("git"))} "$@"
-""", encoding="utf-8")
-        (fake / "git").chmod(0o755)
-        with mock.patch.dict(os.environ, {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}):
+        with self.git_that_refuses('*"worktree list"*'):
             out = self.command(current, "stop", "--by", "bruno")
         self.assertEqual(out.returncode, 1, seen(out))
         self.assertIn("worktree", out.stderr)
@@ -1705,6 +1722,29 @@ exec {shlex.quote(shutil.which("git"))} "$@"
                 out = self.command(projects[2 * index], "stop", "--by", "bruno")
                 self.assertEqual(out.returncode, 0, seen(out))
                 self.assertIn(str(projects[1].root), out.stdout, "espaço e acento aparecem como são")
+                self.assert_ended(projects, self.clock)
+
+    @unittest.skipIf(os.name == "nt", "usa um script de shell no lugar do git")
+    def test_an_older_git_without_z(self):
+        """SPEC-0127:IT-01 — (guarda) git sem `worktree list -z`: tudo igual, e o caminho com quebra de linha é avisado."""
+        for label, name, code in (("caminho normal", "com espaço e acentuação", 0), ("quebra no meio", "quebra\nde linha", 1),
+                                  ("quebra no fim", "quebra\n", 1)):
+            with self.subTest(label):
+                self.clock = NOW
+                (current,) = self.shared()
+                projects = [current]
+                for number, folder in enumerate((name, "quebra")):  # a segunda tem o nome da outra até a quebra de linha
+                    path = current.root.parent / folder
+                    git(current.root, "worktree", "add", "-q", "-b", f"b{number}", str(path))
+                    projects.append(Repo(path))
+                self.clock = NOW + HOUR
+                with self.git_that_refuses('*"worktree list"*" -z"*'):
+                    out = self.command(current, "stop", "--by", "bruno")
+                self.assertEqual(out.returncode, code, seen(out))
+                if code:
+                    unchecked = projects.pop(1)
+                    self.assertIn(f"{current.root.parent}{os.sep}quebra", out.stderr, "o erro diz qual não foi conferida")
+                    self.assertEqual(self.fields(unchecked)["status"], "active", "o que foi avisado não foi mexido")
                 self.assert_ended(projects, self.clock)
 
     def test_a_worktree_without_the_project_is_not_a_failure(self):
