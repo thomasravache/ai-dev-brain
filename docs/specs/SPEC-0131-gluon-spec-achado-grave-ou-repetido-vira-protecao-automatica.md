@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
 consumes_contract: []
-contract_version: 2
+contract_version: 3
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, .claude-plugin/plugin.json]
 adrs: [ADR-0001, ADR-0005, ADR-0019]
@@ -34,7 +34,7 @@ Cada achado grave ou repetido (revisão, CI ou produção) fica registrado na sp
 - Comandos `finding` (registra), `guard` (dá o destino) e `guardrails` (lista tudo, com repetições e revisões vencidas).
 - Repetição contada pela `Classe` do achado, somando todas as specs do projeto.
 - Cobrança no G4, no `validate` e no `pr-check`, conforme a chave `guardrails.policy`.
-- Prova da proteção gerada pela ferramenta: o comando do projeto falha no commit que tem a regra e ainda não tem a correção, e passa no atual.
+- Prova da proteção gerada pela ferramenta: o comando do projeto falha no commit que tem a regra e ainda não tem a correção, e passa no atual, os dois em checkouts limpos.
 - Referência nova `references/guardrails.md`: ordem de preferência dos destinos, como escrever a mensagem de erro, quando não criar regra, como aposentar uma, legado com baseline e exemplos de ferramentas por linguagem.
 - Tabela de testes de arquitetura do `gates.md` com ArchUnitNET antes do NetArchTest, que não tem release no GitHub desde 2021.
 
@@ -71,9 +71,9 @@ Cada achado grave ou repetido (revisão, CI ou produção) fica registrado na sp
 
 ## 5. Requisitos Não-Funcionais
 - **Desempenho e escala:** `guardrails` e `validate` leem só os arquivos de spec já carregados.
-- **Segurança:** `guard --run` só aceita chaves de comando do `sdd-config.yml`, nunca um comando livre.
+- **Segurança:** `guard --run` só aceita as chaves de verificação do contrato, nunca deploy nem um comando livre.
 - **Privacidade e dados pessoais:** o achado descreve o erro, sem dado de cliente nem segredo; no modo privado o registro fica no `spec_root`.
-- **Disponibilidade e resiliência:** a worktree temporária da prova é removida mesmo com falha.
+- **Disponibilidade e resiliência:** as worktrees temporárias da prova são removidas mesmo com falha ou interrupção.
 - **Acessibilidade (UI):** N/A — sem interface gráfica.
 - **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
 
@@ -87,13 +87,20 @@ Seção na spec (criada pelo `finding` quando não existe, antes do Relatório d
 
 finding SPEC-X --from review|ci|production --severity blocker|major|minor --class <slug> --what "..."
   → ACH-01; avisa quantas vezes a classe já apareceu, em quais specs e com qual proteção
+  "Data" = data e hora em UTC, com segundos: 2026-12-23T14:05:31Z; outro formato é ERRO no validate
 guard SPEC-X ACH-01 --with <tipo>:<referência> [--cwd <worktree>]
       (--run <chave> --red <commit> --rule <arquivo> | --proof "...")
   tipo: api | tipo | lint | arquitetura | teste | spec
-  --run     roda o comando da chave no commit --red (precisa falhar) e no HEAD (precisa passar)
+  --run     chaves aceitas: build, test, lint, coverage, arch_test, test_integration, test_e2e, security_scan
+            roda o comando da chave no commit --red (precisa falhar) e no HEAD (precisa passar), cada um
+            num checkout temporário limpo: arquivo não versionado ou ignorado pelo git não entra na prova
             e grava: "lint: abc1234 exit 1 → def5678 exit 0 (regra: <arquivo>)"
+            não passou no checkout limpo do HEAD → recusa, mostra a saída e sugere --proof
+            (ex.: o projeto depende de algo que o git ignora)
+            no --red, comando que não rodou (124, 126, 127) ou morto por sinal (exit >= 128) → recusa
+  --red     commit que tem a regra e ainda não tem a correção; precisa ser ancestral do HEAD
   --rule    arquivo da regra; precisa existir e ser igual no --red e no HEAD: o que mudou foi o código
-  --cwd     pasta onde a prova roda (padrão: a atual), como no `gate`; com mudança sem commit, recusa
+  --cwd     worktree de onde sai o HEAD da prova (padrão: a atual), como no `gate`; com mudança sem commit, recusa
   sem --run nem --proof, só `spec:` é aceito; --run sem --red ou sem --rule é recusado
   achado que já tem destino pode receber outro: a linha é trocada, e o anterior fica no git
   --proof   texto livre, gravado com a marca "(manual)"
@@ -102,7 +109,8 @@ guard SPEC-X ACH-01 --none "motivo" --accepted-by <pessoa>
 guardrails [--due] [--json]   classes, repetições, destinos e revisões vencidas; sai sempre com 0
   --json: {"classes": [{"class", "count", "findings": [{"spec", "id", "severity", "guard", "review_at", "due"}]}]}
 "Revisar em" = data do `guard` + review_days, em todo destino, menos `spec:` ("—")
-repetição: a contagem inclui o achado novo, e só ele passa a pedir destino; os anteriores não mudam
+repetição: a contagem inclui o achado novo, e só ele passa a pedir destino; os anteriores não mudam.
+  A ordem é a de "Data"; empate no mesmo segundo: por spec e depois por ID
 
 guardrails:                        # sdd-config.yml
   policy: fail                     # off | warn | fail
@@ -128,9 +136,14 @@ G4 reprovado no histórico sem nenhum achado → aviso, só em spec approved ou 
 | Achado novo | dados válidos | linha ACH-NN; cria a seção se faltar | UT-01 |
 | Dado inválido | origem, severidade ou classe fora do formato | erro que diz o campo; nada é escrito | UT-02 |
 | Classe repetida | mesma classe em outra spec, com severidade `minor` | avisa onde e com qual proteção; passa a pedir destino | UT-03 |
+| Repetição no mesmo dia | o segundo achado do dia está numa spec de número menor | cobra o segundo, não o primeiro | UT-17 |
+| Data sem hora | tabela com "Data" fora do formato | `validate` dá erro e cita o achado | UT-17 |
 | Prova pela ferramenta | comando falha no `--red` e passa no HEAD | destino e prova gravados, com data de revisão | UT-04, IT-01 |
 | Proteção que não protege | comando passa no `--red`, ou falha no HEAD | erro que diz qual lado; nada é escrito | UT-05 |
 | Regra que não estava lá | `--rule` ausente no `--red`, diferente entre os commits ou não informado | erro que diz o motivo; nada é escrito | UT-05 |
+| Passa só na pasta da pessoa | o comando depende de arquivo não versionado ou ignorado pelo git | recusa, mostra a saída e sugere `--proof`; nada é escrito | UT-18 |
+| Commit de outra linha | `--red` que não é ancestral do HEAD | recusa; nada é escrito | UT-19 |
+| Comando morto | exit 128 ou maior no `--red` | recusa; nada é escrito | UT-20 |
 | Mudança sem commit | `--run` com árvore suja | recusa; nada é escrito | UT-06 |
 | Trocar o destino | `guard` num achado que já tem destino | a linha passa ao destino novo, com data nova | UT-07 |
 | Chave ou commit inválido | chave sem comando ou commit que não existe | erro; nada é escrito | UT-06 |
@@ -168,6 +181,11 @@ G4 reprovado no histórico sem nenhum achado → aviso, só em spec approved ou 
 - **UT-15** — Dada uma spec sem a seção e sem reprovação no G4, quando `validate` roda com `fail`, então a saída é igual à de hoje.
 - **UT-16** — Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave.
 
+- **UT-17** — Dados dois achados da mesma classe no mesmo dia, o primeiro numa spec de número maior, quando a cobrança roda, então só o segundo pede destino; "Data" sem hora é erro no `validate`.
+- **UT-18** — Dado um comando que só passa no HEAD por causa de um arquivo ignorado pelo git, quando `guard --run` roda, então recusa, sugere `--proof`, não grava e não deixa worktree para trás.
+- **UT-19** — Dado um `--red` de outra linha do histórico, quando `guard --run` roda, então recusa e não grava.
+- **UT-20** — Dado um comando que termina com exit 128 ou maior no `--red`, quando `guard --run` roda, então recusa e não grava.
+
 ### 7.3 Testes de Integração
 - **IT-01** — Num repositório git temporário: um achado `major` reprova o G4; o commit da regra falha, o da correção passa, `guard --run` grava a prova, e o G4 e o `pr-check` passam.
 
@@ -201,6 +219,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-16 e IT-01 em `skills/gluon-spec/tests/test_findings.py`, com a tag `SPEC-0131:<ID>`, falhando pelo motivo certo
+- [ ] Red (Emenda 4): UT-17 a UT-20 no mesmo arquivo, falhando pelo motivo certo
+- [ ] Green (Emenda 4): ordem por data e hora, prova em checkouts limpos, `--red` ancestral e morte por sinal
 - [ ] Green: `finding`, `guard`, `guardrails`, a cobrança no G4, `validate` e `pr-check`, e `references/guardrails.md`
 - [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
@@ -229,7 +249,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
 | IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0078:CH-02 (skills/gluon-spec/tests/test_gate_history.py) exige a mesma saída do validate com e sem histórico de reprovações, mas o contrato v2 (UT-14) manda avisar quando há G4 reprovado sem achado; a seção 7.1 afirmava que a suíte atual continuaria verde | suíte da gluon-spec em 556a332: 326 testes, só este falha, e a única diferença é o aviso novo; com guardrails policy off o teste passa | thomas (emenda) | Emenda 3 — SPEC-0078:CH-02 roda com guardrails policy off | 2026-12-23 |
-| IMP-02 | 2026-12-23 | G4 | spec | Revisão independente em 556a332 (CHANGES_REQUESTED): a tabela só guarda o dia, então dois achados da mesma classe no mesmo dia podem cobrar a spec errada; e o guard compara um checkout limpo no --red com a pasta da pessoa no HEAD, então arquivo não versionado ou dependência ignorada pelo git viram prova falsa | os três casos reproduzidos pela CLI em projetos temporários | thomas (emenda) |  |  |
+| IMP-02 | 2026-12-23 | G4 | spec | Revisão independente em 556a332 (CHANGES_REQUESTED): a tabela só guarda o dia, então dois achados da mesma classe no mesmo dia podem cobrar a spec errada; e o guard compara um checkout limpo no --red com a pasta da pessoa no HEAD, então arquivo não versionado ou dependência ignorada pelo git viram prova falsa | os três casos reproduzidos pela CLI em projetos temporários | thomas (emenda) | Emenda 4 — Data com hora em UTC, prova em checkouts limpos, --red ancestral do HEAD e morte por sinal recusada | 2026-12-23 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
@@ -273,3 +293,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|---|---|
 | 2 | 2026-12-23 | Prova exige o arquivo da regra igual nos dois commits (`--rule`) e árvore limpa, com `--cwd`; repetição cobra só o achado novo, contando com ele, e `0` desliga; destino pode ser trocado; formato do `--json`; "Revisar em" em todo destino menos `spec:`; specs entregues não ganham aviso | Pontos vagos achados ao escrever os testes; sem o arquivo da regra, um commit anterior a ela serviria de prova falsa | Nenhuma (a SPEC-0134 depende da implementação, sem fixar a versão do contrato) | thomas (2026-12-23, no chat) |
 | 3 (sem mudança de contrato público) | 2026-12-23 | O teste SPEC-0078:CH-02 (`skills/gluon-spec/tests/test_gate_history.py`) roda com `guardrails` `policy: off`; a seção 7.1 registra a exceção | IMP-01: o teste exigia saída idêntica do `validate` no caso em que o UT-14 manda avisar | SPEC-0078 (implemented; a proteção não muda: o histórico continua invisível para a leitura dos gates) | thomas (2026-12-23, no chat) |
+| 4 (contrato v3) | 2026-12-23 | "Data" do achado guarda data e hora em UTC; `guard --run` roda o HEAD também num checkout limpo; `--red` precisa ser ancestral do HEAD; comando morto por sinal no `--red` é recusado; chaves aceitas em `--run` escritas no contrato; UT-17 a UT-20 | IMP-02: a revisão mostrou que a repetição no mesmo dia podia cobrar a spec errada e que arquivo fora do git virava prova falsa | Nenhuma | thomas (2026-12-23, no chat: "tá tudo aprovado, atua como se já existisse o piloto automático") |
