@@ -47,7 +47,9 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `validate [ID ...] [--staged] [--exclude-drafts]` | **G0** and closing checks: frontmatter, references, cycles, sections, markers, contract ↔ test traceability, test mix (UT/IT/CT/E2E), delivery report and Definition of Done (an epic ID includes its children) |
 | `waves` | Execution plan in waves + next batch |
 | `next` | Batch ready to dispatch now (no file conflicts, ≤ `max_parallel`), what is blocked and, under "A fechar", the specs delivered without G7 |
-| `mandate start\|next\|status\|stop` | Work without the person nearby, inside a written authorization with deadline and scope. `mandate next [--json]` answers `continue` (exit 0) with the spec and the step, or `stop` (exit 3) with the reason; see *Modo autônomo* |
+| `brief [ID ...]` | Short summary of every spec waiting for H1 (G0 passed): what changes, contract in up to 5 lines, tests, risks, new ADRs. Read-only |
+| `approve SPEC-X [SPEC-Y ...] --by <person> --via chat\|<https link>` | Records an H1, or an approved amendment, that the person **already gave**, with the fingerprint of the approved contract. One invalid spec stops the whole batch (exit 2). `validate` fails if the contract or test plan changes later without an approved amendment |
+| `mandate start\|next\|status\|stop` | Work without the person nearby, inside a written authorization with deadline and scope. `mandate next [--json] [--approvals-checked]` answers `continue` (exit 0) with the spec and the step, or `stop` (exit 3) with the reason; see *Modo autônomo* |
 | `verify SPEC-X [--base BRANCH]` | **G1/G4** via git: red before green, test tags in code, files inside `touches`, sensitive files (`security.paths`) whose trigger the spec doesn't declare with an abuse case, dependency changes without ADR |
 | `report SPEC-X [--changelog]` | Delivery summary (what, how, verification, gates, impediments); `--changelog` prints the Keep a Changelog entry |
 | `pr ID [ID ...] [--title] [--out FILE]` | Standard PR title (Conventional Commits) and body built from specs, ADRs, verification and gates; an epic ID = its approved children |
@@ -136,7 +138,7 @@ adrs: [ADR-0007]
 external: [jira:PAY-123]            # board items (optional; format provider:key)
 size: M                             # S | M (L is not allowed — make it an epic)
 approved_by: thomas                 # H1, set only after the human answers "Aprovado"
-approved_at: 2026-09-28
+approved_at: 2026-09-28             # `approve` also writes approved_via and approved_contract; never edit them
 ```
 
 `depends_on` vs `consumes_contract` is what unlocks parallelism: if B only needs A's **contract**, both run in the same wave — B with test doubles built from A's contract — and contract tests (CT) close the loop at integration. `touches` decides which specs can run side by side and bounds what each agent may change.
@@ -191,11 +193,13 @@ Start or end every response **to the user** with this panel (subagents don't pri
 - Run `validate <id>` until it reports zero errors, do the judgment checklist of G0 in `references/gates.md`, record G0 = PASS with evidence, and run `waves` to show the plan.
 
 ### 3. APPROVAL (H1)
-Present a summary — for an epic: the children, the dependency graph, the waves, the new ADRs (greenfield: the chosen stack with the runner-up per layer) — then **stop** and ask exactly:
+Present a summary (`brief` for several specs at once) — for an epic: the children, the dependency graph, the waves, the new ADRs (greenfield: the chosen stack with the runner-up per layer) — then **stop** and ask exactly:
 
 > "Os contratos e os cenários de teste estão adequados e seguem o padrão atual? Digite 'Aprovado' para prosseguir ou solicite ajustes."
 
-With `h1_policy: pr-approval` (teams), the approval of the change request that contains the spec counts as H1: record the reviewer in `approved_by` and `approved_via: "PR #n"`. Only after the user answers "Aprovado" (or approves that PR): `set <ids> status=approved approved_by=<user> approved_at=today` and `set <adr-ids> status=accepted`. One approval of an epic covers the children presented with it. Adjustments → back to step 2.
+Only after the user answers "Aprovado": `approve <ids> --by <user> --via chat`, and `set <adr-ids> status=accepted` for the ADRs approved with them. One approval of an epic covers the children presented with it. Adjustments → back to step 2.
+
+`h1_policy` can also accept an approval away from the chat, recorded with its link in `--via`: `pr-approval` (teams), the approval of the change request that contains the spec; `pr-comment`, a comment by someone in `approvers` on a change request with only specs. How to read it on each platform, and which comments count: `references/approvals/<platform>.md`. Never write the approval yourself, there or anywhere.
 
 ### 4. PLAN
 Fill the **Checklist de Implementação** of each approved spec — every phase starts with tests — and append the project's `dod_extra` items to its Definição de Pronto:
@@ -292,6 +296,7 @@ A mandate counts only in the worktree where its file is: run `start` and `next` 
 **Before each step, run `mandate next`** and follow only its answer:
 
 - `continue` (exit 0): do `step` for `spec`, with every gate as usual, then ask again. Follow the text of `step`, not `kind`. `skipped` tells which specs wait, and why.
+- `continue` with no approved spec ready: check whether the person approved one that waits for H1 (`references/approvals/`). If so, `approve` it; if not, run `mandate next --approvals-checked`, which moves on and doesn't ask again for `autonomy.approvals_recheck_minutes` (30). Or write a draft that is already in the scope, up to G0, and never approve it.
 - `stop` (exit 3), or anything else, an error included: stop. Report what was done, the decisions taken and what waits for the person (`reason`, `detail`, `skipped`).
 
 **A step you can't finish** must not hold the rest of the scope. Record it with `impede` (what is missing or was refused, and why), do what doesn't depend on it, and run `mandate next` again, which moves on to another spec. That is the case when the step:
@@ -318,7 +323,7 @@ Approved contracts are frozen. When something must change — asked by the user,
 1. Add a row to **Emendas**: new version, date, change, reason, impacted specs.
 2. If the contract changed: bump `contract_version`, update the Mapa de Comportamentos and the test plan, run `validate`.
 3. Run `impacted SPEC-X`. Consumers pinned to the old version become blocked in `waves`/`next` until reviewed.
-4. Ask for human approval (H1) of the amendment and record it in the row.
+4. Ask for human approval (H1) of the amendment, record who and when in the row, and run `approve SPEC-X --by <person> --via ...` (specs with `approved_contract`).
 5. Review every impacted consumer (its own amendment if its contract changes) and update its pin: `set SPEC-Y consumes_contract=[SPEC-X@2]`.
 6. If it came from an impediment: `resolve SPEC-X IMP-NN --resolution "Emenda v2 — ..."`.
 
@@ -331,7 +336,7 @@ Cancelling: `set SPEC-X status=deprecated` and add `> Deprecated: <motivo>` unde
 - **No implementation code in the Architect role.** Without subagents, switch roles explicitly (solo mode in `references/multi-agent.md`) — all gates still apply.
 - **Single writer for SDD records.** Only the Architect edits `docs/specs/` and `docs/adr/` (status, checklist, gates, impediments, amendments, delivery report), in the main checkout. Subagents report; they never edit spec files in their worktrees — so branches never conflict on specs, and the index stays current (with `index_policy: release`, `index --stdout` shows the current one).
 - **No untracked stop.** Every question goes to *Questões em Aberto* and every impediment to the *Registro de Impedimentos* before anything else happens.
-- **No self-approval.** H1, H2 and production releases only from the human, in chat.
+- **No self-approval.** H1, H2 and production releases only from the human, in chat (H1 also where `h1_policy` allows).
 - **No silent deviation** from the existing architecture: `type: migration` or an approved ADR, or it's a G4 blocker.
 - **No PASS without evidence** in the gate table — record gates with `gate … --run` (never by hand-editing the table; `--manual` only when a command can't run, and it's flagged); **no `implemented` without a proven Relatório de Entrega**.
 - **Script over judgment** for everything deterministic: IDs, cycles, waves, scope, TDD order, test traceability, index.

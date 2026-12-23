@@ -28,10 +28,13 @@ python3 <skill-dir>/scripts/spec_graph.py private hooks --refresh --scan FOLDER 
 | Specs, INDEX | `docs/specs/` | `<spec_root>/specs/` |
 | ADRs | `docs/adr/` | `<spec_root>/adr/` |
 | Mandates | `docs/mandates/` | `<spec_root>/mandates/` |
+| Note of `mandate next --approvals-checked` | `sdd/` in the repository's git folder | `sdd/` in the `spec_root`'s git folder |
 | sdd-config | `docs/specs/sdd-config.yml` | `<spec_root>/sdd-config.yml` |
 | Documentos vivos (`living_docs`) | `<caminho>` in the repository | `<spec_root>/<caminho>` — `living-docs --init` writes and commits there |
 | History of the records | the repository's git | the `spec_root`'s own git: every command that writes records commits there |
 | Sync between machines | the repository's remote | `sync: push` in the registry (default `none`); add a remote to the `spec_root` yourself |
+
+H1 comes in chat: never put a spec in a change request of the team's repository to get a comment. `h1_policy: pr-comment` only fits when the `spec_root` has a remote of its own.
 
 The `spec_root` describes the team's domain. Where it is pushed (if anywhere) is a decision for you and the team: only local is the default.
 

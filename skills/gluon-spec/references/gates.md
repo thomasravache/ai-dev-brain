@@ -75,7 +75,9 @@ A spec with an open impediment (Registro de Impedimentos) cannot pass G7 or beco
 
 ## H1 — Spec approval (human)
 
-Exact question in SKILL.md. Only an explicit "Aprovado" from the user in chat counts. Record with `set <ids> status=approved approved_by=<user> approved_at=today`; set the introduced ADRs to `accepted`.
+Exact question in SKILL.md; `brief` gives the summary to show. Only an explicit "Aprovado" from the user counts: in chat, or where `h1_policy` allows it (`pr-approval`, `pr-comment`: `references/approvals/`). Record with `approve <ids> --by <user> --via chat|<https link>`; set the introduced ADRs the user approved to `accepted`.
+
+`approve` also writes `approved_contract`: a fingerprint of what the person saw (`full`: Contrato and Plano de Testes; `lite`: Mudança Proposta and Plano de Testes; epic: Escopo and Critérios de Aceite) and how many approved amendments it already includes. HTML comments, blank lines, trailing spaces and ticked boxes don't count. If those sections change later without a new row in *Emendas* whose "Aprovado por" names a person, `validate` fails and `mandate next` skips the spec. "Pendente", "aguardando…" and "decidido pelo Architect…" are not approvals; with `approvers` in the `sdd-config`, the row must name one of them. After an approved amendment, run `approve` again so the next change needs its own row. Specs approved without `approve` have no fingerprint and are not checked.
 
 ## G1 — Red
 
