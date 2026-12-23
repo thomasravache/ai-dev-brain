@@ -4,7 +4,7 @@ title: "Fermion: o que é o conjunto e seus princípios, com agnóstico em prime
 tier: lite
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent:
 depends_on: []
@@ -88,8 +88,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: README, `AGENTS.md`, `plugin.json`, `marketplace.json`, mandato 0 e versão da `gluon-spec`
 - [x] Validar: suíte completa + lint + arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
@@ -103,7 +103,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — cde96a4 | 2026-12-23 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-23 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-23 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 9299dc3 | 2026-12-23 |
 
 ### Histórico de reprovações
 - G2 FAIL 2026-12-23 — test exit 1 (FAILED (failures=1, skipped=1)); lint exit 0 (All checks passed!) — 49500e5
