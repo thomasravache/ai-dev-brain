@@ -4,6 +4,7 @@ title: {{title}}
 tier: full
 type: feature
 user_facing: true
+security: {{[acesso]}}   # gatilhos: acesso | dinheiro | dados-usuario | upload | integracao | ia | recurso-caro, ou none (references/security.md)
 status: proposed
 created: {{created}}
 parent:
@@ -81,6 +82,12 @@ approved_at:
 |---|---|---|---|
 | {{Sucesso}} | {{entrada válida}} | {{ex: 201 + corpo; cartão aparece na carteira}} | {{UT-01, IT-01, E2E-01}} |
 | {{Erro de validação}} | {{entrada inválida}} | {{ex: 400 + código CARD_INVALID; mensagem no formulário}} | {{UT-02}} |
+
+### 6.2 Casos de Abuso
+<!-- Um caso por linha, escrito para esta funcionalidade: perguntas e casos prontos por gatilho em references/security.md da skill. Todo gatilho de `security` tem ao menos um caso, e todo caso cita um teste da seção 7 — o G0 verifica. O teste de negação tem um par que mostra o acesso permitido. Requisito: ID do ASVS ou do AISVS com a versão, regra do projeto, ou "—". Com `security: none`, troque a tabela por "N/A — motivo". -->
+| Caso | Gatilho | Tentativa | Resultado que bloqueia | Requisito | Testes |
+|---|---|---|---|---|---|
+| {{AB-01}} | {{acesso}} | {{ex: usuário B abre o pedido do usuário A trocando o ID na URL}} | {{ex: 404 para B, sem nenhum dado; A continua vendo o pedido}} | {{v5.0.0-8.2.2}} | {{UT-01}} |
 
 ## 7. Artefato B — Plano de Testes (TDD)
 <!-- Todo teste tem um ID e é escrito ANTES da implementação (Red). No código, cada teste carrega a tag `{{id}}:<ID>` — o G1 (`spec_graph.py verify`) verifica. Modo privado: sem tag no código; aponte o teste no fim da linha com `→ caminho::nome` (ex.: `→ tests/test_soma.py::test_soma`). Categoria sem testes: "N/A — motivo" SEM ID. Teste que protege comportamento existente e passa antes da mudança: marque `(guarda: passa antes da mudança)`. Estratégia completa: references/testing.md da skill. -->

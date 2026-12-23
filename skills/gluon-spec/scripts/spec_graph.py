@@ -22,7 +22,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.12.3"
+SDD_TOOL_VERSION = "2026.12.4"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -37,6 +37,7 @@ TEST_DEF_RE = re.compile(r"\*\*((?:CH|UT|IT|CT|E2E)-\d{2,})\*\*")
 TEST_TAG_RE = re.compile(r"\b(SPEC-\d{4,}):((?:CH|UT|IT|CT|E2E)-\d{2,})\b")
 PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}")
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+FENCE_RE = re.compile(r"^[ \t]*```.*?(?:^[ \t]*```[^\n]*$|\Z)", re.DOTALL | re.MULTILINE)
 CONVENTIONAL_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
 WILDCARD_RE = re.compile(r"[*?]")
 CHECKBOX_RE = re.compile(r"^\s*[-*] \[( |x|X)\]", re.MULTILINE)
@@ -75,6 +76,12 @@ NO_GUARD = "nenhum:"            # Destino de `guard --none`: "nenhum: <motivo>",
 ACCEPTED_BY = "aceito por "
 GUARDRAIL_POLICIES = ("off", "warn", "fail")
 GUARDRAIL_DEFAULTS = {"policy": "warn", "severities": ["blocker", "major"], "repeat_threshold": 2, "review_days": 180}
+# Casos de Abuso (SPEC-0132): o tipo da mudança pede os casos; as perguntas e os casos prontos estão em references/security.md.
+ABUSE_SECTION = "Casos de Abuso"
+SECURITY_TRIGGERS = ("acesso", "dinheiro", "dados-usuario", "upload", "integracao", "ia", "recurso-caro")
+SECURITY_POLICIES = ("off", "warn", "fail")
+SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}}
+ABUSE_ID_RE = re.compile(r"AB-\d{2,}")
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 EXTERNAL_RE = re.compile(r"^([a-z][a-z0-9-]*):(\S+)$")
@@ -1782,7 +1789,7 @@ def validate_config(project: Project, add):
         if len(sids) >= 3 and not policy_declared:
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
-    for problem in suite_config_problems(project) + guardrail_settings(project)[1]:
+    for problem in suite_config_problems(project) + guardrail_settings(project)[1] + security_settings(project)[1]:
         add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
@@ -1958,6 +1965,7 @@ def validate_executable(project: Project, doc: Doc, add):
             add("WARN", sid, "outra spec consome o contrato desta spec lite — contrato público pede tier full")
         if user_facing == "true" and "E2E" not in kinds:
             add("WARN", sid, "defeito em jornada de usuário: o teste de regressão deveria ser E2E (E2E-xx)")
+    validate_abuse_cases(project, doc, defined, add)
 
     checklist = doc.section("Checklist")
     if checklist is not None:
@@ -2039,7 +2047,9 @@ def validate_delivery(doc: Doc, defined, add):
 def validate_contract_map(doc: Doc, defined, add):
     sid = doc.id
     content = COMMENT_RE.sub("", doc.section("Contrato") or "")
-    tables = [(h, rows) for h, rows in parse_tables(content) if any(norm(c) == "testes" for c in h)]
+    abuse = abuse_cases(doc)[1]  # conferidos em validate_abuse_cases
+    tables = [(h, rows) for h, rows in parse_tables(content)
+              if any(norm(c) == "testes" for c in h) and (h, rows) not in abuse]
     if not tables:
         add("ERROR", sid, "contrato sem 'Mapa de Comportamentos' (tabela com coluna 'Testes')")
         return
@@ -2056,6 +2066,87 @@ def validate_contract_map(doc: Doc, defined, add):
             missing = [r for r in refs if r not in defined]
             if missing:
                 add("ERROR", sid, f"comportamento '{label}' referencia teste ausente do plano: {', '.join(missing)}")
+
+
+def security_settings(project: Project):
+    """(valores de `security`, problemas): valor ausente ou inválido fica com o padrão, e o inválido vira problema."""
+    settings, problems = dict(SECURITY_DEFAULTS), []
+    config = project.config.get("security")
+    if config in (None, "", "{}"):
+        return settings, problems
+    if not isinstance(config, dict):
+        return settings, [f"security precisa ser um mapa com {', '.join(SECURITY_DEFAULTS)}"]
+    problems += [f"security.{key}: chave desconhecida (use {', '.join(SECURITY_DEFAULTS)})"
+                 for key in config if key not in SECURITY_DEFAULTS]
+    cases = config.get("cases", "")
+    if cases in SECURITY_POLICIES:
+        settings["cases"] = cases
+    elif cases != "":
+        problems.append(f"security.cases '{cases}' inválido ({' | '.join(SECURITY_POLICIES)})")
+    for key in ("extra", "waived"):
+        value = config.get(key, "")
+        if isinstance(value, dict):
+            settings[key] = value
+        elif value not in ("", "{}"):
+            problems.append(f"security.{key} precisa ser um mapa, com um gatilho por linha (gatilho: \"texto\")")
+    unexplained = [t for t, reason in settings["waived"].items() if not isinstance(reason, str) or not reason.strip()]
+    problems += [f"security.waived.{t}: dispensa sem motivo" for t in unexplained]
+    settings["waived"] = {t: reason for t, reason in settings["waived"].items() if t not in unexplained}
+    return settings, problems
+
+
+def abuse_cases(doc: Doc):
+    """(texto, tabelas) da seção Casos de Abuso, sem comentários nem blocos de código; ("", []) sem a seção."""
+    parent = doc.section("Contrato" if doc.tier == "full" else "Mudança Proposta") or ""
+    text = find_sub(parse_subsections(FENCE_RE.sub("", COMMENT_RE.sub("", parent))), ABUSE_SECTION) or ""
+    return text, [(h, rows) for h, rows in parse_tables(text) if {"caso", "gatilho"} & {norm(c) for c in h}]
+
+
+def validate_abuse_cases(project: Project, doc: Doc, defined, add):
+    """A tabela é conferida sempre que existe; a falta de declaração ou de caso, só em spec `proposed` (security.cases)."""
+    sid, settings = doc.id, security_settings(project)[0]
+    known = [*SECURITY_TRIGGERS, *settings["extra"]]
+    unknown = f"desconhecido (use {', '.join(known)}, ou declare em security.extra)"
+    text, tables = abuse_cases(doc)
+    seen, covered = set(), set()
+    for header, rows in tables:
+        cols = [norm(c) for c in header]
+        for number, row in enumerate(rows, start=1):
+            if not any(row):
+                continue
+            item = dict(zip(cols, row))
+            cid, trigger, tests = (item.get(name, "") for name in ("caso", "gatilho", "testes"))
+            where = f"{ABUSE_SECTION}, linha {number} ({cid or 'sem ID'})"
+            if not ABUSE_ID_RE.fullmatch(cid):
+                add("ERROR", sid, f"{where}: ID inválido (esperado AB-NN)")
+            elif cid in seen:
+                add("ERROR", sid, f"{where}: ID repetido")
+            if trigger not in known:
+                add("ERROR", sid, f"{where}: gatilho '{trigger}' {unknown}")
+            refs = TEST_ID_RE.findall(tests)
+            missing = [r for r in refs if r not in defined]
+            if not refs:
+                add("ERROR", sid, f"{where}: sem teste associado")
+            elif missing:
+                add("ERROR", sid, f"{where}: teste ausente do plano: {', '.join(missing)}")
+            seen.add(cid)
+            covered.add(trigger)
+
+    if doc.status != "proposed" or settings["cases"] == "off":
+        return
+    level = "ERROR" if settings["cases"] == "fail" else "WARN"
+    declared = doc.list("security")
+    if not declared:
+        add(level, sid, f"security não declarado: liste os gatilhos da mudança ({', '.join(known)}) ou use none")
+    elif declared == ["none"]:
+        reason = re.search(r"N/A[ \t]*(.*)", text)
+        if not reason or not reason.group(1).strip(" .:;—–-"):
+            add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <por que nada sensível muda>\"")
+    else:
+        for trigger in declared:
+            if trigger not in covered and trigger not in settings["waived"]:
+                add(level, sid, f"security: gatilho '{trigger}' "
+                                + (f"sem caso em {ABUSE_SECTION}" if trigger in known else unknown))
 
 
 def gate_status(cell: str) -> str:
