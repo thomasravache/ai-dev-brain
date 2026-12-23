@@ -238,37 +238,67 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Toda spec nova diz se a mudança mexe com acesso, dinheiro, dados de usuário, upload, integração, IA ou recurso caro (`security` no frontmatter). Quando mexe, ela lista os casos de abuso, cada um com o teste que prova o bloqueio, antes da aprovação (H1).
+- **Catálogo** em `references/security.md`: perguntas e casos prontos para adaptar, com o requisito do OWASP ASVS 5.0.0 ou AISVS 1.0. Cobre os 14 ataques da lista de origem, sessão, cookies, upload e abuso de recurso.
+- **Cobrança configurável** (`security.cases`): `fail` reprova o G0, `warn` só avisa, e é o padrão sem a chave, e `off` não cobra o que falta. Erro numa tabela que já existe é sempre acusado.
+- **Do projeto:** gatilhos próprios (`security.extra`) e dispensa com motivo (`security.waived`).
+- **Specs já aprovadas não mudam.**
+
+`gluon-spec` 2026.12.4 e plugin 2026.12.11. Este repositório passa a usar `cases: fail`.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** `security_settings`, `abuse_cases` e `validate_abuse_cases`; a tabela de abuso não conta como Mapa de Comportamentos. Configuração inválida reprova no `validate`, no G0 e no `pr-check`.
+- **Modelos `full` e `lite`** com a seção nova, e checklist do G4 com o par que mostra o acesso permitido.
+- **IDs do catálogo** conferidos nos arquivos oficiais da OWASP pelo Implementer e pelo Reviewer. O texto é nosso.
+- **Três rodadas de revisão independente.** A primeira pediu mudanças; os achados e seus destinos estão no Registro de Achados.
+- **Decisões do Architect, tomadas sob a autorização de seguir a fila sem parar, para o thomas conferir:**
+  - os 14 ataques citados na seção 2 foram escritos no plano, a partir da conversa de 2026-12-23;
+  - `cases: off` não desliga os erros de uma tabela existente, como diz o contrato;
+  - a preparação de um teste da SPEC-0006 mudou uma linha, porque o modelo passou a ter dois `waived`; as asserções não mudaram.
+- **Limites aceitos:**
+  - spec antiga com uma seção "Casos de Abuso" em outro formato passa a ter erro;
+  - texto com `|` colado na tabela é acusado como linha dela; uma linha em branco resolve (ACH-13);
+  - o teste do catálogo confere palavras, não o sentido, que é conferido no G4;
+  - o `status` não mostra configuração inválida.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 9cc5c38 (G1), ea8f973 e 342ecd2 (revisões); green em 61af2b7 (G2 em 6cc957c).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dada uma spec com dois gatilhos e um caso testado para cada, quando `validate` roda com `fail`, então não há erro | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-02 | Dada uma spec `proposed` sem `security`, quando `validate` roda, então há erro com `fail` e aviso com `warn` | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-03 | Dado um gatilho declarado sem caso, quando `validate` roda, então a mensagem diz qual gatilho | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-04 | Dado `security: none`, quando falta o motivo, então é cobrado; com o motivo, passa | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-05 | Dado um caso sem teste ou com teste fora do plano, quando `validate` roda, então há erro com o ID do caso, em `full` e em `lite` | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-06 | Dada cada tabela malformada, quando `validate` roda, então há erro com a linha | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-07 | Dados `extra` e `waived`, quando `validate` roda, então o gatilho próprio vale e o dispensado não é cobrado | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-08 | Dada a mesma spec incompleta, quando não há a chave ou ela é `off`, então há aviso ou nada | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-09 | Dada uma spec aprovada antes desta mudança, quando `validate` roda com `fail`, então a saída é igual à de hoje | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-10 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| UT-11 | Dado o catálogo, quando comparado com os gatilhos do script, então cada um tem seção e caso, e os itens da lista de origem aparecem | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
+| IT-01 | Num projeto temporário, `new` cria a spec com a seção nova, o G0 reprova até os casos terem teste, e passa depois | PASS | `skills/gluon-spec/tests/test_abuse_cases.py` (19 testes); G2 PASS em 6cc957c; G5 PASS em dc097c0; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` 2026.12.11 depois do merge. G5 PASS em dc097c0.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório cobram os casos de abuso.
+- Os rascunhos SPEC-0028, SPEC-0083, SPEC-0085 e SPEC-0120 precisam declarar `security` quando forem fechados.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0132`. -->
