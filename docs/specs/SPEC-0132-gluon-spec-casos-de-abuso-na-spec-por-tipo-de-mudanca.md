@@ -4,7 +4,7 @@ title: "gluon-spec: casos de abuso na spec, por tipo de mudança"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0065
 depends_on: [SPEC-0131]
