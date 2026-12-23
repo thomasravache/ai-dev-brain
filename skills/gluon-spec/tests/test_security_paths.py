@@ -304,6 +304,112 @@ class ForgottenTriggerTest(PathsTest):
                 with self.subTest(label, name=name):
                     self.assertEqual(output, common.replace(file, path.format(name)))
 
+    def test_language_of_the_machine_does_not_matter(self):
+        """SPEC-0134:UT-01 — com o Python e o sistema em ASCII, o nome acentuado ainda casa com o caminho acentuado."""
+        self.p.configure('dinheiro: ["src/preços/**"]')
+        self.declare("none")
+        self.change("src/preços/a.py")
+        self.assert_charged({"dinheiro": ["src/preços/a.py"]})
+        # PYTHONIOENCODING: só a escrita na tela segue em UTF-8; em ASCII ela para no primeiro travessão, em qualquer comando.
+        out = self.p.run("verify", self.sid, env={"PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "LC_ALL": "C",
+                                                  "PYTHONIOENCODING": "utf-8"})
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertTrue([line for line in out.stdout.splitlines() if line.startswith("[G4] FAIL") and cites("dinheiro", line)],
+                        out.stdout)
+
+    def test_submodule_or_link_in_the_place_of_the_folder(self):
+        """SPEC-0134:UT-01 — a pasta sensível que é um submódulo ou um link simbólico muda sem que nenhum arquivo dela
+        apareça no git: a troca de versão ou de destino reprova, até com `ignore = all` no .gitmodules."""
+        pay, start = self.root / "src/pay", self.p.sha()
+
+        def link(target):
+            pay.unlink(missing_ok=True)
+            pay.symlink_to(target, target_is_directory=True)
+            git(self.root, "add", "src/pay")
+
+        def submodule(version):  # só o registro no índice: o conteúdo do submódulo não é preciso
+            pay.mkdir(exist_ok=True)
+            git(self.root, "update-index", "--add", "--cacheinfo", f"160000,{version * 40},src/pay")
+
+        modules = '[submodule "pay"]\n\tpath = src/pay\n\turl = ./pay\n'
+        for label, put, extra in (("link", link, None), ("submódulo", submodule, modules),
+                                  ("submódulo com ignore = all", submodule, modules + "\tignore = all\n")):
+            with self.subTest(label):
+                git(self.root, "reset", "-q", "--hard", start)
+                shutil.rmtree(pay, ignore_errors=True)
+                if extra:
+                    (self.root / ".gitmodules").write_text(extra, encoding="utf-8")
+                    git(self.root, "add", ".gitmodules")
+                put("a")
+                git(self.root, "commit", "-qm", "chore: pay\n\nRefs: SPEC-0999")
+                put("b")
+                git(self.root, "commit", "-qm", f"feat(app): change\n\nRefs: {self.sid}")
+                self.commits, self.files = 3, {"tests/test_app.py", "src/app.py", "src/pay"}
+                self.p.configure('dinheiro: ["src/pay/**"]')
+                self.declare("none")
+                self.assert_charged({"dinheiro": ["src/pay"]})
+                self.p.configure('dinheiro: ["src/payments/**", "src/p/**"]')
+                self.assert_silent("a pasta trocada é outra")
+
+    def test_git_failure_is_never_silent(self):
+        """SPEC-0134:UT-01 (guarda) — sem a lista de arquivos, nada passa calado: `verify` sai com erro, `pr-check` com spec
+        reprova e `[no-spec]` avisa."""
+        self.p.configure(BILLING)
+        self.change(COUPON)
+        self.declare("none")
+        spec = ("pr-check", "--title", f"feat: x [{self.sid}]", "--body", f"## Como foi testado\n\nRefs: {self.sid}")
+        free = ("pr-check", "--title", "docs: x [no-spec]", "--body", "")
+
+        def broken_git(name, pattern):
+            """Um `git` que falha quando os argumentos casam com o padrão do shell, e senão é o de verdade."""
+            folder = self.tmp / name
+            folder.mkdir()
+            (folder / "git").write_text(f"#!/bin/sh\ncase \" $* \" in {pattern}) echo quebrado >&2; exit 128;; esac\n"
+                                        f"exec '{shutil.which('git')}' \"$@\"\n", encoding="utf-8")
+            (folder / "git").chmod(0o755)
+            return {"PATH": f"{folder}{os.pathsep}{os.environ['PATH']}"}
+
+        every = broken_git("sem-diff", '*" diff"*')  # nenhuma lista de arquivos
+        branch = broken_git("sem-diff-da-branch", '*" diff"*" HEAD "*')  # só a da branch inteira: a de cada commit sai
+        for label, base, env in (("base que não existe", "nada", None), ("git falha", "main", every)):
+            for args in (("verify", self.sid), spec):
+                with self.subTest(label, command=args[0]):
+                    out = self.p.run(*args, "--base", base, env=env)
+                    self.assertNotEqual(out.returncode, 0, out.stdout)
+                    self.assertNotIn("Traceback", out.stderr)
+                    self.assertRegex(out.stdout + out.stderr, r"(?i)não foi possível|FAIL")
+        with self.subTest("pr-check, só a comparação da branch falha"):
+            self.declare("[dinheiro]")
+            before = self.p.run(*spec, "--base", "main").stdout
+            after = self.p.run(*spec, "--base", "main", env=branch).stdout
+            new = [line for line in after.splitlines()[:-1] if line not in before.splitlines()]
+            self.assertEqual([line[:10] for line in new], ["[G4] FAIL "], after)
+        for label, base, env in (("base que não existe", "nada", None), ("git falha", "main", branch)):
+            with self.subTest(label, command="[no-spec]"):
+                out = self.p.run(*free, "--base", base, env=env)
+                warnings = [line for line in out.stdout.splitlines() if line.startswith("[PR] WARN")]
+                self.assertEqual((out.returncode, len(warnings)), (0, 2), out.stdout + out.stderr)
+                self.assertFalse([line for line in warnings if "altera arquivos" in line], "o git não deu a lista")
+
+    def test_line_break_in_the_file_name_does_not_forge_a_line(self):
+        """SPEC-0134:UT-01 (guarda) — nome com quebra de linha casa com o caminho e não cria linha na saída."""
+        self.p.configure(BILLING)
+        self.declare("none")
+        forged = "[G4] PASS  forjado"
+        sizes = []
+        for name in ("comum", f"a\n{forged}\r{forged}"):
+            self.p.commit(f"feat(app): change\n\nRefs: {self.sid}", f"src/billing/{name}.py", f"lib/{name}.py")
+            out = self.verify()
+            lines = out.stdout.splitlines()
+            sizes.append(len(lines))
+            self.assertEqual(out.returncode, 1, out.stdout)
+            self.assertEqual(len([line for line in lines if line.startswith("[G4] FAIL") and cites("dinheiro", line)
+                                  and "src/billing/" in line]), 1, out.stdout)
+            self.assertFalse([line for line in lines if line.startswith(forged)], out.stdout)
+            git(self.root, "reset", "-q", "--hard", "HEAD~1")
+        self.assertEqual(sizes[0], sizes[1], "a mesma quantidade de linhas do nome comum")
+
     def test_lite_spec_and_private_mode_follow_the_same_rule(self):
         """SPEC-0134:UT-01 — a spec `lite` e o modo privado, que só tem a branch para achar os arquivos, também reprovam; com
         o gatilho declarado e com caso, calam."""
@@ -411,6 +517,19 @@ class ForgottenTriggerTest(PathsTest):
             pass_until(self.p.path(self.sid), "G4")
             out = self.p.run("gate", self.sid, "G4", "--run", "--by", "r: APPROVED")
             self.assertEqual((out.returncode, gate_row(self.p.path(self.sid), "G4")[0]), (0, "PASS"), out.stdout + out.stderr)
+
+    def test_only_the_approved_spec_is_treated_as_old(self):
+        """SPEC-0134:UT-05 (guarda) — spec `proposed` sem o campo segue a política; de `approved` em diante, só avisa."""
+        self.change(COUPON)
+        self.p.configure(BILLING)
+        for status, level in (("proposed", "FAIL"), ("approved", "WARN"), ("in-progress", "WARN"), ("implemented", "WARN")):
+            with self.subTest(status=status):
+                self.declare(None, status=status)
+                self.assert_charged({"dinheiro": [COUPON]}, level)
+        with self.subTest(status="proposed", cases="warn"):
+            self.p.configure(BILLING, cases="warn")
+            self.declare(None, status="proposed")
+            self.assert_charged({"dinheiro": [COUPON]}, "WARN")
 
     def test_project_without_paths_is_unchanged(self):
         """SPEC-0134:UT-06 (guarda) — sem `security.paths`, ou com ele vazio, o `verify` sai igual ao de hoje."""
