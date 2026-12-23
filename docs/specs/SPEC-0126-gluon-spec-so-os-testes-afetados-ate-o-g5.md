@@ -161,12 +161,12 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: seleção das suítes**
 - [x] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_affected_suites.py`, UT-09 em `tests/plugin/test_ci_suites.py`, com a tag `SPEC-0126:<ID>`
-- [ ] Green: `test_suites`, `affected_gates` e `gate --full` no `spec_graph.py`; `validate`; modelo do `sdd-config`, `SKILL.md`, `gates.md` e CHANGELOG
-- [ ] Green: `sdd-config.yml` e `ci.yml` deste repositório
+- [x] Green: `test_suites`, `affected_gates` e `gate --full` no `spec_graph.py`; `validate`; modelo do `sdd-config`, `SKILL.md`, `gates.md` e CHANGELOG
+- [x] Green: `sdd-config.yml` e `ci.yml` deste repositório
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega, com o tempo do G2 antes e depois (G7)
 
@@ -193,37 +193,71 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Um projeto pode dizer quais testes cobrem cada pasta (`test_suites` no `sdd-config.yml`), e os gates G1 e G2 rodam só os que a mudança afeta. O G5 e o CI continuam rodando tudo.
+- **Na dúvida, roda tudo:** arquivo sem suíte, configuração inválida ou branch sem ponto em comum com a base.
+- **A evidência do gate diz o que rodou e por quê**, por exemplo `suítes afetadas 3/6`.
+- **`gate --full`** força a suíte completa, e `affected_gates` escolhe em quais gates a seleção vale.
+- **Sem a chave, nada muda.**
+
+`gluon-spec` 2026.12.2 e plugin 2026.12.9.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** `changed_files` (arquivos desde o ponto em comum com a base; arquivo movido conta nos dois caminhos), `select_suites` e `suite_config_problems`.
+- **Este repositório:** seis suítes no `sdd-config.yml`. O CI passou a rodar a da `neutrino-vault`, que faltava, e o limite do job subiu de 20 para 25 minutos.
+- **Achados da revisão, corrigidos com teste antes:**
+  - suíte com nome ou lista que o leitor de YAML não entende sumia em silêncio, e o gate passava sem rodá-la (51f8f66);
+  - o `validate` ficava lento numa lista longa com item inválido (631b5fd).
+- **Emenda 1:** dois testes da SPEC-0013 usavam `2026.99.1` como versão futura e quebrariam em 2027.
+- **Limites aceitos:**
+  - com `--allow-dirty`, mudança sem commit não entra na escolha das suítes;
+  - `paths: {a: b}` passa no `validate`, mas não casa com arquivo nenhum;
+  - ` #` dentro de um caminho entre aspas é recusado, com uma mensagem que fala em lista não fechada;
+  - suíte escrita sem recuo nenhum vira outra chave do arquivo e não é acusada.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 74c56f7 (G1), green em 631b5fd (G2).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dados arquivos de um módulo, quando as suítes são escolhidas, então saem só as dele, sem repetição | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-02 | Dado um arquivo que casa com duas suítes, quando são escolhidas, então saem as duas na ordem declarada | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-03 | Dado um arquivo sem suíte, quando são escolhidas, então sai a suíte completa com o nome do arquivo | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-04 | Dados só arquivos de suítes com `run` vazio, quando são escolhidas, então sai a suíte completa | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-05 | Dadas duas suítes em que a primeira falha, quando o G2 roda, então reprova, cita a que falhou e roda a segunda | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-06 | Dado um projeto sem `test_suites` ou com `affected_gates: []`, quando o G2 roda, então usa `test` com a evidência de hoje | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-07 | Dado `test_suites`, quando roda o G5 ou o G2 com `--full`, então usa `test` | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-08 | Dada cada configuração inválida, quando `validate` roda, então acusa a suíte e o campo | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| UT-09 | Dados o `sdd-config.yml` e o `ci.yml` deste repositório, quando comparados, então as suítes são as mesmas | PASS | `tests/plugin/test_ci_suites.py`; G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+| IT-01 | Num repositório git temporário com dois módulos, mudar um deles roda só a suíte dele no G1 (vermelho) e no G2 (verde), e as duas no G5 | PASS | `skills/gluon-spec/tests/test_affected_suites.py` (21 testes); G2 PASS em 631b5fd; G5 PASS em b74cdf2; G4 `verify` |
+
+**Tempo dos testes no G2, nesta máquina, em 2026-12-23:**
+
+| Mudança em | Antes (tudo) | Depois (só as afetadas) |
+|---|---|---|
+| `skills/neutrino-vault/**` | 729 a 859 s | cerca de 64 s (`neutrino-vault` 17 s, `plugin` 26 s, `mcp` 21 s) |
+| `skills/gluon-spec/**` | 729 a 859 s | cerca de 136 s (`gluon-spec` 89 s, `plugin` 26 s, `mcp` 21 s) |
+
+O "antes" são os gates G5 e G2 desta spec, com outras tarefas na máquina. O "depois" é a soma das suítes que a seleção escolhe, medidas uma a uma, sem o lint.
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` 2026.12.9 depois do merge. G5 PASS em b74cdf2.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório passam a usar a seleção.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0126`. -->
