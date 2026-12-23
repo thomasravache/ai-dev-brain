@@ -21,16 +21,18 @@ Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same c
 
 A FAIL is recorded with its reason and sent back to the owner. **Three consecutive FAILs on the same gate for the same spec → stop, record `impede --type falha` and escalate to the human** with a diagnosis: what fails, what was tried, and the hypothesis (spec defect, environment, or approach).
 
-**Failure history.** The gate row is overwritten (a PASS replaces the FAIL), so `gate` also keeps a history in the subsection `### Histórico de reprovações`, inside *Registro de Gates*, below the table. It is written only by the tool, created at the first failure, and old lines are never rewritten:
+**Failure history.** The gate row is overwritten (a PASS replaces the FAIL), so `gate` also keeps a history in the subsection `### Histórico de reprovações`, inside *Registro de Gates*, below the table. It is written only by the tool (`gate`, and `resolve` for the RETOMADA line), created at the first failure, and old lines are never rewritten:
 
 ```text
 ### Histórico de reprovações
 - G2 FAIL 2026-11-17 — <evidence> — <sha|?>
 - G2 PASS 2026-11-18 — depois de 2 reprovação(ões)
+- G4 RETOMADA 2026-11-19 — IMP-01 resolvido
 ```
 
 - Every FAIL (`gate --fail "reason"` and a `gate --run` that fails) appends a FAIL line with the date, the evidence written to the table and the short HEAD SHA (`?` outside git). The `--run` evidence already ends in ` — <sha>`; `--fail` appends it to the reason.
 - A PASS or N/A after failures of that gate appends the PASS line with the count; a gate that passes at the first try changes only the table.
+- `resolve` of a `falha` impediment appends a RETOMADA line for each gate that stopped the spec (only those named in `--phase`, when it names one of them). Only `mandate next` restarts its count there; the warnings of `gate` and `status` don't change. A `falha` resolved by an older tool has no such line, so `mandate next` keeps skipping the spec.
 - Consecutive failures = FAIL lines of the gate after its last PASS line. Lines outside the format (hand-edited) are ignored in the count, without an error. The subsection title is matched ignoring case and accents, so an edited title is reused instead of duplicated. Line breaks in the evidence (`\n`, `\r\n`, `\r`) become spaces, so the table row and the history line stay one line each.
 - That makes the three-FAILs rule checkable. From the 3rd consecutive failure on, `gate` always prints (even with an impediment open):
 

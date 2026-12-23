@@ -47,6 +47,7 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `validate [ID ...] [--staged] [--exclude-drafts]` | **G0** and closing checks: frontmatter, references, cycles, sections, markers, contract ↔ test traceability, test mix (UT/IT/CT/E2E), delivery report and Definition of Done (an epic ID includes its children) |
 | `waves` | Execution plan in waves + next batch |
 | `next` | Batch ready to dispatch now (no file conflicts, ≤ `max_parallel`), what is blocked and, under "A fechar", the specs delivered without G7 |
+| `mandate start\|next\|status\|stop` | Work without the person nearby, inside a written authorization with deadline and scope. `mandate next [--json]` answers `continue` (exit 0) with the spec and the step, or `stop` (exit 3) with the reason; see *Modo autônomo* |
 | `verify SPEC-X [--base BRANCH]` | **G1/G4** via git: red before green, test tags in code, files inside `touches`, sensitive files (`security.paths`) whose trigger the spec doesn't declare with an abuse case, dependency changes without ADR |
 | `report SPEC-X [--changelog]` | Delivery summary (what, how, verification, gates, impediments); `--changelog` prints the Keep a Changelog entry |
 | `pr ID [ID ...] [--title] [--out FILE]` | Standard PR title (Conventional Commits) and body built from specs, ADRs, verification and gates; an epic ID = its approved children |
@@ -105,8 +106,10 @@ docs/
 │   ├── SPEC-0040-checkout-v2.md     ← epic
 │   ├── SPEC-0041-card-tokenization.md
 │   └── SPEC-0042-multi-card.md
-└── adr/
-    └── ADR-0007-payments-boundary.md
+├── adr/
+│   └── ADR-0007-payments-boundary.md
+└── mandates/
+    └── MAND-0001.md                 ← written by `mandate start` (see *Modo autônomo*)
 ```
 
 - **One spec per feature, fix, migration or epic**, in one flat folder, named `SPEC-NNNN-slug.md`. IDs are sequential, so they sort chronologically; the creation date lives in `created`.
@@ -270,6 +273,34 @@ Every stop is tracked in the spec file, versioned by git, and visible in `INDEX.
 - The blocked spec's other work continues only if unaffected; the rest of the wave proceeds normally.
 - Record in the child spec when one child is blocked; in the epic when the problem spans several children (wave integration conflict, broken CI, cross-cutting decision).
 - Ask the human in chat for `decisão`, `externo` and `falha` right after recording them; list open impediments in every progress update until resolved.
+
+## Modo autônomo
+
+When the person asks you to keep working while they are away, the authorization is a **mandate**: a file in `docs/mandates/` with their words, a deadline (up to 24 h) and a scope. Without an active one, work as usual, asking at each stop.
+
+**Create it only when the person asks**, with their words, deadline and scope; ask for whatever is missing:
+
+```text
+mandate start --by <person> --until <ISO 8601 with offset> --objective "<their words>" --scope SPEC-X [SPEC-Y ...]
+              [--rule "<their rule for doubts>"] [--allow merge]
+```
+
+Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`. Commit the file with the other SDD records.
+
+**Before each step, run `mandate next`** and follow only its answer:
+
+- `continue` (exit 0): do `step` for `spec`, with every gate as usual, then ask again. Follow the text of `step`, not `kind`. `skipped` tells which specs wait, and why.
+- `stop` (exit 3), or anything else, an error included: stop. Report what was done, the decisions taken and what waits for the person (`reason`, `detail`, `skipped`).
+
+**Doubts:** look for the answer in the order of `doubts.sources`, then apply `doubts.rule`, the person's own rule, which never overrides an accepted ADR:
+
+1. `adr`: what the spec and the accepted ADRs already say.
+2. `padrao`: what the project already does, and the confirmed conventions of the atlas.
+3. `pesquisa`: official and market sources, 2 or 3 options with link and date, never sending project data.
+
+No answer there: take the recommended option; on a tie, the easiest to undo. Record the decision, the source and the reason in the spec (*Emendas*, as a clarification that doesn't change the contract, or *Como foi feito* in the delivery report) and list it in the final report. A doubt that **can't be undone**, changes the approved contract or goes against an accepted ADR is not yours to decide: `impede --type decisão` (`spec` for a wrong contract) and ask `mandate next` again.
+
+**A mandate never grants** H1, production, spending, deleting data or credentials. H2 still comes from the person, or from `h2_policy: auto-on-green` that they approved. Merge only with `--allow merge` in the mandate (`mandate status` shows it) and with H1, G5 and CI green. After 3 consecutive FAILs on a gate the spec is skipped until the person resolves the `falha` impediment: run `resolve` only with their answer.
 
 ## Amendments
 
