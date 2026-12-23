@@ -189,7 +189,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|---|---|---|---|---|
 | ACH-01 | 2026-12-23T15:34:29Z | review | minor | nome-de-arquivo-depende-do-idioma | dc56fd6: caminho com acento em paths não casa quando o idioma da máquina não é UTF-8 |  |  |  |
 | ACH-02 | 2026-12-23T15:34:29Z | review | minor | submodulo-escapa-do-gatilho | dc56fd6: pasta sensível que é submódulo ou link simbólico não casa com pasta/** |  |  |  |
-| ACH-03 | 2026-12-23T15:34:30Z | review | minor | regra-sem-teste | dc56fd6: spec proposed sem o campo, falha do git e quebra de linha no nome não têm teste |  |  |  |
+| ACH-03 | 2026-12-23T15:34:30Z | review | minor | regra-sem-teste | dc56fd6: spec proposed sem o campo, falha do git e quebra de linha no nome não têm teste | teste:skills/gluon-spec/tests/test_security_paths.py::test_only_the_approved_spec_is_treated_as_old | guarda em 58b4c94, com test_git_failure_is_never_silent e test_line_break_in_the_file_name_does_not_forge_a_line; quebras propositais pegas pelo Test-writer (manual) | 2027-06-21 |
 | ACH-04 | 2026-12-23T15:34:30Z | review | minor | mensagem-repetida | dc56fd6: pr-check repete o erro de configuração uma vez por spec | spec:SPEC-0140 | — | — |
 | ACH-05 | 2026-12-23T15:34:30Z | review | minor | spec-aberta-afetada | dc56fd6: SPEC-0119 e SPEC-0120 tocam o neutrino-vault e não declaram integracao | spec:SPEC-0119 | — | — |
 | ACH-06 | 2026-12-23T15:34:30Z | review | minor | caminho-que-nunca-casa | dc56fd6: padrão escrito errado em paths nunca casa e ninguém avisa | spec:SPEC-0140 | — | — |
