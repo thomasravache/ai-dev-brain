@@ -49,12 +49,23 @@ Sem estratégia explícita, os testes ficam desbalanceados (muitos E2E instávei
 | Carga | {{ferramenta | N/A — sem meta de desempenho nos RNFs}} | {{motivo}} | {{staging}} |
 | Acessibilidade | {{ferramenta | N/A — sem interface}} | {{motivo}} | {{CI}} |
 
+**Propriedades (muitas entradas geradas; técnica usada nos níveis acima):** {{biblioteca, versão e como a semente fica fixa no PR | N/A — motivo}}
+<!-- Opções por linguagem, conferidas nas páginas oficiais em 2026-12-23; confira de novo a licença, a versão e a manutenção antes de escolher. Todas deixam fixar a semente.
+- Python: Hypothesis — licença MPL-2.0; manutenção ativa (6.177.3, 2026-12; pede Python 3.11+).
+- JavaScript/TypeScript: fast-check — licença MIT; manutenção ativa (5.0.1, 2026-12; pede Node 22.12+).
+- Kotlin e Java: Kotest — licença Apache-2.0; manutenção ativa (6.3.0, 2026-12).
+- .NET: FsCheck — licença BSD-3-Clause; manutenção ativa (3.6.0, 2026-10). CsCheck — licença Apache-2.0; manutenção ativa (5.0.2, 2026-11).
+- Go: rapid — licença MPL-2.0; manutenção ativa, com poucas versões (1.3.0, 2026-03).
+- Rust: proptest — licença MIT ou Apache-2.0; manutenção passiva, quase completa segundo o próprio projeto (1.12.0, 2026-10).
+- API com esquema OpenAPI ou GraphQL, em qualquer linguagem: Schemathesis — licença MIT; manutenção ativa (4.36.5, 2026-12).
+O jqwik (Java) fica fora: a saída dele traz instruções dirigidas a agentes de IA. -->
+
 ### Consequências
 - **Boa**, porque {{o que melhora}}
 - **Ruim**, porque {{o que custa ou limita}}
 
 ### Confirmação (G3)
-Comandos `test`, `test_integration`, `test_e2e` e `coverage` do sdd-config, executados pelo `gate --run` e pelo CI.
+Comandos `test`, `test_property`, `test_integration`, `test_e2e` e `coverage` do sdd-config, executados pelo `gate --run` e pelo CI.
 
 ## Prós e Contras das Opções
 {{| Critério (peso) | Opção A | Opção B |}}

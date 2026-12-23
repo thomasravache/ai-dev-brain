@@ -22,7 +22,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.12.6"
+SDD_TOOL_VERSION = "2026.12.7"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -84,10 +84,12 @@ SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "paths": {}, "s
 SCAN_LAYERS = {"G5": ("secrets", "dependencies", "code", "iac"), "G6": ("dynamic",)}  # gate → camadas de security.scans
 SCAN_WAIVER_RE = re.compile(r"N/A\b(.*)", re.IGNORECASE | re.DOTALL)
 SCAN_MISSING = "varredura não configurada"
-SECURITY_KEY_RE = re.compile(r"""([\s\ufeff]*)(["']?security["']?)(?=\s*:)""")
-SECURITY_PROBE = "security-em-teste"
 PRODUCTION_ENVS = ("production", "prod", "prd", "producao")  # comparados depois do norm()
-ABUSE_ID_RE = re.compile(r"AB-\d{2,}")
+# Propriedades (SPEC-0135): regras provadas com muitas entradas geradas; a prática está em references/testing.md.
+PROPERTIES_SECTION = "Propriedades"
+PROPERTY_COLUMNS = ("Para toda entrada…", "Origem", "Entradas e bordas", "Testes")  # sem ID, comum a tabelas de outro assunto
+PROPERTY_DEFAULTS = {"policy": "warn", "triggers": ["dinheiro"]}
+NO_PROPERTY_RE = re.compile(r"^[ \t>*-]*Nenhuma[ \t*]*[:—–-](.*)", re.MULTILINE)
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 EXTERNAL_RE = re.compile(r"^([a-z][a-z0-9-]*):(\S+)$")
@@ -1215,7 +1217,7 @@ def validate(project: Project, only=None):
         if only is None or aid in only:
             validate_adr(project, project.adrs[aid], add)
     if only and not only.isdisjoint(project.specs):  # sem `only`, o validate_config já confere
-        for problem in security_settings(project)[1]:
+        for problem in security_settings(project)[1] + property_settings(project)[1]:
             add("ERROR", "sdd-config", problem)
     if only is None:
         validate_config(project, add)
@@ -1798,7 +1800,8 @@ def validate_config(project: Project, add):
         if len(sids) >= 3 and not policy_declared:
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
-    for problem in suite_config_problems(project) + guardrail_settings(project)[1] + security_settings(project)[1]:
+    for problem in (suite_config_problems(project) + guardrail_settings(project)[1] + security_settings(project)[1]
+                    + property_settings(project)[1]):
         add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
@@ -1975,6 +1978,7 @@ def validate_executable(project: Project, doc: Doc, add):
         if user_facing == "true" and "E2E" not in kinds:
             add("WARN", sid, "defeito em jornada de usuário: o teste de regressão deveria ser E2E (E2E-xx)")
     validate_abuse_cases(project, doc, defined, add)
+    validate_properties(project, doc, defined, add)
 
     checklist = doc.section("Checklist")
     if checklist is not None:
@@ -2056,9 +2060,9 @@ def validate_delivery(doc: Doc, defined, add):
 def validate_contract_map(doc: Doc, defined, add):
     sid = doc.id
     content = COMMENT_RE.sub("", doc.section("Contrato") or "")
-    abuse = abuse_cases(doc)[1]  # conferidos em validate_abuse_cases
+    others = abuse_cases(doc)[1] + properties(doc)[1]  # conferidos em validate_abuse_cases e validate_properties
     tables = [(h, rows) for h, rows in parse_tables(content)
-              if any(norm(c) == "testes" for c in h) and (h, rows) not in abuse]
+              if any(norm(c) == "testes" for c in h) and (h, rows) not in others]
     if not tables:
         add("ERROR", sid, "contrato sem 'Mapa de Comportamentos' (tabela com coluna 'Testes')")
         return
@@ -2081,7 +2085,7 @@ def security_settings(project: Project):
     """(valores de `security`, problemas): valor ausente ou inválido fica com o padrão, e o inválido vira problema."""
     path = project.config_path
     settings = dict(SECURITY_DEFAULTS)
-    problems = security_block_problems(path.read_text(encoding="utf-8")) if path.exists() else []
+    problems = block_problems(path.read_text(encoding="utf-8"), "security") if path.exists() else []
     config = project.config.get("security")
     if config in (None, "", "{}"):
         return settings, problems
@@ -2118,7 +2122,7 @@ def security_settings(project: Project):
     if isinstance(scans, dict) and scans:
         settings["scans"] = scans
         problems += scan_problems(scans)
-    elif scans not in ("", "{}", {}):  # {}: nenhuma linha lida, e security_block_problems já apontou cada uma
+    elif scans not in ("", "{}", {}):  # {}: nenhuma linha lida, e block_problems já apontou cada uma
         problems.append("security.scans precisa ser um mapa, com uma camada por linha (camada: \"comando\")")
     return settings, problems
 
@@ -2149,25 +2153,58 @@ def security_path_results(project: Project, doc: Doc, files) -> list:
     return results
 
 
-def security_block_problems(text: str) -> list:
-    """Linhas da chave `security` que o leitor de YAML perderia sem aviso: a varredura sumiria e o gate passaria."""
+def property_settings(project: Project):
+    """(valores de `properties`, problemas). Sem a chave, a política é `off`; no bloco, valor ausente ou inválido fica com o
+    padrão, e o inválido vira problema."""
+    path = project.config_path
+    settings = dict(PROPERTY_DEFAULTS)
+    problems = block_problems(path.read_text(encoding="utf-8"), "properties") if path.exists() else []
+    if "properties" not in project.config:
+        return {**settings, "policy": "off"}, problems
+    config = project.config["properties"]
+    if config in (None, "", "{}"):
+        return settings, problems
+    if not isinstance(config, dict):
+        return settings, [*problems, f"properties precisa ser um mapa com {', '.join(PROPERTY_DEFAULTS)}"]
+    problems += [f"properties.{key}: chave desconhecida (use {', '.join(PROPERTY_DEFAULTS)})"
+                 for key in config if key not in PROPERTY_DEFAULTS]
+    policy = config.get("policy", "")
+    if policy in SECURITY_POLICIES:
+        settings["policy"] = policy
+    elif policy != "":
+        problems.append(f"properties.policy '{policy}' inválido ({' | '.join(SECURITY_POLICIES)})")
+    known = [*SECURITY_TRIGGERS, *security_settings(project)[0]["extra"]]
+    triggers = config.get("triggers", "")
+    if isinstance(triggers, list):
+        settings["triggers"] = [t for t in triggers if t in known]
+        problems += [f"properties.triggers: gatilho '{t}' desconhecido (use {', '.join(known)}, ou declare em security.extra)"
+                     for t in triggers if t not in known]
+    elif triggers != "":
+        problems.append("properties.triggers precisa ser uma lista de gatilhos (ex: [dinheiro])")
+    return settings, problems
+
+
+def block_problems(text: str, key: str) -> list:
+    """Linhas da chave `key` do sdd-config que o leitor de YAML perderia sem aviso: a cobrança sumiria e o gate passaria."""
+    key_re = re.compile(rf"""([\s\ufeff]*)(["']?{key}["']?)(?=\s*:)""")
+    probe = f"{key}-em-teste"
     lines, starts, problems = text.splitlines(), [], []
     for i, line in enumerate(lines):
-        match = SECURITY_KEY_RE.match(line)
+        match = key_re.match(line)
         if not match:
             continue
         # Onde o leitor põe esta linha? Troca o nome da chave por um que não existe e procura no resultado.
-        probe = match.group(1) + SECURITY_PROBE + line[match.end():]
-        config = parse_yaml_subset("\n".join([*lines[:i], probe, *lines[i + 1:]]))
-        if SECURITY_PROBE in config and match.group(2) == "security":
+        probed = match.group(1) + probe + line[match.end():]
+        config = parse_yaml_subset("\n".join([*lines[:i], probed, *lines[i + 1:]]))
+        if probe in config and match.group(2) == key:
             starts.append(i)
-        elif SECURITY_PROBE in config or SECURITY_PROBE not in str(config):  # senão, é de outro bloco (ex: pillars.extra)
-            problems.append(f"security, linha {i + 1}: chave não lida (escreva security: sem aspas nem recuo, com espaço "
+        elif probe in config or probe not in str(config):  # senão, é de outro bloco (ex: pillars.extra)
+            problems.append(f"{key}, linha {i + 1}: chave não lida (escreva {key}: sem aspas nem recuo, com espaço "
                             "antes do valor)")
     if len(starts) > 1:
-        problems.append(f"security repetido na linha {starts[1] + 1}: só um bloco é lido")
+        problems.append(f"{key} repetido na linha {starts[1] + 1}: só um bloco é lido")
     elif starts:
-        problems += [f"security, linha {number}{f' ({name})' if name else ''}: {problem}"
+        problems += [f"{key}, linha {number}{f' ({name})' if name else ''}: {problem}"
                      for number, name, problem in unread_block_lines(lines, starts[0])]
     return problems
 
@@ -2233,11 +2270,30 @@ def scan_waiver(value: str):
     return match.group(1).strip(" \t.:;*—–-") if match else None
 
 
-def abuse_cases(doc: Doc):
-    """(texto, tabelas) da seção Casos de Abuso, sem comentários nem blocos de código; ("", []) sem a seção."""
+def contract_subsections(doc: Doc) -> list:
+    """Subseções do contrato (`full`) ou da mudança proposta (`lite`), sem comentários nem blocos de código."""
     parent = doc.section("Contrato" if doc.tier == "full" else "Mudança Proposta") or ""
-    text = find_sub(parse_subsections(FENCE_RE.sub("", COMMENT_RE.sub("", parent))), ABUSE_SECTION) or ""
-    return text, [(h, rows) for h, rows in parse_tables(text) if {"caso", "gatilho"} & {norm(c) for c in h}]
+    return parse_subsections(FENCE_RE.sub("", COMMENT_RE.sub("", parent)))
+
+
+def tables_with(text: str, columns) -> list:
+    """Tabelas do texto que têm ao menos uma das colunas."""
+    wanted = {norm(c) for c in columns}
+    return [(h, rows) for h, rows in parse_tables(text) if wanted & {norm(c) for c in h}]
+
+
+def abuse_cases(doc: Doc):
+    """(texto, tabelas) da seção Casos de Abuso; ("", []) sem a seção."""
+    text = find_sub(contract_subsections(doc), ABUSE_SECTION) or ""
+    return text, tables_with(text, ("Caso", "Gatilho"))
+
+
+def properties(doc: Doc):
+    """(texto, tabelas) da seção Propriedades; ("", []) sem a seção. O título é exato, com ou sem número: `find_sub` acharia
+    "Propriedades do evento"."""
+    text = next((content for heading, content in contract_subsections(doc)
+                 if norm(re.sub(r"^[\d.]+\s+", "", heading)) == norm(PROPERTIES_SECTION)), "")
+    return text, tables_with(text, PROPERTY_COLUMNS)
 
 
 def unread_rows(text: str) -> list:
@@ -2261,16 +2317,15 @@ def unread_rows(text: str) -> list:
     return unread
 
 
-def validate_abuse_cases(project: Project, doc: Doc, defined, add):
-    """A tabela é conferida sempre que existe; a falta de declaração ou de caso, só em spec `proposed` (security.cases)."""
-    sid, settings = doc.id, security_settings(project)[0]
-    known = [*SECURITY_TRIGGERS, *settings["extra"]]
-    unknown = f"desconhecido (use {', '.join(known)}, ou declare em security.extra)"
-    text, tables = abuse_cases(doc)
-    seen, covered = set(), set()
+def check_rows(doc: Doc, section: str, prefix: str, id_column: str, content, defined, row_problem, add) -> list:
+    """Confere a tabela de uma seção (linhas lidas, IDs `prefix`-NN e testes do plano) e devolve as linhas preenchidas, cada
+    uma como {coluna: célula}. `row_problem(linha)` diz o problema das colunas próprias da seção, ou ""."""
+    sid, id_re = doc.id, re.compile(rf"{prefix}-\d{{2,}}")
+    text, tables = content
+    seen, filled = set(), []
     for line in unread_rows(text):
-        cid = ABUSE_ID_RE.search(line)
-        add("ERROR", sid, f"{ABUSE_SECTION}: linha fora da tabela ({cid.group() if cid else line[:60]}) — confira as barras "
+        rid = id_re.search(line)
+        add("ERROR", sid, f"{section}: linha fora da tabela ({rid.group() if rid else line[:60]}) — confira as barras "
                           "do começo e do fim, a linha separadora e linhas em branco no meio")
     for header, rows in tables:
         cols = [norm(c) for c in header]
@@ -2278,22 +2333,39 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
             if not any(row):
                 continue
             item = dict(zip(cols, row))
-            cid, trigger, tests = (item.get(name, "") for name in ("caso", "gatilho", "testes"))
-            where = f"{ABUSE_SECTION}, linha {number} ({cid or 'sem ID'})"
-            if not ABUSE_ID_RE.fullmatch(cid):
-                add("ERROR", sid, f"{where}: ID inválido (esperado AB-NN)")
-            elif cid in seen:
+            rid = item.get(id_column, "")
+            where = f"{section}, linha {number} ({rid or 'sem ID'})"
+            if not id_re.fullmatch(rid):
+                add("ERROR", sid, f"{where}: ID inválido (esperado {prefix}-NN)")
+            elif rid in seen:
                 add("ERROR", sid, f"{where}: ID repetido")
-            if trigger not in known:
-                add("ERROR", sid, f"{where}: gatilho '{trigger}' {unknown}")
-            refs = TEST_ID_RE.findall(tests)
+            problem = row_problem(item)
+            if problem:
+                add("ERROR", sid, f"{where}: {problem}")
+            refs = TEST_ID_RE.findall(item.get("testes", ""))
             missing = [r for r in refs if r not in defined]
             if not refs:
                 add("ERROR", sid, f"{where}: sem teste associado")
             elif missing:
                 add("ERROR", sid, f"{where}: teste ausente do plano: {', '.join(missing)}")
-            seen.add(cid)
-            covered.add(trigger)
+            seen.add(rid)
+            filled.append(item)
+    return filled
+
+
+def validate_abuse_cases(project: Project, doc: Doc, defined, add):
+    """A tabela é conferida sempre que existe; a falta de declaração ou de caso, só em spec `proposed` (security.cases)."""
+    sid, settings = doc.id, security_settings(project)[0]
+    known = [*SECURITY_TRIGGERS, *settings["extra"]]
+    unknown = f"desconhecido (use {', '.join(known)}, ou declare em security.extra)"
+
+    def trigger_problem(item):
+        trigger = item.get("gatilho", "")
+        return "" if trigger in known else f"gatilho '{trigger}' {unknown}"
+
+    content = abuse_cases(doc)
+    cases = check_rows(doc, ABUSE_SECTION, "AB", "caso", content, defined, trigger_problem, add)
+    covered = {item.get("gatilho", "") for item in cases}
 
     if doc.status != "proposed" or settings["cases"] == "off":
         return
@@ -2302,8 +2374,8 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     if not declared:
         add(level, sid, f"security não declarado: liste os gatilhos da mudança ({', '.join(known)}) ou use none")
     elif declared == ["none"]:
-        reasons = [r.strip(" \t.:;*—–-") for r in re.findall(r"^[ \t>*-]*N/A\b(.*)", text, re.MULTILINE)]
-        if seen:
+        reasons = [r.strip(" \t.:;*—–-") for r in re.findall(r"^[ \t>*-]*N/A\b(.*)", content[0], re.MULTILINE)]
+        if cases:
             add(level, sid, f"security: none junto de casos em {ABUSE_SECTION}: declare os gatilhos deles ou tire os casos")
         elif not any(r and norm(r) != "motivo" for r in reasons):
             add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <por que nada sensível muda>\"")
@@ -2312,6 +2384,29 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
             if trigger not in covered and trigger not in settings["waived"]:
                 add(level, sid, f"security: gatilho '{trigger}' "
                                 + (f"sem caso em {ABUSE_SECTION}" if trigger in known else unknown))
+
+
+def validate_properties(project: Project, doc: Doc, defined, add):
+    """A tabela é conferida sempre que existe; a falta da seção, só em spec `proposed` com um gatilho de properties.triggers."""
+    def origin_problem(item):
+        return "" if item.get("origem", "").strip(" —–-") else "sem origem (de onde vem a regra)"
+
+    content = properties(doc)
+    rows = check_rows(doc, PROPERTIES_SECTION, "INV", "id", content, defined, origin_problem, add)
+    declared = bool(rows or unread_rows(content[0]))  # linha não lida já é erro: não falta a seção, falta corrigir
+    reasons = [r.strip(" \t.:;*—–-") for r in NO_PROPERTY_RE.findall(content[0])]
+    if declared and reasons:
+        add("ERROR", doc.id, f"{PROPERTIES_SECTION}: \"Nenhuma\" junto de propriedade declarada: deixe só uma das duas")
+    settings = property_settings(project)[0]
+    if (doc.status != "proposed" or settings["policy"] == "off" or declared
+            or any(r and norm(r) != "motivo" for r in reasons)):
+        return
+    waived = security_settings(project)[0]["waived"]
+    asking = [t for t in doc.list("security") if t in settings["triggers"] and t not in waived]
+    if asking:
+        add("ERROR" if settings["policy"] == "fail" else "WARN", doc.id,
+            f"{PROPERTIES_SECTION}: seção ausente ou vazia, pedida por {', '.join(asking)}: declare ao menos uma propriedade "
+            "com teste ou escreva \"Nenhuma — <por que nenhuma regra vale para toda entrada>\"")
 
 
 def gate_status(cell: str) -> str:
@@ -3387,7 +3482,7 @@ def cmd_report(project: Project, spec_id: str, changelog: bool = False):
 GATE_COMMANDS = {
     "G2": ("build", "test", "lint", "coverage"),
     "G3": ("arch_test",),
-    "G5": ("build", "test", "test_integration", "test_e2e", "arch_test", "security_scan"),
+    "G5": ("build", "test", "test_property", "test_integration", "test_e2e", "arch_test", "security_scan"),
     "G6": ("smoke_test",),
 }
 RUNNABLE_GATES = {"G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"}
@@ -3955,7 +4050,7 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
         errors = [m for lvl, s, m in validate(project, {spec_id}) if lvl == "ERROR" and s in (spec_id, "sdd-config")]
         ok = not errors
         parts.append(f"validate: {len(errors)} erro(s)")
-        parts += security_settings(project)[1][:1]
+        parts += security_settings(project)[1][:1] + property_settings(project)[1][:1]
     elif gate in ("G1", "G4"):
         # No checkout temporário o verify olha o repositório inteiro: os testes podem ficar fora da pasta do projeto.
         top = run_git(workdir, "rev-parse", "--show-toplevel")[1].strip() if workdir != branch_dir else workdir
@@ -5649,6 +5744,7 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
         ids = {d.id for d in docs}
         guardrails, problems = guardrail_settings(project)
         results += [("FAIL", "ACH", problem) for problem in problems]
+        results += [("FAIL", "G0", problem) for problem in property_settings(project)[1]]
         for level, subject, msg in validate(project, ids):
             if level == "ERROR" and subject in ids:
                 results.append(("FAIL", "G0", f"{subject}: {msg}"))

@@ -27,6 +27,8 @@ test: ""
 test_suites: {}
 # Gates com essa seleção (só G1 e G2). [] desliga. O G5 e o CI rodam sempre a suíte completa.
 affected_gates: [G1, G2]
+# Opcional: rodada maior dos testes de propriedade, com mais entradas do que no PR; roda no G5, depois de test (references/testing.md).
+test_property: ""
 test_integration: ""
 # E2E da jornada do usuário. Exemplos: "npx playwright test" | "npx cypress run" | "maestro test flows/"
 test_e2e: ""
@@ -75,6 +77,13 @@ security:
     code: ""                       # G5: análise do código
     iac: ""                        # G5: infraestrutura como código
     dynamic: ""                    # G6: aplicação no ar; não roda com --env production
+
+# --- Propriedades testadas com muitas entradas (G0) ---
+# Spec com um destes gatilhos em `security` declara na seção Propriedades as regras que valem para toda entrada, com teste, ou
+# diz por que não há (references/testing.md). Sem a chave, nada é cobrado.
+properties:
+  policy: warn                     # off | warn (só avisa) | fail (reprova o G0 da spec proposed)
+  triggers: [dinheiro]             # gatilhos de `security` que pedem a seção; [] não pede nada
 
 # --- CI/CD e ambientes (G5, G6) ---
 # Como conferir o pipeline da branch/PR. Exemplo: "gh pr checks --watch"

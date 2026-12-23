@@ -33,7 +33,21 @@ When the NFRs demand it, also: performance/load (k6, Gatling, JMeter, Locust, NB
 - Test data comes from builders/factories; each test creates and owns its data.
 - A flaky test is a defect: fix it or remove it through a spec. Never retry-until-green, never skip silently.
 - Follow the project's existing test structure, naming and libraries (brownfield); in greenfield they are defined by the foundation ADRs.
-- Optional quality signal: mutation testing on critical domain code (`mutation` in `sdd-config.yml`).
+- Optional quality signal: mutation testing on critical domain code (`mutation` in `sdd-config.yml`), recommended where the spec declares properties.
+
+## Properties
+
+A property is a rule that holds for **every** input, such as "the total is never negative". It is a technique, not a level: the spec declares it in the *Propriedades* table (`full`: section 6.3; `lite`: inside Mudança Proposta) as `INV-01`, `INV-02`…, and ordinary `UT`, `IT`, `CT` or `E2E` tests prove it with many generated inputs. When `security` has a trigger of `properties.triggers` (default: `dinheiro`), the spec declares at least one or writes "Nenhuma — <reason>"; elsewhere it is optional.
+
+- **Choose the rule from the business, the contract or a past defect,** and write where it came from in *Origem*. Good sources: a limit that never breaks, a total that is conserved, an operation that undoes another, repeating that changes nothing, order that doesn't matter. No real rule? Say so: a made-up property only gives false alarms.
+- **Don't copy the implementation.** A test that recalculates the result with the same formula repeats the same mistake. Check a relation between input and output, or compare with a simpler version.
+- **Generate what breaks:** zero, limits, empty, repeated and very large values. Make valid inputs directly instead of discarding most of them, and never use real data.
+- **On the PR, about 100 inputs and a fixed seed,** so a failure repeats. The larger run, with more inputs and other seeds, is the optional `test_property` command: G5 runs it right after `test`. Make it print the seed.
+- **A counterexample becomes a fixed test,** with that exact input, before the fix, and stays in the suite. First check whether the code, the property or the generator is wrong; never loosen the rule just to pass.
+- **Concurrent use:** for "at most once" and balances, also run the operations at the same time against the real database (`IT`), and check the final state. Generated inputs alone don't find a race.
+- **Mutation testing** shows whether the property catches errors: break the rule in the code and the test must fail.
+
+The library is the project's choice, in the ADR of the `testes` pillar, whose baseline lists options by language.
 
 ## Traceability tags
 
