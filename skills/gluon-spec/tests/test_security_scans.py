@@ -419,14 +419,29 @@ class DeployGateTest(ScansTest):
                 self.assertEqual(self.ran(), [])
 
     def test_guides_of_the_roles_cite_production_and_the_layers(self):
-        """SPEC-0133:UT-06 — a etapa de deploy da SKILL e os papéis do multi-agent.md dizem o que rodar (ACH-03)."""
+        """SPEC-0133:UT-06 — a etapa de deploy da SKILL e os papéis do multi-agent.md dizem o que rodar (ACH-03).
+
+        SPEC-0133:UT-09 — o Integrator não roda a camada `secrets` no próprio shell, onde veria a saída: só pelo gate."""
         roles = SKILL / "references" / "multi-agent.md"
+
+        def section_of(path, title):
+            section = path.read_text(encoding="utf-8").partition(f"\n{title}\n")[2]
+            self.assertTrue(section, f"{path.name}: seção {title} não encontrada")
+            return re.split(r"^##+ ", section, flags=re.MULTILINE)[0]
+
         for path, title, words in ((SKILL / "SKILL.md", "### 7. DEPLOY (G6)", "--env production"),
                                    (roles, "### Release", "--env production"), (roles, "### Integrator", "security.scans")):
             with self.subTest(f"{path.name}, {title}"):
-                section = path.read_text(encoding="utf-8").partition(f"\n{title}\n")[2]
-                self.assertTrue(section, "seção não encontrada")
-                self.assertTrue(words in re.split(r"^##+ ", section, flags=re.MULTILINE)[0], f"a seção não cita {words}")
+                self.assertTrue(words in section_of(path, title), f"a seção não cita {words}")
+        integrator = section_of(roles, "### Integrator")
+        with self.subTest("comandos do pacote, entre <>, sem a camada secrets"):
+            self.assertEqual([c for c in re.findall(r"<[^<>]*>", integrator) if re.search(r"\bsecrets\b", c)], [],
+                             "o agente rodaria a varredura de segredos no próprio shell")
+        with self.subTest("secrets só pelo gate"):
+            told = [line for line in re.split(r"(?<=\.)\s+|\n", integrator)
+                    if re.search(r"\bsecrets\b", line) and re.search(r"\bgate\b.*\bG5 --run\b", line)]
+            self.assertTrue(any(re.search(r"(?i)\b(only|never|not)\b", line) for line in told),
+                            "uma frase deveria dizer que `secrets` só roda por `gate ... G5 --run`")
 
 
 # ---------------------------------------------------------------- configuração
@@ -509,13 +524,18 @@ class ConfigTest(ScansTest):
             "scans repetido": (f"security:\n  scans:{MARK}\n    {layer}: {run}\n  scans:{MARK}\n    iac: \"\"\n", "scans"),
             "security repetido": (f"security:{MARK}\n  scans:\n    {layer}: {run}\nsecurity:{MARK}\n  cases: warn\n",
                                   "security"),
+            "teste do shell sem aspas": (f"{head}    {layer}: [ -f README.md ] && {raw}{MARK}\n", layer),
+            "BOM colado em security": (f"\ufeffsecurity:{MARK}\n  scans:\n    {layer}: {run}\n", "security"),
         }
 
     def write_marked(self, block, word, **commands):
-        """Grava a configuração sem as marcas e devolve o padrão da mensagem: a palavra ou o número de uma linha marcada."""
+        """Grava a configuração sem as marcas e devolve o padrão da mensagem: a palavra ou o número de uma linha marcada.
+        O bloco que começa com BOM vai para o começo do arquivo, onde um editor o põe."""
         self.p.configure(block, **commands)
         path = self.root / "docs/specs/sdd-config.yml"
         text = path.read_text(encoding="utf-8")
+        if block.startswith("\ufeff"):
+            text = block + text[:-len(block)]
         lines = [str(n) for n, line in enumerate(text.split("\n"), start=1) if line.endswith(MARK)]
         assert lines, "preparo do teste: nenhuma linha marcada"
         path.write_text(text.replace(MARK, ""), encoding="utf-8")
@@ -590,6 +610,11 @@ class ConfigTest(ScansTest):
             with self.subTest(label):
                 path.write_text(BASE_CONFIG + body, encoding="utf-8")
                 self.assertEqual(self.config_errors(), [])
+        with self.subTest("teste do shell entre aspas"):
+            self.p.configure({"secrets": f"[ -f README.md ] && {self.cmd('secrets')}"})
+            self.assertEqual(self.config_errors(), [])
+            self.passes("G5")
+            self.assertEqual(self.ran(), ["secrets"])
         with self.subTest("configuração deste repositório"):
             own = SKILL.parent.parent / "docs/specs/sdd-config.yml"
             if not own.exists():
