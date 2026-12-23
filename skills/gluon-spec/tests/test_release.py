@@ -26,6 +26,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -37,7 +38,7 @@ INDEX = "docs/specs/INDEX.md"
 CHANGELOG = "CHANGELOG.md"
 MARKER = "app/version.txt"
 DIRTY = r"árvore suja|sem commit|não commitad"
-# Frases que só valem quando tudo voltou ou nada foi commitado; "não voltaram" pode.
+# Frases que só valem quando algo voltou ou nada foi commitado; "não voltaram" pode.
 CLAIMS = r"(?<!não )(?:voltaram|voltou|foram restaurados)|nada foi commitado"
 CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 
@@ -97,10 +98,10 @@ if mode in ("edit", "wait"):
 if mode == "wait":
     Path(str(trace) + ".ready").touch()
     time.sleep(60)
-if mode == "commit":
-    subprocess.run(["git", "commit", "-qam", "commit do comando"], check=True)
-if mode == "branch":
+if mode in ("branch", "branch-commit"):
     subprocess.run(["git", "checkout", "-q", "-b", "do-comando"], check=True)
+if mode in ("commit", "branch-commit"):
+    subprocess.run(["git", "commit", "-qam", "commit do comando"], check=True)
 if mode == "lock":
     Path("README.md").write_text("do comando\\n", encoding="utf-8")
     Path(".git/index.lock").touch()
@@ -108,6 +109,27 @@ if mode == "special":
     for path in Path("especial").iterdir():
         if path.name != "a.txt":
             path.write_text("do comando\\n", encoding="utf-8")
+if mode == "folder":
+    Path("README.md").unlink()
+    Path("README.md").mkdir()
+    Path("README.md/novo.txt").write_text("feito pelo comando\\n", encoding="utf-8")
+if mode.startswith("submodule"):
+    with Path("libs/moeda/taxa.txt").open("a", encoding="utf-8") as f:
+        f.write("mudada durante o comando\\n")
+if mode == "submodule-commit":
+    subprocess.run(["git", "commit", "-qam", "commit no submódulo"], check=True, cwd="libs/moeda")
+if mode.startswith("touch:"):
+    with Path(mode[6:]).open("a", encoding="utf-8") as f:
+        f.write("mexido depois do release\\n")
+if mode.startswith("drop:"):
+    Path(mode[5:]).unlink()
+if mode.startswith("swap:"):
+    Path(mode[5:]).unlink()
+    Path(mode[5:]).mkdir()
+    Path(mode[5:], "novo.txt").write_text("feito pelo comando\\n", encoding="utf-8")
+if mode == "explain":
+    print("o servidor de versões recusou o número: " + "motivo comprido, " * 12 + "fim do motivo", file=sys.stderr)
+    print("última linha do comando", file=sys.stderr)
 sys.exit(code)
 '''
 
@@ -274,6 +296,35 @@ class ReleaseTest(unittest.TestCase):
         p = self.project(prepare=f"release_prepare: {json.dumps(self.command(mode, code))}\n", **options)
         self.close(p, "SPEC-0002")
         return p
+
+    def alone(self, p: Repo, mode: str, top=None):
+        """(arquivos, status) de uma cópia do repositório em que só o comando rodou, sem o `release`: é o que sobra da falha."""
+        top, root = top or p.root, self.tmp / "sozinho"
+        shutil.rmtree(root, ignore_errors=True)
+        shutil.copytree(top, root, symlinks=True)
+        subprocess.run([sys.executable, str(self.program), str(self.trace), mode, "0"], check=True,
+                       cwd=root / p.root.relative_to(top))
+        self.trace.unlink()
+        files, _, status = self.state(root)
+        return files, self.others(status)
+
+    def others(self, status: str) -> list:
+        """As linhas do `git status` que não são do INDEX.md nem do CHANGELOG."""
+        return [line for line in status.splitlines() if not line.endswith((INDEX, CHANGELOG))]
+
+    def told(self, out) -> str:
+        """O que a saída diz que ficou: sem as linhas `escrito:` e sem as que dizem que algo voltou."""
+        return "\n".join(line for line in (out.stdout + out.stderr).splitlines()
+                         if not line.startswith("escrito:") and not re.search(CLAIMS, line.lower()))
+
+    def undo(self, root: Path, out, *names):
+        """Executa o comando do git que a saída dá para desfazer; `<arquivo>` vira `names`."""
+        found = re.search(r"desfazer.*?(git (?:restore|checkout|reset|switch|stash|symbolic-ref)\b[^`\n]*)",
+                          out.stdout + out.stderr, re.DOTALL | re.IGNORECASE)
+        self.assertIsNotNone(found, f"a saída não traz um comando do git para desfazer{seen(out)}")
+        command = re.sub(r"<[^<>]+>", lambda _: shlex.join(names), found.group(1))
+        done = subprocess.run(command, shell=True, check=False, cwd=root, capture_output=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, f"o conselho de desfazer falhou: {command}\n{done.stderr}{seen(out)}")
 
     def released(self, p: Repo, *ids):
         """`release` com sucesso; confere a lista de specs que o comando de versão recebeu."""
@@ -520,48 +571,75 @@ class ReleaseScopeTest(ReleaseTest):
 # ---------------------------------------------------------------- release: falhas
 
 class ReleaseFailureTest(ReleaseTest):
-    def test_failed_prepare_restores_the_files(self):
-        """SPEC-0125:UT-05 — volta tudo o que é versionado; o arquivo novo do comando fica e é listado."""
-        for label, mode, code in (("só falha", "ok", 7), ("muda, apaga e cria", "mess", 1),
-                                  ("deixa tudo no stage", "mess-staged", 3)):
-            with self.subTest(case=label):
-                p = self.project(prepare=f"release_prepare: {json.dumps(self.command(mode, code))}\n")
-                self.close(p, "SPEC-0002")
-                files, head, status = self.state(p.root)
-                out = p.run("release")
-                self.assertEqual(out.returncode, 1, f"release_prepare com exit {code}: release sai com 1{seen(out)}")
-                self.assertEqual(len(self.ran()), 1, "o release_prepare rodou uma vez")
-                self.assertIn("release_prepare", out.stdout + out.stderr)
-                after, new_head, new_status = self.state(p.root)
-                self.assertEqual(new_head, head, "nada é commitado")
-                self.assertLessEqual(set(git(p.root, "diff", "--cached", "--name-only").split()), {"gerado/novo.txt"},
-                                     "o que o comando pôs no stage também volta")
-                created = {name: after.pop(name) for name in set(after) - set(files)}
-                self.assertEqual(after, files, "os arquivos versionados voltam ao que eram")
-                if mode == "ok":
-                    self.assertEqual((created, new_status), ({}, status))
-                else:
-                    self.assertEqual(created, {"gerado/novo.txt": b"feito pelo comando\n"},
-                                     "arquivo que o comando criou não é apagado")
-                    self.assertIn("gerado/novo.txt", out.stdout + out.stderr, "e a saída diz qual é")
+    def docs(self, p: Repo, kind: str):
+        """O INDEX.md e o CHANGELOG no git, fora dele, ou o INDEX.md sem existir."""
+        if kind == "sem INDEX.md":
+            git(p.root, "rm", "-q", INDEX)
+            commit(p.root, "chore: sem índice")
+        elif kind == "ignorados pelo git":
+            git(p.root, "rm", "-q", "--cached", INDEX, CHANGELOG)
+            write(p.root, ".gitignore", f"/{INDEX}\n/{CHANGELOG}\n")
+            commit(p.root, "chore: índice e mudanças fora do git")
+            write(p.root, INDEX, "# meu índice\r\n")
 
-    def test_index_born_in_a_failed_release_goes_away(self):
-        """SPEC-0125:UT-05 (projeto sem INDEX.md: o que o próprio release criou some; o que o comando criou fica)"""
-        for mode, left in (("ok", set()), ("mess", {"gerado/novo.txt"}), ("mess-staged", {"gerado/novo.txt"})):
-            with self.subTest(mode=mode):
-                p = self.project(prepare=f"release_prepare: {json.dumps(self.command(mode, 1))}\n")
-                git(p.root, "rm", "-q", INDEX)
-                self.close(p, "SPEC-0002")
-                files = self.state(p.root)[0]
+    def test_failed_prepare_brings_back_only_index_and_changelog(self):
+        """SPEC-0125:UT-05 — os dois voltam byte a byte; o que o comando fez fica como está, no disco e no stage, e é listado."""
+        changed = ("app/version.txt", "README.md", "gerado/novo.txt")
+        for docs in ("no git", "ignorados pelo git", "sem INDEX.md"):
+            for mode, code, left in (("ok", 7, ()), ("mess", 1, changed), ("mess-staged", 3, changed)):
+                with self.subTest(docs=docs, mode=mode):
+                    p = self.failing(mode, code)
+                    self.docs(p, docs)
+                    files, head, _ = self.state(p.root)
+                    expected, status = self.alone(p, mode)
+                    out = p.run("release")
+                    self.assertEqual(out.returncode, 1, f"release_prepare com exit {code}: release sai com 1{seen(out)}")
+                    self.assertRegex(out.stderr, rf"release_prepare.*\b{code}\b")
+                    ran = self.ran()
+                    self.assertEqual(len(ran), 1, "o release_prepare rodou uma vez")
+                    self.assertNotIn(ran[0]["index"], (None, files.get(INDEX, b"").decode("utf-8")), "o release tinha gravado")
+                    after, new_head, new_status = self.state(p.root)
+                    self.assertEqual(new_head, head, "nada é commitado")
+                    self.assertEqual(after, expected, f"o disco é o de antes, mais só o que o comando fez{seen(out)}")
+                    self.assertEqual(self.others(new_status), status, "o stage que o comando deixou fica")
+                    for name in left:
+                        self.assertIn(name, self.told(out), f"a saída lista {name}{seen(out)}")
+                    if mode == "mess-staged" and docs == "no git":
+                        self.assertEqual(git(p.root, "show", f":{INDEX}"), ran[0]["index"], "também o INDEX.md no stage")
+                        self.assertIn(INDEX, self.told(out), f"e a saída lista{seen(out)}")
+                    if left:
+                        self.undo(p.root, out, *changed[:2])
+                        now = self.state(p.root)[0]
+                        self.assertEqual([now.get(name) for name in changed[:2]], [files[name] for name in changed[:2]],
+                                         f"o comando da saída desfaz a mudança{seen(out)}")
+                        self.assertEqual(git(p.root, "diff", "--cached", "--name-only", "--", *changed[:2]), "", "e o stage dela")
+
+    def test_index_or_changelog_changed_after_the_release_stays(self):
+        """SPEC-0125:UT-05 — alguém mexeu num dos dois depois do `release`: esse não volta e é listado; o outro volta."""
+        for docs, how, name in (("no git", "touch", INDEX), ("no git", "touch", CHANGELOG), ("no git", "drop", INDEX),
+                                ("no git", "swap", INDEX), ("ignorados pelo git", "touch", INDEX),
+                                ("ignorados pelo git", "touch", CHANGELOG), ("ignorados pelo git", "drop", CHANGELOG),
+                                ("sem INDEX.md", "touch", INDEX)):
+            with self.subTest(docs=docs, how=how, file=name):
+                p = self.failing(f"{how}:{name}")
+                self.docs(p, docs)
+                expected = self.state(p.root)[0]
+                expected.pop(name, None)
                 out = p.run("release")
                 self.assertEqual(out.returncode, 1, seen(out))
-                self.assertIsNotNone(self.ran()[0]["index"], "o índice já estava gravado quando o comando rodou")
-                after = self.state(p.root)[0]
-                self.assertEqual(set(after) - set(files), left, f"arquivos novos depois da falha{seen(out)}")
-                self.assertEqual({name: after.get(name) for name in files}, files)
-                self.assertLessEqual(set(git(p.root, "diff", "--cached", "--name-only").split()), left)
-                for name in left:
-                    self.assertIn(name, out.stdout + out.stderr)
+                written = self.ran()[0]["index" if name == INDEX else "changelog"]
+                if how == "touch":
+                    expected[name] = (written + "mexido depois do release\n").encode("utf-8")
+                elif how == "swap":
+                    expected[f"{name}/novo.txt"] = b"feito pelo comando\n"
+                self.assertEqual(self.state(p.root)[0], expected, seen(out))
+                self.assertIn(name, self.told(out), f"a saída diz que ele não voltou{seen(out)}")
+
+    def test_failure_shows_the_whole_reason(self):
+        """SPEC-0125:UT-05 (o que o comando escreveu sai inteiro, sem corte)"""
+        out = self.failing("explain", 5).run("release")
+        self.assertEqual(out.returncode, 1, seen(out))
+        self.assertIn("recusou o número: " + "motivo comprido, " * 12 + "fim do motivo\n", out.stdout + out.stderr)
 
     def test_command_that_does_not_exist_is_a_failure(self):
         """SPEC-0125:UT-05 (comando que o shell não acha)"""
@@ -570,7 +648,7 @@ class ReleaseFailureTest(ReleaseTest):
         before = self.state(p.root)
         out = p.run("release")
         self.assertEqual(out.returncode, 1, seen(out))
-        self.assertEqual(self.state(p.root), before, "os arquivos voltam ao que eram")
+        self.assertEqual(self.state(p.root), before, "o INDEX.md e o CHANGELOG voltam")
 
     def test_invalid_marker_names_the_key(self):
         """SPEC-0125:UT-06 — vem antes da árvore suja e de não haver spec nova."""
@@ -691,14 +769,37 @@ class WorkSafetyTest(ReleaseTest):
                 run.kill()
         return subprocess.CompletedProcess("release", run.returncode, out, err)
 
-    def saved(self, p: Repo, out, rel: str) -> list:
-        """Conteúdos de `rel` nos objetos do git cujo SHA a saída traz."""
-        found = []
-        for sha in set(re.findall(r"\b[0-9a-f]{7,40}\b", out.stdout + out.stderr)):
-            shown = subprocess.run(["git", "show", f"{sha}:{rel}"], check=False, cwd=p.root, capture_output=True)
-            if shown.returncode == 0:
-                found.append(shown.stdout.decode("utf-8"))
-        return found
+    def out_of_time(self, p: Repo):
+        """`release` com o limite de tempo do comando vencido assim que ele termina o trabalho: o caminho é o de verdade, só
+        a espera encurta."""
+        ready, communicate = Path(str(self.trace) + ".ready"), subprocess.Popen.communicate
+        ready.unlink(missing_ok=True)
+
+        def short(process, input=None, timeout=None):
+            if timeout is not None and timeout >= 60:
+                end = time.monotonic() + 30
+                while not ready.exists() and process.poll() is None and time.monotonic() < end:
+                    time.sleep(0.02)
+                timeout = 0.05
+            return communicate(process, input=input, timeout=timeout)
+
+        with mock.patch.object(subprocess.Popen, "communicate", short):
+            out = p.run("release")
+        self.assertTrue(ready.exists(), "preparo do teste: o release_prepare não chegou a rodar")
+        return out
+
+    def check_only_the_command(self, p: Repo, mode: str, *names, run=None, alone=None):
+        """A árvore depois da falha é a de antes, mais só o que o comando fez, e a saída lista `names`."""
+        head = git(p.root, "rev-parse", "HEAD")
+        expected, status = self.alone(p, alone or mode)
+        out = run(p) if run else p.run("release")
+        self.assertNotEqual(out.returncode, 0, f"a falha não é sucesso{seen(out)}")
+        after, new_head, new_status = self.state(p.root)
+        self.assertEqual(after, expected, seen(out))
+        self.assertEqual((new_head, new_status.splitlines()), (head, status), seen(out))
+        for name in names:
+            self.assertRegex(self.told(out), rf"(?<![\w/]){re.escape(name)}(?!\w)", f"a saída lista {name}{seen(out)}")
+        return out
 
     def test_git_status_that_fails_stops_the_release(self):
         """SPEC-0125:UT-10 — com um submódulo quebrado não dá para saber se há trabalho sem commit."""
@@ -718,89 +819,87 @@ class WorkSafetyTest(ReleaseTest):
                 self.assertEqual(self.ran(), [])
                 self.assertIn("git status", out.stdout + out.stderr)
 
-    def test_assume_unchanged_file_keeps_the_local_change(self):
-        """SPEC-0125:UT-10 — o `git status` não mostra o arquivo, e a restauração não passa por cima dele."""
+    def test_hidden_local_change_stays(self):
+        """SPEC-0125:UT-10 — arquivo que o `git status` não mostra, também quando é o CHANGELOG."""
         for flag in ("--assume-unchanged", "--skip-worktree"):
             for rel in ("src/a.txt", CHANGELOG):
-                for mode in ("ok", "mess", "mess-staged"):
+                for mode in ("ok", "mess"):
                     with self.subTest(flag=flag, file=rel, mode=mode):
                         p = self.failing(mode)
                         git(p.root, "update-index", flag, rel)
                         write(p.root, rel, HEADER + "trabalho da pessoa\n\n" + RELEASED)
-                        before = self.files(p)
-                        out = p.run("release")
-                        self.assertEqual(out.returncode, 1, seen(out))
-                        after = self.files(p)
-                        after.pop("gerado/novo.txt", None)
-                        self.assertEqual(after, before)
+                        self.check_only_the_command(p, mode)
 
-    def test_edit_made_while_the_command_runs_is_kept_in_a_git_object(self):
-        """SPEC-0125:UT-10 — o arquivo volta, e a edição fica no objeto cujo SHA a saída traz; também na interrupção."""
-        for label, mode in (("comando que falha", "edit"), ("interrupção", "wait")):
-            with self.subTest(case=label):
+    def test_work_in_a_submodule_stays(self):
+        """SPEC-0125:UT-10 (com `submodule.recurse=true`: trabalho de antes, que o status não mostra, e feito durante o comando)"""
+        library = self.tmp / "moeda"
+        library.mkdir()
+        git(library, "init", "-q", "-b", "main")
+        write(library, "taxa.txt", "v1\n")
+        write(library, "nota.txt", "v1\n")
+        commit(library, "feat: moeda")
+        for mode in ("submodule", "submodule-commit"):
+            with self.subTest(mode=mode):
                 p = self.failing(mode)
-                before = self.state(p.root)
-                out = p.run("release") if mode == "edit" else self.interrupted(p, signal.SIGTERM)
-                self.assertNotEqual(out.returncode, 0, seen(out))
-                self.assertEqual(self.state(p.root), before, f"os arquivos versionados voltam{seen(out)}")
-                self.assertIn("edição da pessoa\n", self.saved(p, out, "src/a.txt"),
-                              f"nenhum SHA da saída tem a edição (git show <sha>:src/a.txt){seen(out)}")
+                git(p.root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(library), "libs/moeda")
+                commit(p.root, "chore: submódulo")
+                git(p.root, "config", "submodule.recurse", "true")
+                if mode == "submodule-commit":
+                    git(p.root, "config", "submodule.libs/moeda.ignore", "dirty")
+                    git(p.root / "libs/moeda", "update-index", "--assume-unchanged", "nota.txt")
+                    write(p.root, "libs/moeda/nota.txt", "trabalho da pessoa\n")
+                    write(p.root, "libs/moeda/novo.txt", "trabalho da pessoa\n")
+                self.check_only_the_command(p, mode, "libs/moeda")
 
-    def test_command_that_commits_or_switches_branch(self):
-        """SPEC-0125:UT-11 — exit 1, nada é restaurado, e a mensagem diz de qual commit partiu e como desfazer."""
-        for mode in ("commit", "branch"):
-            for code in (0, 4):
-                with self.subTest(mode=mode, code=code):
-                    p = self.failing(mode, code)
-                    head = git(p.root, "rev-parse", "HEAD").strip()
-                    out = p.run("release")
-                    text = out.stdout + out.stderr
-                    self.assertEqual(out.returncode, 1, f"o comando não pode mexer na história nem na branch{seen(out)}")
-                    self.assertIn(head[:7], text, f"a mensagem cita o commit anterior{seen(out)}")
-                    self.assertRegex(text, r"git (reset|switch|checkout|branch)", "e diz como desfazer")
-                    self.assertNotRegex(text.lower(), CLAIMS)
-                    index = (p.root / INDEX).read_text(encoding="utf-8")
-                    self.assertEqual(index + "\n", p.run("index", "--stdout").stdout, "o INDEX.md do release continua lá")
-                    self.assertIn("- Carrinho (SPEC-0002)\n", (p.root / CHANGELOG).read_text(encoding="utf-8"))
-                    if mode == "commit":
-                        self.assertEqual(git(p.root, "log", "-1", "--format=%s %P").strip(), f"commit do comando {head}")
-                    else:
-                        self.assertEqual(git(p.root, "rev-parse", "--abbrev-ref", "HEAD").strip(), "do-comando")
-
-    def test_restore_that_fails_says_so(self):
-        """SPEC-0125:UT-05 (o comando deixa .git/index.lock: o git não consegue voltar os arquivos)"""
-        p = self.failing("lock")
-        out = p.run("release")
-        self.assertEqual(out.returncode, 1, seen(out))
-        text = (out.stdout + out.stderr).lower()
-        self.assertNotRegex(text, CLAIMS, "não diz que voltou o que não voltou")
-        self.assertRegex(text, r"não (?:\w+ )?(?:restaur|volt|consegui)", f"avisa que os arquivos não voltaram{seen(out)}")
-
-    def test_interruption_restores_the_files(self):
-        """SPEC-0125:UT-05 (SIGTERM e Ctrl-C com o release_prepare rodando)"""
-        for number in (signal.SIGTERM, signal.SIGINT):
-            with self.subTest(signal=number.name):
-                p = self.failing("wait")
-                before = self.state(p.root)
-                out = self.interrupted(p, number)
-                self.assertNotEqual(out.returncode, 0, f"interrompido não é sucesso{seen(out)}")
-                self.assertEqual(self.state(p.root), before, f"os arquivos voltam{seen(out)}")
-
-    def test_names_with_pathspec_characters(self):
-        """SPEC-0125:UT-05 e SPEC-0125:UT-10 — nome de arquivo não é padrão: volta o que o comando mudou, e só isso."""
-        for hidden in (False, True):
-            with self.subTest(neighbor_with_local_change=hidden):
-                p = self.project(prepare=f"release_prepare: {json.dumps(self.command('special', 1))}\n")
+    def test_only_what_the_command_did_is_left(self):
+        """SPEC-0125:UT-10 — editado durante o comando, trocado por pasta, nome que parece padrão e git travado."""
+        for mode, names in (("edit", ["src/a.txt"]), ("folder", ["README.md/novo.txt"]), ("lock", ["README.md"]),
+                            ("special", ["especial/[a].txt", "especial/:topo.txt", "especial/com espaço é.txt"])):
+            with self.subTest(mode=mode):
+                p = self.failing(mode)
                 for name in ("[a].txt", ":topo.txt", "com espaço é.txt", "a.txt"):
                     write(p.root, f"especial/{name}", "v1\n")
-                self.close(p, "SPEC-0002")
-                if hidden:
-                    git(p.root, "update-index", "--assume-unchanged", "especial/a.txt")
-                    write(p.root, "especial/a.txt", "trabalho da pessoa\n")
-                before = self.state(p.root)
+                commit(p.root, "docs: nomes especiais")
+                self.check_only_the_command(p, mode, *names)
+
+    def test_command_that_commits_or_switches_branch(self):
+        """SPEC-0125:UT-11 — exit 1, nada volta, a mensagem diz de qual commit partiu, e o conselho de desfazer funciona."""
+        for mode, code, detached in (("commit", 0, False), ("commit", 4, False), ("branch", 0, False), ("branch", 4, False),
+                                     ("branch-commit", 0, False), ("branch", 0, True), ("commit", 4, True)):
+            with self.subTest(mode=mode, code=code, detached=detached):
+                p = self.failing(mode, code)
+                if detached:
+                    git(p.root, "checkout", "-q", "--detach")
+                start = git(p.root, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").split()
                 out = p.run("release")
-                self.assertEqual(out.returncode, 1, seen(out))
-                self.assertEqual(self.state(p.root), before)
+                text = out.stdout + out.stderr
+                self.assertEqual(out.returncode, 1, f"o comando não pode mexer na história nem na branch{seen(out)}")
+                self.assertIn(start[0][:7], text, f"a mensagem cita o commit anterior{seen(out)}")
+                self.assertNotRegex(text.lower(), CLAIMS)
+                files = self.state(p.root)[0]
+                self.assertEqual(files[INDEX].decode("utf-8") + "\n", p.run("index", "--stdout").stdout,
+                                 "o INDEX.md do release continua lá")
+                self.assertIn("- Carrinho (SPEC-0002)\n", files[CHANGELOG].decode("utf-8"))
+                if "commit" in mode:
+                    self.assertEqual(git(p.root, "log", "-1", "--format=%s %P").strip(), f"commit do comando {start[0]}")
+                if "branch" in mode:
+                    self.assertEqual(git(p.root, "rev-parse", "--abbrev-ref", "HEAD").strip(), "do-comando")
+
+                self.undo(p.root, out)
+                self.assertEqual(git(p.root, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").split(), start,
+                                 f"depois do conselho, o commit e a branch são os de antes{seen(out)}")
+                self.assertEqual(self.state(p.root)[0], files, f"e nenhum arquivo muda no disco{seen(out)}")
+
+    def test_interruption_and_time_limit(self):
+        """SPEC-0125:UT-05 e SPEC-0125:UT-10 — a saída diz o motivo, o INDEX.md e o CHANGELOG voltam e a edição feita
+        enquanto o comando rodava fica no lugar."""
+        for label, reason, run in (("SIGTERM", "interromp", lambda p: self.interrupted(p, signal.SIGTERM)),
+                                   ("Ctrl-C", "interromp", lambda p: self.interrupted(p, signal.SIGINT)),
+                                   ("tempo esgotado", r"tempo|timeout|30 min", self.out_of_time)):
+            with self.subTest(case=label):
+                out = self.check_only_the_command(self.failing("wait"), "wait", "src/a.txt", run=run, alone="edit")
+                self.assertRegex(out.stderr.lower(), reason, f"a saída diz o motivo{seen(out)}")
+                self.assertRegex(out.stderr, r"git (restore|checkout|stash|reset)", "e como desfazer")
 
     def test_marker_with_pathspec_characters(self):
         """SPEC-0125:UT-06 (o marcador é um nome, não um padrão que casa com outro arquivo)"""
@@ -811,22 +910,6 @@ class WorkSafetyTest(ReleaseTest):
         write(p.root, "app/v1.txt", "outro arquivo\n")
         commit(p.root, "chore: arquivo que o padrão pegaria")
         self.released(p, "SPEC-0002")
-
-    def test_index_and_changelog_ignored_by_git_come_back(self):
-        """SPEC-0125:UT-05 (arquivo que o git ignora não volta pelo git: volta o conteúdo de antes)"""
-        p = self.failing("mess")
-        git(p.root, "rm", "-q", "--cached", INDEX, CHANGELOG)
-        write(p.root, ".gitignore", f"/{INDEX}\n/{CHANGELOG}\n")
-        commit(p.root, "chore: índice e mudanças fora do git")
-        write(p.root, INDEX, "# meu índice\n")
-        write(p.root, CHANGELOG, HEADER + UNRELEASED)
-        before = self.files(p)
-        out = p.run("release")
-        self.assertEqual(out.returncode, 1, seen(out))
-        self.assertNotEqual(self.ran()[0]["index"], "# meu índice\n", "o release tinha gravado o índice")
-        after = self.files(p)
-        self.assertEqual(after.pop("gerado/novo.txt", None), b"feito pelo comando\n")
-        self.assertEqual(after, before)
 
 
 # ---------------------------------------------------------------- integração
@@ -878,6 +961,25 @@ class ReleaseFlowTest(ReleaseTest):
                                  f"a saída diz quais já estavam citadas{seen(out)}")
         self.check_changelog(p, "SPEC-0005", "SPEC-0006", hand=hand)
         self.assertIn("\nLeia antes o guia (SPEC-0006).\n", (p.root / CHANGELOG).read_text(encoding="utf-8"))
+
+    def test_only_a_file_that_changed_is_reported_as_written(self):
+        """SPEC-0125:IT-01 (`escrito` não cita o INDEX.md que já estava em dia nem o CHANGELOG que já tinha as entradas)"""
+        def current_index(p):
+            write(p.root, INDEX, p.run("index", "--stdout").stdout[:-1])
+
+        def current_changelog(p):
+            write(p.root, CHANGELOG, HEADER + "## [Unreleased]\n\n### Added\n- Carrinho (SPEC-0002)\n\n" + RELEASED)
+
+        for prepare, names in ((current_index, {CHANGELOG}), (current_changelog, {INDEX})):
+            with self.subTest(case=prepare.__name__):
+                p = self.project()
+                self.close(p, "SPEC-0002")
+                prepare(p)
+                commit(p.root, "docs: já em dia")
+                out = self.released(p, "SPEC-0002")
+                lines = "\n".join(re.findall(r"^.*\bescrit.*$", out.stdout + out.stderr, re.MULTILINE))
+                self.assertEqual({name for name in (INDEX, CHANGELOG) if name in lines}, names, seen(out))
+                self.assertEqual(set(git(p.root, "diff", "HEAD", "--name-only").split()), names)
 
     def test_changelog_shapes(self):
         """SPEC-0125:IT-01 (sem [Unreleased], a seção nasce antes da versão mais nova; vazia no fim do arquivo, é usada)"""
@@ -971,21 +1073,25 @@ class SubfolderTest(ReleaseTest):
         out = self.refused(p, 2)
         self.assertRegex((out.stdout + out.stderr).lower(), DIRTY)
 
-    def test_failure_does_not_touch_the_rest_of_the_repository(self):
-        """SPEC-0125:UT-05 (projeto numa subpasta: só voltam os arquivos dele, e o stage dos outros fica)"""
-        for mode in ("mess", "mess-staged"):
-            with self.subTest(mode=mode):
-                shutil.rmtree(self.tmp / "mono", ignore_errors=True)
-                p, top = self.subproject(mode, 1)
-                files, head, status = self.state(top)
-                out = p.run("release")
-                self.assertEqual(out.returncode, 1, seen(out))
-                self.assertIn("gerado/novo.txt", out.stdout + out.stderr)
-                self.assertNotIn("outro/novo.txt", out.stdout + out.stderr, "esse arquivo não é do comando")
-                after, new_head, new_status = self.state(top)
-                self.assertEqual(after.pop("apps/loja/gerado/novo.txt", None), b"feito pelo comando\n")
-                self.assertEqual((after, new_head), (files, head))
-                self.assertEqual([line for line in new_status.splitlines() if "gerado/" not in line], status.splitlines())
+    def test_failure_lists_only_the_project(self):
+        """SPEC-0125:UT-05 (projeto numa subpasta: a lista é só dele, com nomes a partir da raiz dele, e o stage dos outros fica)"""
+        p, top = self.subproject("mess", 1)
+        files, head, _ = self.state(top)
+        expected, status = self.alone(p, "mess", top)
+        out = p.run("release")
+        self.assertEqual(out.returncode, 1, seen(out))
+        after, new_head, new_status = self.state(top)
+        self.assertEqual(after, expected, "sobra só o que o comando fez no projeto")
+        self.assertEqual((new_head, new_status.splitlines()), (head, status))
+        told = self.told(out)
+        for name in ("app/version.txt", "README.md", "gerado/novo.txt"):
+            self.assertRegex(told, rf"(?<![\w/]){re.escape(name)}")
+        for name in ("mudado.txt", "no-stage.txt", "outro/novo.txt"):
+            self.assertNotIn(name, told, f"esse arquivo não é do projeto{seen(out)}")
+        self.undo(p.root, out, "app/version.txt", "README.md")
+        now = self.state(top)[0]
+        now.pop("apps/loja/gerado/novo.txt", None)
+        self.assertEqual(now, files, "desfazer não toca fora do projeto")
 
 
 class TwoPullRequestsTest(ReleaseTest):

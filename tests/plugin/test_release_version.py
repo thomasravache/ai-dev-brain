@@ -127,7 +127,8 @@ def spec_text(sid: str, title: str, kind: str, touches: str) -> str:
 
 
 class RepositoryCopy(TempRepo):
-    """Este repositório, com versões, CHANGELOGs e specs fixos; o último commit do plugin.json é a versão anterior."""
+    """Este repositório, com versões, CHANGELOGs e specs fixos; o último commit do plugin.json é a versão anterior, que
+    também subiu a neutrino-vault."""
 
     def set_constant(self, skill: str, version: str):
         name = SKILLS[skill][1]
@@ -182,10 +183,12 @@ def build_copy() -> Path:
         copy.set_constant(skill, version)
         copy.write(changelog_of(skill), old_changelog(skill))
         copy.write(f"skills/{skill}/tests/test_x.py", "# teste\n")
+    copy.set_constant("neutrino-vault", "2026.11.4")
     copy.set_plugin("2026.12.13")
     copy.commit("feat: tudo")
     copy.append("skills/neutrino-vault/SKILL.md", "\nMudança que já saiu na versão 2026.12.14.\n")
     copy.commit("feat: muda a neutrino-vault antes da versão")
+    copy.set_constant("neutrino-vault", SKILLS["neutrino-vault"][2])
     copy.set_plugin(PLUGIN_VERSION)
     copy.commit("chore: versão 2026.12.14")
     return root
@@ -214,7 +217,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(copy.plugin(), plugin, "versão do plugin")
         self.assertEqual({skill: copy.constant(skill) for skill in SKILLS},
                          {skill: versions.get(skill, before) for skill, (_, _, before) in SKILLS.items()},
-                         "sobe só a skill com mudança fora de tests/ desde a última versão")
+                         "sobe só a skill com mudança fora de tests/ desde a última vez que a constante dela mudou")
         self.assertEqual(copy.read(TOOL_COPY), copy.read(script_of("gluon-spec")), f"{TOOL_COPY} é a cópia da ferramenta")
         self.assertEqual(copy.changed(), {INDEX, PLUGIN_JSON, TOOL_COPY, *map(script_of, versions), *map(changelog_of, versions)},
                          "o PR de versão não leva outra mudança")
@@ -288,6 +291,30 @@ class ReleaseVersionTest(unittest.TestCase):
             self.assertIn(sid, "\n".join(lines), f"a saída lista a {sid} e diz o motivo\n{out.stdout}{out.stderr}")
             self.assertNotIn("SPEC-0003", "\n".join(lines), "essa ganhou entrada")
 
+    def test_each_spec_without_an_entry_appears_once(self):
+        """SPEC-0125:UT-07 — um motivo por spec, sem repetir entre o `release` e o script; `escrito` só cita o que mudou."""
+        copy = self.copy()
+        for skill, ids in (("gluon-spec", ("SPEC-0002", "SPEC-0003")), ("photon-brain", ("SPEC-0004",)),
+                           ("boson-atlas", ("SPEC-0004",))):
+            items = "".join(f"- Já anotada ({sid})\n" for sid in ids)
+            copy.write(changelog_of(skill), old_changelog(skill).replace("### Added\n- Versão", f"### Added\n{items}- Versão"))
+            copy.set_constant(skill, "2026.12.20")
+        copy.commit("chore: versão com as entregas já anotadas")
+        for sid, touches in (("SPEC-0002", "skills/gluon-spec/tests/**"), ("SPEC-0003", "docs/**"),
+                             ("SPEC-0004", "skills/photon-brain/tests/**, skills/boson-atlas/tests/**"), ("SPEC-0005", "docs/**"),
+                             ("SPEC-0006", "skills/neutrino-vault/tests/**")):
+            copy.close(sid, f"Entrega {sid[-1]}", touches)
+        out = self.released(copy)
+        lines = [line for line in (out.stdout + out.stderr).splitlines() if not line.startswith("Specs da versão")]
+        self.assertEqual({sid: "\n".join(lines).count(sid) for sid in map("SPEC-000{}".format, range(2, 7))},
+                         {"SPEC-0002": 1, "SPEC-0003": 1, "SPEC-0004": 1, "SPEC-0005": 1, "SPEC-0006": 0},
+                         f"vezes que cada spec aparece com o motivo\n{out.stdout}{out.stderr}")
+        self.assertEqual(copy.changed(), {INDEX, PLUGIN_JSON, TOOL_COPY, changelog_of("neutrino-vault")})
+        written = "\n".join(line for line in lines if re.search(r"\bescrit", line))
+        self.assertIn(INDEX, written)
+        for skill in ("gluon-spec", "photon-brain", "boson-atlas"):
+            self.assertNotIn(changelog_of(skill), written, "ficou igual ao da HEAD")
+
     def test_spec_of_a_skill_that_only_changed_tests(self):
         """SPEC-0125:UT-07 — a skill não sobe, e a entrada espera no `[Unreleased]` dela pela próxima versão."""
         copy = self.copy()
@@ -304,12 +331,71 @@ class ReleaseVersionTest(unittest.TestCase):
         middle = text[len(before + title):-len(after.lstrip("\n"))]
         self.assertEqual([line for line in middle.splitlines() if line], ["### Changed", "- Coletor mais coberto (SPEC-0002)"])
 
+        copy.commit("chore: versão 2026.12.15")
+        copy.close("SPEC-0003", "Guia revisto", "docs/**", files=["docs/guia.md"])
+        self.released(copy)
+        self.assertEqual(copy.changed(), {INDEX, PLUGIN_JSON}, "a entrada que o PR de versão gravou não conta como mudança da skill")
+
     def test_no_skill_changed(self):
         """SPEC-0125:UT-07 — o plugin sobe sempre, para o marcador andar; nenhum CHANGELOG muda."""
         copy = self.copy()
         copy.close("SPEC-0002", "Guia revisto", "docs/**", files=["docs/guia.md"])
         self.released(copy)
         self.assert_released(copy, "2026.12.15", {})
+
+    def test_skill_counts_since_its_own_last_version(self):
+        """SPEC-0125:UT-07 — o plugin.json mudou por outro motivo, ou só outra skill subiu nele: a mudança não some."""
+        def other_field(copy):
+            text = copy.read(PLUGIN_JSON)
+            copy.write(PLUGIN_JSON, re.sub(r'("description": ")', r"\1Outro texto. ", text, count=1))
+            copy.commit("docs: descrição do plugin")
+
+        def other_skill(copy):
+            copy.set_constant("neutrino-vault", "2026.12.2")
+            copy.set_plugin("2026.12.15")
+            copy.commit("chore: versão 2026.12.15")
+
+        for change, plugin in ((other_field, "2026.12.15"), (other_skill, "2026.12.16")):
+            with self.subTest(marker=change.__name__):
+                copy = self.copy()
+                copy.close("SPEC-0002", "Busca por contexto", "skills/photon-brain/**", files=["skills/photon-brain/SKILL.md"])
+                change(copy)
+                self.released(copy)
+                self.assertEqual((copy.plugin(), copy.constant("photon-brain")), (plugin, "2026.12.1"))
+                self.assertIn("- Busca por contexto (SPEC-0002)\n", self.section(copy, "photon-brain", "2026.12.1"))
+
+    def test_constant_only_mentioned_is_not_a_version(self):
+        """SPEC-0125:UT-07 — o commit que cita o nome da constante não conta como versão."""
+        copy = self.copy()
+        copy.close("SPEC-0002", "Modo novo", "skills/gluon-spec/**", files=["skills/gluon-spec/SKILL.md"])
+        copy.append(script_of("gluon-spec"), '\n# a versão fica em SDD_TOOL_VERSION = "AAAA.MM.N"\n')
+        copy.commit("docs: comentário que cita a constante")
+        self.released(copy)
+        self.assert_released(copy, "2026.12.15", {"gluon-spec": "2026.12.6"})
+
+    def test_skill_changed_in_parallel_to_the_version_pr(self):
+        """SPEC-0125:UT-07 — a skill mudada na base com o PR de versão aberto sobe na seguinte; a que já subiu fica igual."""
+        def squash(copy):
+            copy.git("merge", "-q", "--squash", "versao")
+            copy.git("commit", "-q", "-m", "chore: versão 2026.12.15")
+
+        def merge(copy):
+            copy.git("merge", "-q", "--no-ff", "-m", "chore: versão 2026.12.15", "versao")
+
+        for enter in (squash, merge):
+            with self.subTest(how=enter.__name__):
+                copy = self.copy()
+                copy.close("SPEC-0002", "Modo novo", "skills/gluon-spec/**", files=["skills/gluon-spec/SKILL.md"])
+                copy.git("checkout", "-q", "-b", "versao")
+                self.released(copy)
+                copy.commit("chore: versão 2026.12.15")
+                copy.git("checkout", "-q", "main")
+                copy.close("SPEC-0003", "Busca por contexto", "skills/photon-brain/**", files=["skills/photon-brain/SKILL.md"])
+                enter(copy)
+                self.released(copy)
+                self.assertEqual((copy.plugin(), copy.constant("photon-brain"), copy.constant("gluon-spec")),
+                                 ("2026.12.16", "2026.12.1", "2026.12.6"))
+                self.assertIn("- Busca por contexto (SPEC-0003)\n", self.section(copy, "photon-brain", "2026.12.1"))
 
     def test_next_number(self):
         """SPEC-0125:UT-07 — N+1 no mesmo mês, 1 no mês novo, e nunca menor que a versão atual."""
