@@ -185,7 +185,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 1ce0ffa | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 1eb7f50 | 2026-12-23 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em 1ce0ffa, depois de CHANGES_REQUESTED em 9e31f57 e 27bcdab; 23 achados com proteção — b8d7e5d | 2026-12-23 |
-| G5 Integração & CI | PENDING | | |
+| G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — aced9bc | 2026-12-23 |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
