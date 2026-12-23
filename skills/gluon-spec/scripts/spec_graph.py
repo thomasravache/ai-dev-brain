@@ -4953,6 +4953,8 @@ def cmd_release(project: Project, dry_run: bool):
         return 3
     changelog = project.root / project.cfg("changelog", "CHANGELOG.md")
     name = project.rel(changelog)
+    if changelog.is_symlink() and not changelog.exists():
+        die(f"{name} é um link simbólico para arquivo que não existe")
     try:
         old = changelog.read_bytes().decode("utf-8") if changelog.is_file() else None
     except (OSError, UnicodeDecodeError) as error:
@@ -4981,7 +4983,9 @@ def cmd_release(project: Project, dry_run: bool):
 def run_release(project: Project, changes: dict, command: str, ids: str) -> int:
     """Grava `changes` ({arquivo: bytes}) e roda o `release_prepare`. Se ele falha, estoura o tempo ou é interrompido, desfaz só
     essa gravação; se mexe no HEAD, só avisa."""
-    before = {path: file_bytes(path) for path in changes}
+    for path in changes:
+        check_writable(project, path)
+    before = {path: (os.path.realpath(path), file_bytes(path)) for path in changes}
     head, code, moved = head_state(project.root), None, False
     try:
         with exit_on_signals():
@@ -5002,11 +5006,25 @@ def run_release(project: Project, changes: dict, command: str, ids: str) -> int:
                 undo_release(project, before, changes)
     if code != 0 or moved:
         return 1
-    for path, content in before.items():
+    for path, (_, content) in before.items():
         if file_bytes(path) != content:  # o release_prepare pode ter mudado o que o `release` gravou
             print(f"escrito: {project.rel(path)}")
     print("Nada foi commitado: confira o diff e abra o PR de versão.")
     return 0
+
+
+def check_writable(project: Project, path: Path):
+    """Sai com 2 se o `release` não vai conseguir gravar em `path`; abrir com r+b não muda o arquivo."""
+    try:
+        with path.open("r+b"):
+            return
+    except FileNotFoundError:
+        if path.is_symlink():
+            die(f"{project.rel(path)} é um link simbólico para arquivo que não existe")
+        if not os.access(path.parent, os.W_OK):
+            die(f"não dá para criar {project.rel(path)}: a pasta está sem permissão de escrita")
+    except OSError as error:
+        die(f"não dá para gravar em {project.rel(path)}: {error.strerror}")
 
 
 def file_bytes(path: Path):
@@ -5031,23 +5049,28 @@ def undo_release(project: Project, before: dict, changes: dict):
     """Volta os arquivos de `changes` que ainda estão como o `release` deixou e lista o resto: pode ser trabalho da pessoa."""
     names = {path: project.rel(path) for path in before}
     back, touched = [], []
-    for path, content in before.items():
-        now = file_bytes(path)
-        if now == content:
-            continue
-        if now != changes[path]:
+    for path, (place, content) in before.items():
+        try:
+            same_place = os.path.realpath(path) == place  # trocado por link, a escrita iria para o destino dele
+            now = file_bytes(path)
+            if same_place and now == content:
+                continue
+            if not same_place or now != changes[path]:
+                touched.append(names[path])
+                continue
+            if content is None:
+                path.unlink()
+            else:
+                path.write_bytes(content)
+            back.append(names[path])
+        except OSError:  # o comando tirou a permissão do arquivo ou da pasta
             touched.append(names[path])
-            continue
-        if content is None:
-            path.unlink()
-        else:
-            path.write_bytes(content)
-        back.append(names[path])
     code, out, err = run_git(project.root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
                              "--ignore-submodules=none", "--", ".", encoding="utf-8", errors="replace")
     prefix = run_git(project.root, "rev-parse", "--show-prefix")[1].rstrip("\n")
     status = {item[3 + len(prefix):]: item[:2] for item in out.split("\0") if item}
     touched += [name for name in names.values() if name in status and name not in touched]  # o comando pôs no stage
+    back = [name for name in back if name not in touched]
     left = {name: state for name, state in status.items() if name not in touched}
     new = [name for name, state in left.items() if "?" in state or "A" in state]
     edited = [name for name in left if name not in new]
@@ -5059,8 +5082,10 @@ def undo_release(project: Project, before: dict, changes: dict):
     if code != 0:
         print(f"o `git status` falhou, e a lista do que mudou pode estar incompleta: {err.strip()}", file=sys.stderr)
     if touched or edited:
-        print("Para desfazer a mudança num arquivo que já existia, depois de conferir com `git diff HEAD`: "
-              "`git restore --no-recurse-submodules --source=HEAD --staged --worktree -- <arquivo>`", file=sys.stderr)
+        print("Para desfazer a mudança num arquivo que já existia: "
+              "`git restore --no-recurse-submodules --source=HEAD --staged --worktree -- <arquivo>`\n"
+              "Antes, confira com `git status` e `git diff HEAD`: a lista pode ter mudança sua, e o comando descarta o que "
+              "estiver no lugar do arquivo, até uma pasta com arquivos novos.", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- retro (retrospectiva entre projetos, SPEC-0074)
