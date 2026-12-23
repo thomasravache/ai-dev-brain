@@ -20,6 +20,10 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 ### Changed
 - Sem `security.scans` e com `security_scan` vazio, a evidência do G5 avisa `varredura não configurada` (SPEC-0133).
 - Configuração `security` inválida impede o G5 e o G6 de rodar, e a mensagem diz a chave ou a camada (SPEC-0133).
+- Linha do bloco `security` que o leitor de YAML não entende é recusada no `validate`, no G0, no G5, no G6 e no `pr-check`, com o número dela, em vez de sumir em silêncio: chave entre aspas ou repetida, tabulação, recuo diferente, falta de espaço depois dos dois-pontos e valor em mais de uma linha (SPEC-0133).
+
+### Fixed
+- Saída de comando que não é UTF-8 não derruba mais o `gate --run` com traceback: o byte inválido é trocado, e os outros comandos rodam (SPEC-0133).
 
 ## [2026.12.4] - 2026-12-23
 

@@ -84,6 +84,8 @@ SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "scans": {}}
 SCAN_LAYERS = {"G5": ("secrets", "dependencies", "code", "iac"), "G6": ("dynamic",)}  # gate → camadas de security.scans
 SCAN_WAIVER_RE = re.compile(r"N/A\b(.*)", re.IGNORECASE | re.DOTALL)
 SCAN_MISSING = "varredura não configurada"
+SECURITY_KEY_RE = re.compile(r"""([\s\ufeff]*)(["']?security["']?)(?=\s*:)""")
+SECURITY_PROBE = "security-em-teste"
 PRODUCTION_ENVS = ("production", "prod", "prd", "producao")  # comparados depois do norm()
 ABUSE_ID_RE = re.compile(r"AB-\d{2,}")
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
@@ -2077,12 +2079,14 @@ def validate_contract_map(doc: Doc, defined, add):
 
 def security_settings(project: Project):
     """(valores de `security`, problemas): valor ausente ou inválido fica com o padrão, e o inválido vira problema."""
-    settings, problems = dict(SECURITY_DEFAULTS), []
+    path = project.config_path
+    settings = dict(SECURITY_DEFAULTS)
+    problems = security_block_problems(path.read_text(encoding="utf-8")) if path.exists() else []
     config = project.config.get("security")
     if config in (None, "", "{}"):
         return settings, problems
     if not isinstance(config, dict):
-        return settings, [f"security precisa ser um mapa com {', '.join(SECURITY_DEFAULTS)}"]
+        return settings, [*problems, f"security precisa ser um mapa com {', '.join(SECURITY_DEFAULTS)}"]
     problems += [f"security.{key}: chave desconhecida (use {', '.join(SECURITY_DEFAULTS)})"
                  for key in config if key not in SECURITY_DEFAULTS]
     cases = config.get("cases", "")
@@ -2106,9 +2110,74 @@ def security_settings(project: Project):
     if isinstance(scans, dict) and scans:
         settings["scans"] = scans
         problems += scan_problems(scans)
-    elif scans not in ("", "{}"):  # {} aqui é um mapa em que nenhuma linha foi lida; o vazio escrito chega como texto
+    elif scans not in ("", "{}", {}):  # {}: nenhuma linha lida, e security_block_problems já apontou cada uma
         problems.append("security.scans precisa ser um mapa, com uma camada por linha (camada: \"comando\")")
     return settings, problems
+
+
+def security_block_problems(text: str) -> list:
+    """Linhas da chave `security` que o leitor de YAML perderia sem aviso: a varredura sumiria e o gate passaria."""
+    lines, starts, problems = text.splitlines(), [], []
+    for i, line in enumerate(lines):
+        match = SECURITY_KEY_RE.match(line)
+        if not match:
+            continue
+        # Onde o leitor põe esta linha? Troca o nome da chave por um que não existe e procura no resultado.
+        probe = match.group(1) + SECURITY_PROBE + line[match.end():]
+        config = parse_yaml_subset("\n".join([*lines[:i], probe, *lines[i + 1:]]))
+        if SECURITY_PROBE in config and match.group(2) == "security":
+            starts.append(i)
+        elif SECURITY_PROBE in config or SECURITY_PROBE not in str(config):  # senão, é de outro bloco (ex: pillars.extra)
+            problems.append(f"security, linha {i + 1}: chave não lida (escreva security: sem aspas nem recuo, com espaço "
+                            "antes do valor)")
+    if len(starts) > 1:
+        problems.append(f"security repetido na linha {starts[1] + 1}: só um bloco é lido")
+    elif starts:
+        problems += [f"security, linha {number}{f' ({name})' if name else ''}: {problem}"
+                     for number, name, problem in unread_block_lines(lines, starts[0])]
+    return problems
+
+
+def unread_block_lines(lines: list, start: int) -> list:
+    """[(linha, chave, problema)] do bloco que começa em lines[start], com mapas e listas em qualquer nível: o que o leitor de
+    YAML ignoraria ou leria pela metade. As linhas abaixo de uma com problema não são conferidas."""
+    problems, opened, skip = [], False, None
+    base = len(lines[start]) - len(lines[start].lstrip(" "))
+    levels = [(base, False, set())]  # (recuo, é lista, chaves já vistas)
+    for number, raw in enumerate(lines[start:], start + 1):
+        line, indent = raw.strip(), len(raw) - len(raw.lstrip(" "))
+        if not line or line.startswith("#"):
+            continue
+        tab = raw[indent].isspace()  # o leitor só conta espaços: a linha mudaria de nível
+        if number > start + 1 and indent <= base and not tab:
+            break  # próxima chave de fora do bloco
+        if skip is not None and (tab or indent > skip):
+            continue
+        item = line == "-" or line.startswith("- ")
+        if opened and (indent > levels[-1][0] or (item and indent == levels[-1][0])):
+            levels.append((indent, item, set()))
+        while len(levels) > 1 and (indent < levels[-1][0] or (levels[-1][1] and indent == levels[-1][0] and not item)):
+            levels.pop()
+        level, in_list, names = levels[-1]
+        key = None if in_list else YAML_KEY_RE.match(line)
+        name = key.group(1) if key else ""
+        value = line[1:].strip() if in_list else (key.group(2) or "").strip() if key else ""
+        opened = bool(key) and (not value or value.startswith("#"))  # só uma chave vazia tem linhas abaixo dela
+        if tab:
+            problem = "recuo com tabulação (use espaços)"
+        elif indent != level:
+            problem = "recuo diferente do das linhas irmãs, ou valor em mais de uma linha"
+        elif not in_list and not key:
+            problem = "chave não reconhecida (sem aspas, com espaço depois dos dois-pontos)"
+        elif key and name in names:
+            problem = "chave repetida"
+        else:
+            problem = text_problem(value) or (flow_list_problem(value) if value.startswith("[") else "")
+        names.add(name)
+        skip = indent if problem else None
+        if problem:
+            problems.append((number, name, problem))
+    return problems
 
 
 def scan_problems(scans: dict) -> list:
@@ -3292,8 +3361,8 @@ MANUAL_PREFIX = "MANUAL:"
 def run_shell(command: str, cwd: Path, own_group=False):
     """(exit, última linha da saída). own_group: o comando roda num grupo próprio, para uma interrupção encerrar também
     os filhos dele."""
-    with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          start_new_session=own_group) as process:
+    with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          encoding="utf-8", errors="replace", start_new_session=own_group) as process:
         try:
             out, err = process.communicate(timeout=1800)
         except subprocess.TimeoutExpired:
@@ -3424,8 +3493,8 @@ QUOTED_VALUE_RE = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?
 YAML_EXTRA_RE = re.compile(r"[&|>]|\*[\w-]+(?:\s+#.*)?$")  # âncora, bloco de texto, apelido
 
 
-def suite_value_problem(value: str, field: str, item: bool = False) -> str:
-    """Por que o leitor de YAML perderia parte do valor de um campo de suíte; "" = lido inteiro."""
+def text_problem(value: str) -> str:
+    """Por que o leitor de YAML perderia parte de um texto; "" = lido inteiro."""
     if not value or value.startswith("#"):
         return ""
     if value[0] in "\"'":
@@ -3433,15 +3502,27 @@ def suite_value_problem(value: str, field: str, item: bool = False) -> str:
             return "aspas não fechadas ou texto depois delas"
     elif YAML_EXTRA_RE.match(value):
         return "âncora, apelido e bloco de texto não são aceitos (texto literal vai entre aspas)"
-    if field != "paths":
-        return ""
+    return ""
+
+
+def flow_list_problem(value: str) -> str:
+    """Por que o leitor de YAML perderia parte de uma lista numa linha só, `[a, b]`; "" = lida inteira."""
     parsed = parse_scalar(value)
+    if not isinstance(parsed, list):
+        return "lista não fechada na mesma linha (em várias linhas, use um `- item` por linha)"
+    inner = re.split(r"\s+#", value, maxsplit=1)[0].strip()[1:-1]
+    whole = [parse_scalar(i) for i in re.findall(FLOW_ITEM, inner)] if FLOW_LIST_RE.fullmatch(inner) else None
+    return "" if parsed == whole else "item com vírgula ou aspas que não fecham (use um item por caminho)"
+
+
+def suite_value_problem(value: str, field: str, item: bool = False) -> str:
+    """Por que o leitor de YAML perderia parte do valor de um campo de suíte; "" = lido inteiro."""
+    problem = text_problem(value)
+    if problem or field != "paths" or not value or value.startswith("#"):
+        return problem
     if value.startswith("[") and not item:
-        if not isinstance(parsed, list):
-            return "lista não fechada na mesma linha (em várias linhas, use um `- item` por linha)"
-        inner = re.split(r"\s+#", value, maxsplit=1)[0].strip()[1:-1]
-        whole = [parse_scalar(i) for i in re.findall(FLOW_ITEM, inner)] if FLOW_LIST_RE.fullmatch(inner) else None
-        return "" if parsed == whole else "item com vírgula ou aspas que não fecham (use um item por caminho)"
+        return flow_list_problem(value)
+    parsed = parse_scalar(value)
     if isinstance(parsed, list):
         return "lista dentro de lista"
     return "vírgula no caminho (use um item por caminho)" if "," in parsed else ""
