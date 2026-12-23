@@ -4,8 +4,8 @@
 
 ## Saúde
 
-- Validação (G0): **10 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 10, approved 9, in-progress 2, implemented 98
+- Validação (G0): **5 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
+- Specs: proposed 11, approved 9, in-progress 2, implemented 98
 - Impedimentos: **2 aberto(s)**, 32 resolvido(s)
 
 ## Impedimentos Abertos
@@ -56,7 +56,8 @@ Perfil: **minimo**
 | 17 | SPEC-0127 | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 8: arquivos em comum com SPEC-0132; saiu da onda 9: arquivos em comum com SPEC-0133; saiu da onda 10: arquivos em comum com SPEC-0134; saiu da onda 11: arquivos em comum com SPEC-0135; saiu da onda 12: arquivos em comum com SPEC-0083; saiu da onda 13: arquivos em comum com SPEC-0085; saiu da onda 14: arquivos em comum com SPEC-0119; saiu da onda 15: arquivos em comum com SPEC-0120; saiu da onda 16: arquivos em comum com SPEC-0125 |
 | 18 | SPEC-0128 | gluon-spec: fila de specs, aprovação em lote e pelo celular | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
 | 19 | SPEC-0129 | gluon-spec: relatório de volta e decisões a confirmar | full/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 18: arquivos em comum com SPEC-0128 |
-| 20 | SPEC-0130 | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 18: arquivos em comum com SPEC-0128; saiu da onda 19: arquivos em comum com SPEC-0129 |
+| 20 | SPEC-0137 | fermion: máquina ativa, vigiada e com retomada no modo autônomo | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
+| 21 | SPEC-0130 | fermion: autopilot e continuação automática no Claude Code | full/S | proposed | ⏳ aguardando aprovação (H1) |  |
 
 ## Épicos
 
@@ -76,7 +77,7 @@ Perfil: **minimo**
 | SPEC-0093 | photon-brain: uso pelo conector e em sessão na nuvem (listas, achar o vault, fuso e sessão sem a pasta) | in-progress | 5/7 implementadas |
 | SPEC-0095 | boson-atlas: verificação completa depois do deploy — dependências, sinais e funcional | implemented | 11/11 implementadas |
 | SPEC-0114 | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | approved | 3/5 implementadas |
-| SPEC-0124 | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | proposed | 0/7 implementadas |
+| SPEC-0124 | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | proposed | 0/8 implementadas |
 
 ## Grafo de Dependências
 
@@ -122,8 +123,9 @@ flowchart LR
     S0127["SPEC-0127<br/>gluon-spec: mandato e laço, o que fazer…"]:::proposed
     S0128["SPEC-0128<br/>gluon-spec: fila de specs, aprovação em…"]:::proposed
     S0129["SPEC-0129<br/>gluon-spec: relatório de volta e decisõ…"]:::proposed
-    S0130["SPEC-0130<br/>fermion: adaptadores do modo autônomo (…"]:::proposed
+    S0130["SPEC-0130<br/>fermion: autopilot e continuação automá…"]:::proposed
     S0131["SPEC-0131<br/>gluon-spec: achado grave ou repetido vi…"]:::approved
+    S0137["SPEC-0137<br/>fermion: máquina ativa, vigiada e com r…"]:::proposed
   end
   S0023 --> S0028
   S0070 --> S0071
@@ -143,13 +145,14 @@ flowchart LR
   S0131 --> S0127
   S0127 --> S0128
   S0127 --> S0129
-  S0127 --> S0130
+  S0137 --> S0130
   S0127 -. contrato v1 .-> S0130
   S0131 --> S0132
   S0132 --> S0133
   S0131 --> S0134
   S0132 --> S0134
   S0132 --> S0135
+  S0129 --> S0137
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -289,12 +292,13 @@ flowchart LR
 | [SPEC-0127](SPEC-0127-gluon-spec-mandato-e-laco-o-que-fazer-agora-ou-por-que-parar.md) | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0131 | — |
 | [SPEC-0128](SPEC-0128-gluon-spec-fila-de-specs-aprovacao-em-lote-e-pelo-celular.md) | gluon-spec: fila de specs, aprovação em lote e pelo celular | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
 | [SPEC-0129](SPEC-0129-gluon-spec-relatorio-de-volta-e-decisoes-a-confirmar.md) | gluon-spec: relatório de volta e decisões a confirmar | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
-| [SPEC-0130](SPEC-0130-fermion-adaptadores-do-modo-autonomo-maquina-ligada-memoria.md) | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | SPEC-0127@1 |
+| [SPEC-0130](SPEC-0130-fermion-autopilot-e-continuacao-automatica-no-claude-code.md) | fermion: autopilot e continuação automática no Claude Code | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0137 | SPEC-0127@1 |
 | [SPEC-0131](SPEC-0131-gluon-spec-achado-grave-ou-repetido-vira-protecao-automatica.md) | gluon-spec: achado grave ou repetido vira proteção automática | full | feature | approved | 2026-12-23 | SPEC-0124 | — | — |
 | [SPEC-0132](SPEC-0132-gluon-spec-casos-de-abuso-na-spec-por-tipo-de-mudanca.md) | gluon-spec: casos de abuso na spec, por tipo de mudança | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0131 | — |
 | [SPEC-0133](SPEC-0133-gluon-spec-varreduras-de-seguranca-por-camada-com-ausencia-v.md) | gluon-spec: varreduras de segurança por camada, com ausência visível | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0132 | — |
 | [SPEC-0134](SPEC-0134-gluon-spec-gatilho-de-seguranca-conferido-pelos-arquivos-e-r.md) | gluon-spec: gatilho de segurança conferido pelos arquivos e roteiro do revisor | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0131, SPEC-0132 | — |
 | [SPEC-0135](SPEC-0135-gluon-spec-propriedades-testadas-com-muitas-entradas.md) | gluon-spec: propriedades testadas com muitas entradas | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0132 | — |
+| [SPEC-0137](SPEC-0137-fermion-maquina-ativa-vigiada-e-com-retomada-no-modo-autonom.md) | fermion: máquina ativa, vigiada e com retomada no modo autônomo | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0129 | — |
 
 ## ADRs
 
@@ -327,5 +331,6 @@ flowchart LR
 | [ADR-0026](../adr/ADR-0026-verify-2-dependencias-sinais-e-validacao-funcional-so-em-tes.md) | verify@2: dependências, sinais e validação funcional só em teste | accepted | testes da SPEC-0102 (verify@2 sem escrita no atlas, verify@1 aceito, não verificado com motivo) e da SPEC-0103 (funcional só em tier test) |
 | [ADR-0027](../adr/ADR-0027-integracoes-do-agente-no-photon-brain-por-orientacao-e-confi.md) | Integrações do agente no photon-brain por orientação e configuração, nunca pelo brain.py | accepted | skills/photon-brain/tests/test_architecture.py (sem módulo de rede no brain.py, ADR-0007) |
 | [ADR-0028](../adr/ADR-0028-segredos-numa-skill-propria-pelo-prompt-do-gerenciador-e-so.md) | Segredos numa skill própria, pelo prompt do gerenciador e só por cópia | accepted | skills/neutrino-vault/tests/test_architecture.py (regras em skills/neutrino-vault/tests/vault_architecture_rules.py) |
-| [ADR-0029](../adr/ADR-0029-autonomia-por-mandato-em-arquivo-com-nucleo-agnostico-e-adap.md) | Autonomia por mandato em arquivo, com núcleo agnóstico e adaptadores opcionais | proposed | skills/gluon-spec/tests/test_architecture.py (SPEC-0130:UT-06) |
+| [ADR-0029](../adr/ADR-0029-autonomia-por-mandato-em-arquivo-com-nucleo-agnostico-e-adap.md) | Autonomia por mandato em arquivo, com núcleo agnóstico e adaptadores opcionais | proposed | skills/gluon-spec/tests/test_architecture.py (SPEC-0130:UT-04) |
 | [ADR-0030](../adr/ADR-0030-seguranca-por-casos-de-abuso-na-spec-com-requisito-asvs-cita.md) | Segurança por casos de abuso na spec, com requisito ASVS citado por versão; varredura complementa | accepted | SPEC-0132:UT-11 (catálogo cobre todos os gatilhos) |
+| [ADR-0031](../adr/ADR-0031-indice-changelog-e-versao-mudam-so-num-pr-de-versao.md) | Índice, CHANGELOG e versão mudam só num PR de versão | proposed | SPEC-0125:UT-01 e SPEC-0125:IT-02 |
