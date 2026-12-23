@@ -267,6 +267,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-07 | 2026-12-23T11:30:45Z | review | minor | limpeza-incompleta | 34898fe: hook post-checkout que falha deixa registro de worktree | teste:skills/gluon-spec/tests/test_findings.py::test_checkout_hook_does_not_touch_the_proof | falha em a4152a9, passa em 5ee73b9 (manual) | 2027-06-21 |
 | ACH-08 | 2026-12-23T11:30:45Z | review | minor | limpeza-incompleta | 34898fe: SIGTERM durante a limpeza deixa a worktree temporária | teste:skills/gluon-spec/tests/test_findings.py::test_interrupted_cleanup_still_finishes | falha em a4152a9, passa em 5ee73b9 (manual) | 2027-06-21 |
 | ACH-09 | 2026-12-23T11:30:45Z | review | minor | regra-sem-teste | 34898fe: seis regras quebradas de propósito não eram pegas por test_findings.py | teste:skills/gluon-spec/tests/test_findings.py::test_interruption_stops_the_whole_command | quebras plantadas pelo Test-writer em a4152a9 e pegas pelos testes novos (manual) | 2027-06-21 |
+| ACH-10 | 2026-12-23T11:53:50Z | review | minor | prova-fora-do-projeto | c451179: gate --run --cwd na raiz da worktree roda na raiz do git quando o projeto fica em subpasta; já existia na main | spec:SPEC-0138 | — | — |
+| ACH-11 | 2026-12-23T11:53:50Z | review | minor | regra-sem-teste | c451179: nenhum teste cobre o verify do gate G1 --at procurando tags no repositório inteiro | spec:SPEC-0138 | — | — |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
