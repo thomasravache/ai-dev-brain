@@ -62,13 +62,18 @@ def changed_skills(marker: str) -> list:
             if any(f.startswith(f"skills/{skill}/") and not f.startswith(f"skills/{skill}/tests/") for f in files)]
 
 
+def touches_skill(doc, skill: str) -> bool:
+    return any(sg.patterns_overlap(touch, f"skills/{skill}/**") for touch in doc.list("touches"))
+
+
 def write_changelog(skill: str, specs: list, version: str, day: dt.date):
-    """O CHANGELOG da HEAD com as entradas das specs que tocam a skill; com `version`, o `[Unreleased]` vira a seção dela."""
+    """O CHANGELOG da HEAD com as entradas das specs da skill; com `version`, o `[Unreleased]` vira a seção dela."""
     rel = f"skills/{skill}/CHANGELOG.md"
     text = git("show", f"HEAD:{rel}")
-    cited = set(sg.SPEC_REF_RE.findall(text))
-    mine = [doc for doc in specs if doc.id not in cited
-            and any(sg.patterns_overlap(touch, f"skills/{skill}/**") for touch in doc.list("touches"))]
+    cited = sg.cited_specs(text)
+    mine = [doc for doc in specs if doc.id not in cited]
+    if len(mine) < len(specs):
+        print(f"sem entrada nova, já citadas em {rel}: {' '.join(doc.id for doc in specs if doc.id in cited)}")
     if mine or version:
         text = sg.add_unreleased(text, sg.changelog_entries(mine))
     if version:
@@ -88,7 +93,10 @@ def main() -> int:
     for skill, (script, constant) in SKILL_SCRIPTS.items():
         if skill in changed:
             versions[skill] = bump(f"skills/{skill}/scripts/{script}", f"{constant} = ", day)
-        write_changelog(skill, specs, versions.get(skill, ""), day)
+        write_changelog(skill, [doc for doc in specs if touches_skill(doc, skill)], versions.get(skill, ""), day)
+    outside = [doc.id for doc in specs if not any(touches_skill(doc, skill) for skill in SKILL_SCRIPTS)]
+    if outside:
+        print(f"sem entrada, nenhuma skill nos touches: {' '.join(outside)}")
     plugin = bump(PLUGIN_JSON, r'  "version": ', day)
     (ROOT / sg.VENDORED_TOOL).write_bytes((ROOT / "skills/gluon-spec/scripts/spec_graph.py").read_bytes())
     print("; ".join([f"plugin {plugin}", *(f"{skill} {version}" for skill, version in versions.items())]))

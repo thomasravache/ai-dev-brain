@@ -52,7 +52,7 @@ O plugin também traz (SPEC-0058 e SPEC-0061):
 
 Para atualizar, rode `claude plugin marketplace update fermion-lab` e depois `claude plugin update fermion@fermion-lab` (ou use `/plugin` dentro do Claude Code); a versão do plugin segue o formato `AAAA.MM.N`. Para desinstalar, `claude plugin uninstall fermion@fermion-lab` e, se quiser tirar também o marketplace, `claude plugin marketplace remove fermion-lab`.
 
-O Claude Code usa a versão para decidir se há atualização, então uma mudança só chega com `claude plugin update` depois que o PR de versão entra. O PR comum não sobe versão nem mexe em CHANGELOG. O PR de versão é montado por `spec_graph.py release`, que chama o `scripts/release_version.py`: sobe a versão do plugin e a das skills que mudaram, fecha os CHANGELOGs e atualiza o índice das specs e o `tools/sdd/`. A CI confere isso em todo PR (`tests/plugin/check_plugin_version.py`, SPEC-0056 e SPEC-0125).
+O Claude Code usa a versão para decidir se há atualização, então uma mudança só chega com `claude plugin update` depois que o PR de versão entra. O PR comum não sobe versão nem mexe em CHANGELOG. O PR de versão é montado por `spec_graph.py release`, que chama o `scripts/release_version.py`: sobe a versão do plugin e a das skills que mudaram, fecha os CHANGELOGs e atualiza o índice das specs e o `tools/sdd/`. No PR de versão, a CI confere se a versão sobe, se o `tools/sdd/` é igual ao script e se não há outra mudança (`tests/plugin/check_plugin_version.py`, SPEC-0056 e SPEC-0125); índice ou CHANGELOG mudado num PR comum ela não aponta.
 
 ### Copiando a pasta da skill (alternativa)
 

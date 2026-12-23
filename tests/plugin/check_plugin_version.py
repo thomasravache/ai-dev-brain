@@ -1,7 +1,8 @@
 """Checagem da versão do plugin fermion (SPEC-0056, SPEC-0125).
 
 Com `index_policy: release` no docs/specs/sdd-config.yml da HEAD (ADR-0031), o PR comum passa sem subir a versão, e o PR
-que muda a versão é um PR de versão: ela tem de ser maior que a da base, e ele só leva o que o `release` gera.
+que muda a versão é um PR de versão: ela tem de ser maior que a da base, ele só leva o que o `release` gera e a cópia em
+tools/sdd/ é igual ao script. PR comum que mexe em índice ou CHANGELOG não é apontado.
 
 Sem essa política, um PR que muda `skills/**`, `hooks/**`, `commands/**`, `mcp/**` ou `scripts/**` (SPEC-0058) precisa subir a
 `version` do `.claude-plugin/plugin.json` (`AAAA.MM.N`, comparada como tupla de inteiros), senão `claude plugin update` não traz a mudança: o Claude Code usa a versão como chave do cache.
@@ -26,6 +27,7 @@ PLUGIN_JSON = ".claude-plugin/plugin.json"
 VERSIONED_PREFIXES = ("skills/", "hooks/", "commands/", "mcp/", "scripts/")
 VERSION_RE = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d+)$")
 CONFIG = "docs/specs/sdd-config.yml"
+TOOL_SCRIPT = "skills/gluon-spec/scripts/spec_graph.py"
 # O que o `release` gera: arquivos inteiros e, nos scripts das skills, só a linha da versão (script -> constante).
 RELEASE_FILES = {"docs/specs/INDEX.md", VENDORED_TOOL, *(f"skills/{skill}/CHANGELOG.md" for skill in SKILL_SCRIPTS)}
 RELEASE_SCRIPTS = {f"skills/{skill}/scripts/{script}": constant for skill, (script, constant) in SKILL_SCRIPTS.items()}
@@ -107,9 +109,6 @@ def release_findings(base, base_version):
     new = read_plugin(content("HEAD", PLUGIN_JSON) or "{}", "na HEAD")
     version = new.get("version")
     if old.get("version") == version:
-        if old != new:
-            print(f"aviso: este PR muda {PLUGIN_JSON} sem subir a versão. O commit dele passa a marcar a última versão, e as "
-                  "specs fechadas antes ficam fora da próxima: faça o PR de versão antes")
         return []
     findings = []
     head, previous = parse_version(version), parse_version(base_version)
@@ -119,6 +118,9 @@ def release_findings(base, base_version):
     fields = sorted(key for key in {*old, *new} - {"version"} if key not in old or key not in new or old[key] != new[key])
     if fields:
         findings.append(f"plugin-version: o PR de versão só muda `version` em {PLUGIN_JSON}, e este muda {', '.join(fields)}")
+    tool = content("HEAD", VENDORED_TOOL)
+    if tool is None or tool != content("HEAD", TOOL_SCRIPT):
+        findings.append(f"plugin-version: no PR de versão, {VENDORED_TOOL} precisa ser igual a {TOOL_SCRIPT}")
     changed = [path for path in git("diff", "--name-only", "--no-renames", "-z", start, "HEAD").split("\0") if path]
     others = [path for path in changed if path != PLUGIN_JSON and path not in RELEASE_FILES and not only_version(path, start)]
     if others:
