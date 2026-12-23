@@ -31,9 +31,10 @@ COLUMNS = ["ID", "Data", "Origem", "Severidade", "Classe", "Achado", "Destino", 
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 CELL_RE = re.compile(r"(?<!\\)\|")
 CLASS = "preco-negativo"
+RULE_FILE = "tests/regra.py"
 
 CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n" + "lint: " + json.dumps(
-    shlex.join([sys.executable, "tests/regra.py"])) + "\n"
+    shlex.join([sys.executable, RULE_FILE])) + "\n"
 RULE = """import sys
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def setUpModule():
     tags = "\n".join(f"# {A}:{t}" for t in ("UT-01", "UT-02", "IT-01", "E2E-01")) + "\n"
     for key, message, files in (("red", "test(a): red", {"tests/a/test_a.py": tags}),
                                 ("bad", "feat(a): preço", {"src/a/preco.py": BAD}),
-                                ("rule", "test(a): regra do preço negativo", {"tests/regra.py": RULE}),
+                                ("rule", "test(a): regra do preço negativo", {RULE_FILE: RULE}),
                                 ("fix", "fix(a): preço positivo", {"src/a/preco.py": GOOD})):
         commit(root, f"{message}\n\nRefs: {A}", files)
         _BASE[key] = sha(root)
@@ -104,6 +105,11 @@ def tearDownModule():
 def message_of(out) -> str:
     """Saída sem o bloco `usage:` do argparse, que cita todos os campos em qualquer erro."""
     return re.sub(r"^usage:.*\n(?:[ \t]+.*\n)*", "", out.stdout + out.stderr, flags=re.MULTILINE)
+
+
+def has_count(line: str, count: int) -> bool:
+    """O número aparece sozinho, fora de data, SHA e ID ("2 vezes", "2ª vez")."""
+    return re.search(rf"(?<![\w-]){count}(?![\d-])", line) is not None
 
 
 def lines_with(text: str, *needles):
@@ -223,9 +229,14 @@ class FindingsTest(unittest.TestCase):
                         f"{label}: a mensagem deveria citar {' ou '.join(names)}; saída: {message}")
         return message
 
-    def assert_no_worktree_left(self):
+    def assert_review_in(self, row, days, *since):
+        """`Revisar em` = data do guard + `days`; `since` é o dia em que o teste começou, se virar a meia-noite."""
+        due = {(day + dt.timedelta(days=days)).isoformat() for day in (*since, dt.date.today())}
+        self.assertIn(row["Revisar em"], due, f"a revisão deveria ser daqui a {days} dias")
+
+    def assert_no_worktree_left(self, expected=1):
         out = subprocess.run(["git", "worktree", "list"], cwd=self.root, check=True, capture_output=True, text=True).stdout
-        self.assertEqual(len(out.splitlines()), 1, f"a worktree temporária da prova deveria ser removida\n{out}")
+        self.assertEqual(len(out.splitlines()), expected, f"a worktree temporária da prova deveria ser removida\n{out}")
 
 
 class FindingTest(FindingsTest):
@@ -272,13 +283,14 @@ class FindingTest(FindingsTest):
                 self.assert_refused(self.cli("finding", A, *args), f"{field} {value!r}", *names)
 
     def test_repeated_class_warns_and_asks_for_a_destination(self):
-        """SPEC-0131:UT-03 — a segunda vez pede destino mesmo sendo `minor`, e o limite é configurável."""
+        """SPEC-0131:UT-03 — a segunda vez pede destino mesmo sendo `minor`; o limite é configurável e 0 desliga."""
         self.configure("policy: warn")
         self.finding(A)
         self.guard(A, "ACH-01", "--with", "teste:tests/a/test_preco.py", "--proof", "falhou em abc1234")
         out = self.finding(B, severity="minor")
         for name, what in ((A, "a spec anterior"), ("tests/a/test_preco.py", "a proteção anterior")):
             self.assertIn(name, out.stdout + out.stderr, f"classe repetida: `finding` deveria avisar {what}")
+        self.assertTrue(has_count(out.stdout + out.stderr, 2), f"a contagem inclui o achado novo: 2 vezes\n{out.stdout}")
         self.assertTrue(self.pending(B), "a segunda vez da classe deveria pedir destino, mesmo com severidade minor")
 
         self.configure("policy: warn\nrepeat_threshold: 3")
@@ -287,10 +299,22 @@ class FindingTest(FindingsTest):
         for sid in (A, B):
             self.assertIn(sid, out.stdout + out.stderr, "o aviso deveria citar todas as specs com a classe")
         self.assertTrue(self.pending(C), "com repeat_threshold: 3, a terceira vez deveria pedir destino")
+        self.configure("policy: warn\nrepeat_threshold: 0")
+        self.assertFalse(self.pending(C), "repeat_threshold: 0 desliga a cobrança por repetição")
+
+    def test_repetition_charges_only_the_new_finding(self):
+        """SPEC-0131:UT-03 — o achado anterior não muda, mesmo numa spec de número maior: vale a data."""
+        self.configure("policy: warn")
+        self.finding(B, severity="minor")
+        self.edit_row(B, "ACH-01", f"| {self.row(B)['Data']} |", "| 2026-01-01 |")
+        self.finding(A, severity="minor")
+        self.assertTrue(self.pending(A), "o achado novo repete a classe: deveria pedir destino")
+        self.assertFalse(self.pending(B), "o achado anterior era minor e único: não passa a pedir destino")
 
 
 class GuardTest(FindingsTest):
     WITH = ("--with", "lint:preco-nao-negativo")
+    LINT = ("--run", "lint", "--rule", RULE_FILE)
 
     def setUp(self):
         super().setUp()
@@ -311,47 +335,75 @@ class GuardTest(FindingsTest):
                 self.configure(config)
                 self.save_records()
                 start = dt.date.today()
-                self.guard(A, f"ACH-{n:02d}", *self.WITH, "--run", "lint", "--red", _BASE["rule"])
+                self.guard(A, f"ACH-{n:02d}", *self.WITH, *self.LINT, "--red", _BASE["rule"])
                 row = self.row(A, f"ACH-{n:02d}")
                 self.assertIn("lint:preco-nao-negativo", row["Destino"], "falta o destino na linha do achado")
-                self.assertIn(f"lint: {_BASE['rule']} exit 1 → {sha(self.root)} exit 0", row["Prova"],
-                              "a prova deveria ter os dois commits e o resultado de cada um")
+                self.assertIn(f"lint: {_BASE['rule']} exit 1 → {sha(self.root)} exit 0 (regra: {RULE_FILE})", row["Prova"],
+                              "a prova deveria ter os dois commits, o resultado de cada um e o arquivo da regra")
                 if days is None:
                     self.assertNotRegex(row["Revisar em"], DATE_RE, "review_days: 0 desliga a data de revisão")
                 else:
-                    due = {(d + dt.timedelta(days=days)).isoformat() for d in (start, dt.date.today())}
-                    self.assertIn(row["Revisar em"], due, f"a revisão deveria ser daqui a {days} dias")
+                    self.assert_review_in(row, days, start)
         self.assert_no_worktree_left()
+
+    def test_run_in_another_worktree(self):
+        """SPEC-0131:UT-04 — `--cwd`: a prova roda na worktree do código e é gravada na spec do checkout atual."""
+        code = self.tmp / "codigo"
+        git(self.root, "worktree", "add", "-q", "--detach", str(code), _BASE["fix"])
+        git(self.root, "reset", "-q", "--hard", _BASE["bad"])  # aqui não há regra nem correção
+        self.found(commit_records=False)  # e o registro sem commit não suja a pasta da prova
+        self.guard(A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE["rule"], "--cwd", str(code))
+        self.assertIn(f"lint: {_BASE['rule']} exit 1 → {_BASE['fix']} exit 0", self.row(A)["Prova"],
+                      "o HEAD da prova deveria ser o da pasta de --cwd")
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=code, check=True, capture_output=True, text=True).stdout
+        self.assertEqual(dirty, "", "a pasta de --cwd só roda a prova: nada deveria ser escrito nela")
+        self.assert_no_worktree_left(expected=2)
 
     def test_run_refuses_a_guard_that_does_not_guard(self):
-        """SPEC-0131:UT-05 — passa no --red, ou falha no HEAD: recusa e diz qual dos dois lados."""
+        """SPEC-0131:UT-05 — passa no --red, falha no HEAD, ou a regra não é a mesma nos dois: recusa e diz o motivo."""
         self.found()
-        with self.nothing_written("passa no --red"):
-            out = self.cli("guard", A, "ACH-01", *self.WITH, "--run", "lint", "--red", _BASE["fix"])
-            red = self.assert_refused(out, "comando que passa no --red", "--red", _BASE["fix"])
-        commit(self.root, f"fix(a): volta o erro\n\nRefs: {A}", {"src/a/preco.py": BAD})
-        with self.nothing_written("falha no HEAD"):
-            out = self.cli("guard", A, "ACH-01", *self.WITH, "--run", "lint", "--red", _BASE["rule"])
-            head = self.assert_refused(out, "comando que falha no HEAD", "HEAD", sha(self.root))
-        plain = [re.sub(r"\b[0-9a-f]{7,40}\b", "", m) for m in (red, head)]
-        self.assertNotEqual(*plain, "a mensagem deveria dizer qual lado falhou, não a mesma frase nos dois casos")
+        changed = {RULE_FILE: RULE + "# regra alterada\n"}
+        cases = (("passa no --red", None, "fix", ("--red", _BASE["fix"])),
+                 ("regra ausente no --red", None, "bad", ("--rule", "regra")),
+                 ("regra mudou depois do --red", changed, "rule", ("--rule", "regra")),
+                 ("falha no HEAD", {"src/a/preco.py": BAD, RULE_FILE: RULE}, "rule", ("HEAD",)))
+        messages = {}
+        for label, files, red, names in cases:
+            if files:
+                commit(self.root, f"fix(a): {label}\n\nRefs: {A}", files)
+            with self.subTest(label), self.nothing_written(label):
+                out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE[red])
+                messages[label] = re.sub(r"\b[0-9a-f]{7,40}\b", "", self.assert_refused(out, label, *names))
+        self.assertEqual(len(set(messages.values())), len(cases), f"cada recusa deveria dizer o seu motivo: {messages}")
         self.assert_no_worktree_left()
 
-    def test_run_refuses_unknown_key_or_commit(self):
-        """SPEC-0131:UT-06 — só chaves de comando do sdd-config, nunca um comando livre."""
+    def test_run_refuses_unknown_key_or_commit_and_missing_options(self):
+        """SPEC-0131:UT-06 — só chaves de comando do sdd-config (nunca um comando livre), com --red e --rule."""
         self.found()
         marker = self.tmp / "rodou"
         free = shlex.join([sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
+        both = ("--red", _BASE["rule"], "--rule", RULE_FILE)
         cases = {
-            "chave sem comando": (("--run", "security_scan", "--red", _BASE["rule"]), ("security_scan",)),
-            "comando livre": (("--run", free, "--red", _BASE["rule"]), ("--run", "chave")),
-            "commit que não existe": (("--run", "lint", "--red", "deadbeef"), ("deadbeef",)),
-            "sem --red": (("--run", "lint"), ("--red",)),
+            "chave sem comando": (("--run", "security_scan", *both), ("security_scan",)),
+            "comando livre": (("--run", free, *both), ("--run", "chave")),
+            "commit que não existe": ((*self.LINT, "--red", "deadbeef"), ("deadbeef",)),
+            "sem --red": (self.LINT, ("--red",)),
+            "sem --rule": (("--run", "lint", "--red", _BASE["rule"]), ("--rule",)),
         }
         for label, (args, names) in cases.items():
             with self.subTest(label), self.nothing_written(label):
                 self.assert_refused(self.cli("guard", A, "ACH-01", *self.WITH, *args), label, *names)
         self.assertFalse(marker.exists(), "`guard --run` não pode executar um comando que não está no sdd-config")
+
+    def test_run_refuses_uncommitted_changes(self):
+        """SPEC-0131:UT-06 — a prova aponta commits: árvore suja é recusada, e o mesmo comando passa com ela limpa."""
+        self.found()
+        args = ("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE["rule"])
+        (self.root / "src/a/preco.py").write_text(GOOD + "outro = 2\n", encoding="utf-8")
+        with self.nothing_written("árvore suja"):
+            self.assert_refused(self.cli(*args), "árvore suja", "commit", "suja")
+        git(self.root, "checkout", "-q", "--", "src/a/preco.py")
+        self.ok(*args)
 
     def test_manual_proof_is_marked(self):
         """SPEC-0131:UT-07"""
@@ -361,6 +413,23 @@ class GuardTest(FindingsTest):
         self.assertIn("api:Preco.positivo", row["Destino"], "falta o destino na linha do achado")
         self.assertIn("não compila com valor negativo", row["Prova"], "falta o texto da prova")
         self.assertIn("(manual)", row["Prova"], "a prova em texto livre deveria levar a marca (manual)")
+        self.assert_review_in(row, 180)
+
+    def test_second_guard_replaces_the_first(self):
+        """SPEC-0131:UT-07 — troca destino, prova e data, por exemplo quando a revisão venceu."""
+        self.found(commit_records=False)
+        self.finding(A, cls="sem-estoque")
+        self.guard(A, "ACH-01", "--with", "api:Preco.positivo", "--proof", "prova antiga")
+        self.edit_row(A, "ACH-01", f"| {self.row(A)['Revisar em']} |", "| 2026-01-01 |")
+        other = self.row(A, "ACH-02")
+        self.guard(A, "ACH-01", "--with", "tipo:Preco", "--proof", "prova nova")
+        row = self.row(A)
+        self.assertIn("tipo:Preco", row["Destino"], "o segundo guard deveria trocar o destino")
+        self.assertIn("prova nova", row["Prova"], "o segundo guard deveria trocar a prova")
+        for old in ("api:Preco.positivo", "prova antiga"):
+            self.assertNotIn(old, " ".join(row.values()), "o destino anterior fica no git, não na linha")
+        self.assert_review_in(row, 180)
+        self.assertEqual(self.row(A, "ACH-02"), other, "os outros achados não podem mudar")
 
     def test_guard_without_proof_is_refused(self):
         """SPEC-0131:UT-07 — destino que não é spec pede `--run` ou `--proof`."""
@@ -376,6 +445,7 @@ class GuardTest(FindingsTest):
             self.assert_refused(self.cli(*none), "--none sem --accepted-by", "--accepted-by")
         self.assertTrue(self.pending(A), "sem destino, o achado major continua pendente")
         self.ok(*none, "--accepted-by", "Fulana")
+        self.assert_review_in(self.row(A), 180)
         text = " ".join(self.row(A).values())
         for value, what in (("código removido na próxima entrega", "o motivo"), ("Fulana", "o nome de quem aceitou")):
             self.assertIn(value, text, f"a linha do achado deveria guardar {what}")
@@ -388,6 +458,7 @@ class GuardTest(FindingsTest):
             self.assert_refused(self.cli("guard", A, "ACH-01", "--with", "spec:SPEC-9999"), "spec que não existe", "SPEC-9999")
         self.guard(A, "ACH-01", "--with", f"spec:{B}")
         self.assertIn(f"spec:{B}", self.row(A)["Destino"], "falta a spec de destino na linha do achado")
+        self.assertEqual(self.row(A)["Revisar em"], "—", "destino `spec:` não tem data de revisão")
         self.assertFalse(self.pending(A), "achado que virou spec não é mais cobrado")
 
 
@@ -453,7 +524,7 @@ class PolicyTest(FindingsTest):
                 self.assertIn(f"G4 = {status}", out.stdout, f"achado minor e único com {config!r}\n{out.stderr}")
 
     def test_failed_g4_without_findings_warns(self):
-        """SPEC-0131:UT-14 — o aviso some quando o achado é registrado."""
+        """SPEC-0131:UT-14 — só em spec aberta e com política diferente de `off`; some quando o achado é registrado."""
         def warnings():
             return [line for line in lines_with(self.cli("validate", A).stdout, "WARN", A, "G4")
                     if re.search(r"achado|finding", line, re.IGNORECASE)]
@@ -461,7 +532,14 @@ class PolicyTest(FindingsTest):
         self.ok("gate", A, "G2", "--fail", "suíte vermelha")
         self.assertFalse(warnings(), "só a reprovação do G4 pede registro de achado")
         self.ok("gate", A, "G4", "--fail", "CHANGES_REQUESTED: aceita preço negativo")
-        self.assertTrue(warnings(), "G4 reprovado sem nenhum achado registrado: o validate deveria avisar")
+        for status, config, expected in (("approved", "policy: fail", True), ("implemented", "policy: fail", False),
+                                         ("in-progress", "policy: off", False), ("in-progress", "", True),
+                                         ("in-progress", "policy: fail", True)):
+            with self.subTest(f"{status}, {config or 'sem a chave'}"):
+                self.set_line(A, r"^status: .*$", f"status: {status}")
+                self.configure(config)
+                self.assertEqual(bool(warnings()), expected, "G4 reprovado sem nenhum achado: o validate deveria "
+                                 + ("avisar" if expected else "ficar em silêncio"))
         self.finding(A, severity="minor")
         self.assertFalse(warnings(), "com o achado registrado, o aviso não faz mais sentido")
 
@@ -496,62 +574,60 @@ class PolicyTest(FindingsTest):
                                 f"{config}: falta um ERROR que cite {key}; erros: {errors}")
 
     def test_valid_config_is_accepted(self):
-        """SPEC-0131:UT-16 — os valores do contrato, com 0 em `review_days`, são válidos (passa antes da mudança)."""
+        """SPEC-0131:UT-16 — os valores do contrato, com 0 nos dois números, são válidos (passa antes da mudança)."""
         for policy in ("off", "warn", "fail"):
             with self.subTest(policy):
-                self.configure(f"policy: {policy}\nseverities: [blocker]\nrepeat_threshold: 2\nreview_days: 0")
+                self.configure(f"policy: {policy}\nseverities: [blocker]\nrepeat_threshold: 0\nreview_days: 0")
                 out = self.cli("validate")
                 self.assertEqual(out.returncode, 0, f"configuração válida reprovada\n{out.stdout}{out.stderr}")
 
 
-def leaves(node):
-    """Chaves e valores de um JSON, em qualquer estrutura."""
-    if isinstance(node, dict):
-        for key, value in node.items():
-            yield key
-            yield from leaves(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from leaves(value)
-    else:
-        yield node
-
-
 class GuardrailsTest(FindingsTest):
+    def as_json(self, *args):
+        data = json.loads(self.ok("guardrails", *args, "--json").stdout)
+        return {c["class"]: c for c in data["classes"]}
+
     def test_lists_classes_destinations_and_overdue_reviews(self):
         """SPEC-0131:UT-13 — três specs: uma classe em todas, outra vencida e outra em dia."""
         self.finding(A)
         self.guard(A, "ACH-01", "--with", f"spec:{B}")
         self.finding(B, severity="minor")
         self.finding(C, severity="minor")
+        review = {}
         for sid, cls, ref in ((A, "cupom-vencido", "teste:tests/cupom.py"), (B, "sem-estoque", "tipo:Estoque")):
             self.finding(sid, cls=cls, origin="production")
-            ach = self.rows(sid)[-1]["ID"]
-            self.guard(sid, ach, "--with", ref, "--proof", "falhou antes")
-            date = self.row(sid, ach)["Revisar em"]
-            self.assertRegex(date, DATE_RE, "a proteção deveria ganhar uma data de revisão")
-            if cls == "cupom-vencido":
-                self.edit_row(sid, ach, f"| {date} |", "| 2026-01-01 |")
+            self.guard(sid, "ACH-02", "--with", ref, "--proof", "falhou antes")
+            review[cls] = self.row(sid, "ACH-02")["Revisar em"]
+        self.edit_row(A, "ACH-02", f"| {review['cupom-vencido']} |", "| 2026-01-01 |")
 
         with self.nothing_written("guardrails só lê"):
-            text, due = self.ok("guardrails").stdout, self.cli("guardrails", "--due").stdout
-            data = json.loads(self.ok("guardrails", "--json").stdout)
-            due_data = json.loads(self.cli("guardrails", "--due", "--json").stdout)
+            text, due = self.ok("guardrails").stdout, self.ok("guardrails", "--due").stdout
+            data, due_data = self.as_json(), self.as_json("--due")
 
-        classes, refs = (CLASS, "cupom-vencido", "sem-estoque"), (f"spec:{B}", "teste:tests/cupom.py", "tipo:Estoque")
-        values = list(leaves(data))
-        as_text = "\n".join(str(v) for v in values)
-        for name in classes + refs:
+        for name in (CLASS, "cupom-vencido", "sem-estoque", f"spec:{B}", "teste:tests/cupom.py", "tipo:Estoque"):
             self.assertIn(name, text, "`guardrails` deveria listar todas as classes e os destinos")
-            self.assertIn(name, as_text, "`guardrails --json` deveria trazer as mesmas classes e destinos")
-        self.assertTrue([line for line in lines_with(text, CLASS) if re.search(r"(?<![\w-])3(?![\w-])", line)],
+        self.assertTrue([line for line in lines_with(text, CLASS) if has_count(line, 3)],
                         f"`guardrails` deveria mostrar que {CLASS} apareceu 3 vezes\n{text}")
-        self.assertIn(3, [v for v in values if type(v) is int], "`guardrails --json` deveria trazer a contagem da classe")
+        self.assertEqual({name: c["count"] for name, c in data.items()}, {CLASS: 3, "cupom-vencido": 1, "sem-estoque": 1})
+        found = {(f["spec"], f["id"]): (f["severity"], f["guard"] or None, f["due"])
+                 for c in data.values() for f in c["findings"]}
+        self.assertEqual(found, {(A, "ACH-01"): ("major", f"spec:{B}", False), (B, "ACH-01"): ("minor", None, False),
+                                 (C, "ACH-01"): ("minor", None, False),
+                                 (A, "ACH-02"): ("major", "teste:tests/cupom.py", True),
+                                 (B, "ACH-02"): ("major", "tipo:Estoque", False)}, "achados do --json fora do contrato")
+        dates = {name: data[name]["findings"][0]["review_at"] for name in ("cupom-vencido", "sem-estoque")}
+        self.assertEqual(dates, {"cupom-vencido": "2026-01-01", "sem-estoque": review["sem-estoque"]})
 
-        for label, output in (("--due", due), ("--due --json", "\n".join(str(v) for v in leaves(due_data)))):
-            self.assertIn("cupom-vencido", output, f"{label}: falta a proteção com a revisão vencida")
-            for name in (CLASS, "sem-estoque"):
-                self.assertNotIn(name, output, f"{label}: {name} não tem revisão vencida")
+        self.assertIn("cupom-vencido", due, "--due: falta a proteção com a revisão vencida")
+        for name in (CLASS, "sem-estoque"):
+            self.assertNotIn(name, due, f"--due: {name} não tem revisão vencida")
+        self.assertEqual({name: [f["id"] for f in c["findings"]] for name, c in due_data.items()},
+                         {"cupom-vencido": ["ACH-02"]}, "--due --json: só as revisões vencidas")
+
+    def test_project_without_findings(self):
+        """SPEC-0131:UT-13 — sem achados, a lista sai vazia e com 0."""
+        self.ok("guardrails")
+        self.assertEqual(json.loads(self.ok("guardrails", "--json").stdout), {"classes": []})
 
 
 class FullFlowTest(FindingsTest):
@@ -566,12 +642,14 @@ class FullFlowTest(FindingsTest):
         self.assertIn("ACH-01", out.stdout, "o G4 deveria citar o achado pendente")
 
         self.save_records()
-        commit(self.root, f"test(a): regra do preço negativo\n\nRefs: {A}", {"tests/regra.py": RULE})
+        commit(self.root, f"test(a): regra do preço negativo\n\nRefs: {A}", {RULE_FILE: RULE})
         rule = sha(self.root)
         commit(self.root, f"fix(a): preço positivo\n\nRefs: {A}", {"src/a/preco.py": GOOD})
         head = sha(self.root)
-        self.guard(A, "ACH-01", "--with", "lint:preco-nao-negativo", "--run", "lint", "--red", rule)
-        self.assertIn(f"lint: {rule} exit 1 → {head} exit 0", self.row(A)["Prova"], "falta a prova gerada pela ferramenta")
+        self.guard(A, "ACH-01", "--with", "lint:preco-nao-negativo", "--run", "lint", "--red", rule,
+                   "--rule", RULE_FILE)
+        self.assertIn(f"lint: {rule} exit 1 → {head} exit 0 (regra: {RULE_FILE})", self.row(A)["Prova"],
+                      "falta a prova gerada pela ferramenta")
         self.assert_no_worktree_left()
 
         self.save_records()
