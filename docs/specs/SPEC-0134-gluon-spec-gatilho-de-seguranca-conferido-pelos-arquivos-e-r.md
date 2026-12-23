@@ -159,8 +159,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
-- [x] Validar: lint, suíte e arquitetura (G2/G3)
-- [x] Review independente (G4)
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -194,7 +194,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-05 | 2026-12-23T15:34:30Z | review | minor | spec-aberta-afetada | dc56fd6: SPEC-0119 e SPEC-0120 tocam o neutrino-vault e não declaram integracao | spec:SPEC-0119 | — | — |
 | ACH-06 | 2026-12-23T15:34:30Z | review | minor | caminho-que-nunca-casa | dc56fd6: padrão escrito errado em paths nunca casa e ninguém avisa | spec:SPEC-0140 | — | — |
 | ACH-07 | 2026-12-23T15:34:30Z | review | minor | commit-fora-da-conta | dc56fd6: arquivo sensível alterado em commit de merge, sem Refs ou de spec não citada não é comparado com paths | spec:SPEC-0140 | — | — |
-| ACH-08 | 2026-12-23T15:34:30Z | review | minor | maiusculas-no-caminho | dc56fd6: paths diferencia maiúsculas e o guia não diz | spec:SPEC-0140 | — | — |
+| ACH-08 | 2026-12-23T15:34:30Z | review | minor | maiusculas-no-caminho | dc56fd6: paths diferencia maiúsculas e o guia não diz |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
