@@ -60,7 +60,7 @@ Refs: SPEC-0042
 5. Dispatch the **Reviewer** → record G4 with `gate SPEC-X G4 --run --cwd <worktree> --by "<reviewer>: <verdict>"`. `CHANGES_REQUESTED` → record each finding with `finding` (the Reviewer suggests the class; the Architect confirms it against `guardrails` and records) → Implementer receives the findings verbatim, with the protection to create for those that ask for a destination (rule commit first, then the fix) → record it with `guard` → Reviewer again. See `references/guardrails.md`.
 6. When every spec of the wave has G4 = PASS → dispatch the **Integrator** → G5 (with the `security.scans` layers; tell the person which ones the evidence shows as not configured) → ask H2 (human).
 7. Dispatch **Release** for staging → G6 (staging). Production only after the user confirms that release in chat, and never with the `dynamic` scan failing → G6 (production), recorded with `--env production` and the staging result in `--evidence` (`references/gates.md`, G6).
-8. G7 for the specs being closed (Relatório de Entrega, docs, changelog) → `index`.
+8. G7 for the specs being closed (Relatório de Entrega, docs, changelog) → `index`. With `index_policy: release`, changelog and index wait for the version PR (`release`).
 9. Back to step 1 until `next` is empty and nothing is running.
 
 Specs of the same batch are independent by construction: no `depends_on` between them and no overlapping `touches`. A spec that finishes early does not start the next wave — waves integrate together, then `next` is recomputed.
@@ -188,7 +188,7 @@ Never deploy outside the pipeline. If smoke/E2E fail or metrics degrade: execute
 Report only: STATUS (DEPLOYED | ROLLED_BACK | FAIL); pipeline run; version deployed; smoke/E2E results; application scan result (staging); metrics observed; flag state.
 ```
 
-After G6, the Architect does G7: fills the Relatório de Entrega from the gate evidence (Verificação with one row per test ID), checks the Definition of Done, updates `root_docs` and `changelog` (`spec_graph.py report SPEC-X` as the base), `set <ids> status=implemented`, `validate`, `index`.
+After G6, the Architect does G7: fills the Relatório de Entrega from the gate evidence (Verificação with one row per test ID), checks the Definition of Done, updates `root_docs` and `changelog` (`spec_graph.py report SPEC-X` as the base; with `index_policy: release` the changelog is left to the version PR), `set <ids> status=implemented`, `validate`, `index`.
 
 ## Solo mode (no subagents)
 
