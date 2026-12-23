@@ -10,7 +10,7 @@ consulted: []
 informed: []
 supersedes:
 superseded_by:
-enforced_by: "skills/gluon-spec/tests/test_architecture.py (SPEC-0130:UT-06)"
+enforced_by: "skills/gluon-spec/tests/test_architecture.py (SPEC-0130:UT-04)"
 ---
 
 # ADR-0029 — Autonomia por mandato em arquivo, com núcleo agnóstico e adaptadores opcionais
@@ -47,7 +47,7 @@ A pessoa quer sair e deixar o trabalho andando. Como autorizar isso sem que o ag
 - **Ruim**, porque num agente sem hook a continuação depende de ele seguir a skill ou de um laço externo.
 
 ### Confirmação (G3)
-Teste de arquitetura da SPEC-0130 (UT-06): o núcleo não cita os adaptadores. As regras do mandato são testadas na SPEC-0127.
+Teste de arquitetura da SPEC-0130 (UT-04): o núcleo não cita os adaptadores. As regras do mandato são testadas na SPEC-0127.
 
 ## Prós e Contras das Opções
 | Critério (peso) | A — mandato em arquivo | B — com H1 provisório | C — recurso do agente |
@@ -58,4 +58,4 @@ Teste de arquitetura da SPEC-0130 (UT-06): o núcleo não cita os adaptadores. A
 | Não parar por falta de H1 (2) | em parte | sim | em parte |
 
 ## Mais Informações
-Decisão discutida com o thomas em 2026-12-23. Fontes externas: não verificado; o formato do hook de parada do Claude Code será conferido na documentação antes do G0 da SPEC-0130.
+Decisão discutida com o thomas em 2026-12-23. O formato do hook de parada foi conferido na [documentação do Claude Code](https://code.claude.com/docs/en/hooks) em 2026-12-23 (SPEC-0130).

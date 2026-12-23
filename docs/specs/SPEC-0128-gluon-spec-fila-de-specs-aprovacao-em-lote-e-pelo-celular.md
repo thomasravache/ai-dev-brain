@@ -81,6 +81,8 @@ sdd-config.yml
   approvers: [thomas=github:<login>]
 validate: contrato diferente do approved_contract, sem linha nova aprovada em Emendas → ERRO
   spec sem approved_contract (anterior a esta versão) → nada muda
+mandate next, sem spec aprovada pronta: "kind": "check_approvals" (há spec esperando H1) ou "write_spec" (não há);
+  em "write_spec" o agente escreve até o G0 e para: nunca aprova
 Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 ```
 
@@ -140,7 +142,7 @@ Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] O agente usa a sua conta do GitHub, então o comentário não prova sozinho que foi você. Aceita com o link registrado, ou prefere uma conta separada para o agente? Recomendado: aceitar agora, porque o chat tem a mesma confiança, e avaliar a conta separada depois (thomas)
+- [x] O agente usa a conta do GitHub da pessoa, então o comentário não prova sozinho quem escreveu. Aceita com o link registrado? — Sim, por agora; avaliar uma conta separada depois (thomas, 2026-12-23)
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.

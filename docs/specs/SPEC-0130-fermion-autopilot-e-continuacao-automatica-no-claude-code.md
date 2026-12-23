@@ -1,60 +1,62 @@
 ---
 id: SPEC-0130
-title: "fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code)"
+title: "fermion: autopilot e continuação automática no Claude Code"
 tier: full
 type: feature
 user_facing: false
 status: proposed
 created: 2026-12-23
 parent: SPEC-0124
-depends_on: [SPEC-0127]
+depends_on: [SPEC-0137]
 consumes_contract: [SPEC-0127@1]
 contract_version: 1
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
-touches: [skills/gluon-spec/scripts/**, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, hooks/**, commands/**, tests/plugin/**, README.md, .claude-plugin/plugin.json]
+touches: [skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, hooks/**, commands/**, tests/plugin/**, README.md, .claude-plugin/plugin.json]
 adrs: [ADR-0029]
 external: []
-size: M
+size: S
 approved_by:
 approved_at:
 ---
 
-# SPEC-0130 — fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code)
+# SPEC-0130 — fermion: autopilot e continuação automática no Claude Code
 
 <!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
 
 ## 1. Visão Geral
-Confortos opcionais em volta do mandato: manter o computador ligado até o prazo, respeitar a memória livre e, no Claude Code, o comando `/fermion:autopilot` e a continuação automática.
+No Claude Code, o comando `/fermion:autopilot` cria o mandato, confere a máquina e começa. Um hook de parada mantém o trabalho andando enquanto o mandato está ativo.
 
 ## 2. Motivação & Escopo
-**Motivação:** o núcleo funciona em qualquer agente, mas depende de o agente lembrar de perguntar o próximo passo e de a máquina não dormir nem ficar sem memória.
+**Motivação:** o núcleo funciona em qualquer agente, mas depende de o agente lembrar de perguntar o próximo passo.
 
 **Objetivos (dentro do escopo):**
-- `keep_awake.py`: uma interface, um adaptador por sistema (Linux, macOS e Windows), encerrado no prazo ou com o fim do mandato.
-- Chave `min_free_memory_mb`: com pouca memória, `mandate next` pede para não abrir outro agente.
-- Claude Code: `/fermion:autopilot` (cria o mandato e faz a checagem de saída) e hook de parada que consulta o `mandate next`.
-- Guia para agentes sem hook: laço de shell que chama o agente de novo enquanto a resposta for `continue`.
+- Comando `/fermion:autopilot`: mostra o mandato, espera o "sim" e faz a checagem de saída.
+- Hook de parada que consulta o `mandate next`.
+- Guia `references/autonomy.md` para outros agentes, com o `supervise` ou um laço de shell.
 
 **Não-objetivos (fora do escopo):**
-- Impedir desligamento por bateria ou pela pessoa.
 - Mudar permissões ou configurações do agente.
 - Agendar mandatos.
+- Adaptador de hook para outros agentes: o guia cobre, e cada um pode virar spec própria.
 
 ## 3. Dependências
-- **Implementações necessárias:** SPEC-0127 — tudo aqui consome `mandate next`.
+- **Implementações necessárias:** SPEC-0137 (conferência e retomada); por ela, a SPEC-0127.
 - **Contratos consumidos:** [SPEC-0127@1]
 - **Pré-requisitos externos:** N/A
 
 ## 4. Decisão Arquitetural
 **Contexto:** o plugin já tem o hook de início de sessão (SPEC-0058), que nunca falha a sessão, e o comando `/fermion:deliver`.
 
-**Decisão:** cada adaptador é um arquivo à parte, chamado só se existir; o `spec_graph.py` não cita nenhum.
+**Decisão:** hook e comando ficam na pasta do plugin; o `spec_graph.py` não cita nenhum.
 
-**Justificativa:** cumpre o princípio 1: sem adaptador, o modo continua funcionando.
+**Justificativa:** cumpre o princípio 1: sem adaptador, o modo continua funcionando. O formato do hook foi conferido na [documentação do Claude Code](https://code.claude.com/docs/en/hooks) em 2026-12-23:
+- `{"decision": "block", "reason": "..."}` faz o agente continuar, e o texto chega a ele.
+- Depois de 8 continuações seguidas sem uso de ferramenta, o Claude Code encerra o turno mesmo assim. É uma proteção a mais contra laço sem fim, e não vamos mudá-la.
+- O hook não dispara quando a pessoa interrompe nem em erro da API. Nesse segundo caso quem retoma é a pessoa ou o `supervise`.
 
-**Desvio do padrão existente:** um segundo script na pasta da gluon-spec, fora da regra de arquivo único do ADR-0001; o ADR-0029 cobre.
+**Desvio do padrão existente:** Nenhum
 
-**Alternativas descartadas:** pôr tudo no `spec_graph.py` (prende o núcleo a sistemas operacionais); só documentar o comando de cada sistema (a pessoa esquece de desligar).
+**Alternativas descartadas:** só documentar (o agente para no fim do turno); usar um recurso nativo do Claude Code como base (preso a uma ferramenta).
 
 **ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0029.
 
@@ -62,23 +64,22 @@ Confortos opcionais em volta do mandato: manter o computador ligado até o prazo
 - **Desempenho e escala:** o hook de parada responde em até 5 s.
 - **Segurança:** o hook só lê o mandato e nunca libera permissão; sem mandato ativo, não interfere.
 - **Privacidade e dados pessoais:** N/A — não lê dados.
-- **Disponibilidade e resiliência:** hook ou adaptador que falha não derruba a sessão: avisa e deixa parar.
+- **Disponibilidade e resiliência:** hook que falha não derruba a sessão: deixa parar.
 - **Acessibilidade (UI):** N/A — sem interface gráfica.
 - **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
 
 ## 6. Artefato A — Contrato
-**Interface:** `keep_awake.py | hooks/stop.py | /fermion:autopilot`
+**Interface:** `hooks/stop.py | /fermion:autopilot`
 
 ```text
-keep_awake.py --until <ISO> [--mandate MAND-NNNN]
-  Linux: systemd-inhibit | macOS: caffeinate | Windows: SetThreadExecutionState
-  exit 0 terminou no prazo ou com o mandato | exit 4 sistema sem adaptador (mensagem, o trabalho segue)
-sdd-config.yml: min_free_memory_mb: 0      # 0 = não checar
-mandate next: memória abaixo do mínimo → "parallel": 1; sem como medir → usa max_parallel
-hooks/stop.py: mandate next = continue → pede para seguir com a spec e o passo; stop, erro ou sem mandato → deixa parar
+hooks/stop.py (evento Stop, só na sessão principal; timeout de 5 s no hooks.json)
+  mandate next = continue → {"decision": "block", "reason": "<texto de step, com spec e motivo>"}, exit 0
+  stop, erro, subagente ou sem mandato → sem saída, exit 0: deixa parar
 /fermion:autopilot "<objetivo>" até <hora>
-  1. mostra escopo, prazo e limites e espera o "sim"   2. checa permissões, conta do git, memória e energia
-  3. mandate start   4. keep_awake   5. segue o mandate next
+  1. mostra escopo, prazo e limites e espera o "sim"
+  2. checagem de saída: permissões que vão pedir resposta, conta do git, árvore limpa e machine.py check
+     (memória, swap, disco, energia); mostra o que pode parar o trabalho e como resolver
+  3. mandate start   4. machine.py keep-awake   5. segue o mandate next
 ```
 
 **Design:** N/A — sem interface
@@ -88,12 +89,11 @@ hooks/stop.py: mandate next = continue → pede para seguir com a spec e o passo
 ### 6.1 Mapa de Comportamentos
 | Cenário | Condição / Entrada | Resultado esperado | Testes |
 |---|---|---|---|
-| Manter ligado | sistema com adaptador | comando certo por sistema, encerrado no prazo | UT-01, IT-01 |
-| Sem adaptador | sistema desconhecido | exit 4 com mensagem | UT-02 |
-| Memória | abaixo do mínimo | `parallel: 1` | UT-03 |
-| Hook continua | `mandate next` = continue | pede para seguir com a spec e o passo | UT-04, IT-02 |
-| Hook deixa parar | stop, erro, sem mandato ou sem o projeto | não interfere | UT-05, IT-02 |
-| Núcleo agnóstico | `spec_graph.py` | não cita ferramenta de agente nem de sistema dos adaptadores | UT-06 |
+| Hook continua | `mandate next` = continue | pede para seguir com a spec e o passo | UT-01, IT-01, CT-01 |
+| Hook espera | `kind: wait` | repassa o motivo e o tempo | UT-02 |
+| Hook deixa parar | stop, erro, subagente, sem mandato ou sem o projeto | não interfere | UT-03, IT-01 |
+| Núcleo agnóstico | `spec_graph.py` | não cita ferramenta de agente nem de sistema dos adaptadores | UT-04 |
+| Comando e guia | `commands/autopilot.md` e `references/autonomy.md` | têm a confirmação antes do `start`, os itens da checagem e o caminho sem hook | UT-05 |
 
 ## 7. Artefato B — Plano de Testes (TDD)
 
@@ -101,19 +101,17 @@ hooks/stop.py: mandate next = continue → pede para seguir com a spec e o passo
 - N/A — a suíte atual da área já fixa o comportamento e continua verde.
 
 ### 7.2 Testes Unitários
-- **UT-01** — O comando montado para cada um dos três sistemas é o esperado.
-- **UT-02** — Sistema desconhecido sai com 4.
-- **UT-03** — Pouca memória reduz o paralelismo; sem medição, não muda.
-- **UT-04** — Com `continue`, a saída do hook traz a spec e o passo.
-- **UT-05** — Nos demais casos, a saída é vazia e o exit é 0.
-- **UT-06** — Teste de arquitetura: o núcleo não cita os adaptadores.
+- **UT-01** — Com `continue`, a saída do hook traz a spec e o passo.
+- **UT-02** — Com `kind: wait`, a saída traz o motivo e o tempo de espera.
+- **UT-03** — Nos demais casos, a saída é vazia e o exit é 0.
+- **UT-04** — Teste de arquitetura: o núcleo não cita os adaptadores.
+- **UT-05** — O comando pede confirmação antes do `mandate start` e lista os itens da checagem; o guia cobre agente sem hook.
 
 ### 7.3 Testes de Integração
-- **IT-01** — No Linux, `keep_awake.py` com prazo curto inicia e encerra o processo do sistema (comando falso no PATH).
-- **IT-02** — O hook real, com um projeto temporário, continua com mandato ativo e para depois do `stop`.
+- **IT-01** — O hook real, com um projeto temporário, continua com mandato ativo e para depois do `stop`.
 
 ### 7.4 Testes de Contrato
-- **CT-01** — A saída de `mandate next --json` lida pelo hook segue o contrato da SPEC-0127 (chaves `action`, `spec`, `step`, `reason` e exits 0 e 3).
+- **CT-01** — A saída de `mandate next --json` lida pelo hook segue o contrato da SPEC-0127 (chaves `action`, `kind`, `spec`, `step`, `reason` e exits 0 e 3).
 
 ### 7.5 Testes E2E
 - N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
@@ -134,8 +132,7 @@ hooks/stop.py: mandate next = continue → pede para seguir com a spec e o passo
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] Conferir na documentação do Claude Code o formato e os limites do hook de parada antes do G0 (Architect)
-- [ ] Divide em duas specs, uma para a máquina e outra para o Claude Code? Recomendado: sim, se o guia de laço e o hook passarem de 15 arquivos (Architect)
+Nenhuma
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.

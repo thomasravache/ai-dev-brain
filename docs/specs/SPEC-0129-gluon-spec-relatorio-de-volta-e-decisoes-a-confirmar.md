@@ -70,13 +70,15 @@ Na volta, a pessoa lê um relatório curto: o que ficou pronto, o que travou, o 
 ```text
 mandate decide --spec SPEC-X --question "..." --choice "..." --why "..." --undo "..."    → DEC-NN
   exit 2: sem --undo (use impede --type decisão), sem mandato ativo, spec fora do escopo
-mandate confirm DEC-NN --by <nome>  |  mandate revert DEC-NN --by <nome> --reason "..."
+mandate confirm DEC-NN --by <nome> [--via "<link>"]  |  mandate revert DEC-NN --by <nome> --reason "..."
 mandate report [MAND-NNNN]
   1. Precisa de você: specs esperando H1, decisões a confirmar, impedimentos
   2. Pronto: specs fechadas ou com G5, com o PR
   3. Andamento e o que foi pulado, com o motivo
   4. Tempo parado por falta de H1
 pr (corpo): lista as decisões da spec ainda não confirmadas
+merge feito pelo agente (mandato com `--allow merge`): `mandate next` não manda fazer o merge de spec com decisão pendente
+merge feito pela pessoa: confirma as decisões listadas no PR; o agente registra com `confirm --by <nome> --via "<link do PR>"`
 ```
 
 **Design:** N/A — sem interface
@@ -91,6 +93,7 @@ pr (corpo): lista as decisões da spec ainda não confirmadas
 | Confirmar ou reverter | DEC existente | estado, quem e quando | UT-03 |
 | Relatório | mandato com pronto, travado e pendente | quatro blocos, o que precisa da pessoa primeiro | UT-04, IT-01 |
 | PR | decisão não confirmada | aparece no corpo do PR | UT-05 |
+| Merge pelo agente | mandato com `merge` e decisão pendente | `mandate next` não manda fazer o merge e diz a decisão; confirmada, manda | UT-06 |
 
 ## 7. Artefato B — Plano de Testes (TDD)
 
@@ -103,6 +106,7 @@ pr (corpo): lista as decisões da spec ainda não confirmadas
 - **UT-03** — `confirm` e `revert` registram quem e quando.
 - **UT-04** — O relatório traz os blocos na ordem, e bloco vazio diz "nada".
 - **UT-05** — O corpo do `pr` lista as decisões pendentes da spec.
+- **UT-06** — Com decisão pendente, `mandate next` não devolve o merge; depois do `confirm`, devolve.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Mandato completo num repositório temporário: duas specs, uma decisão, um impedimento, e o relatório mostra os três.
@@ -129,7 +133,7 @@ pr (corpo): lista as decisões da spec ainda não confirmadas
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] Decisão ainda não confirmada bloqueia o merge? Recomendado: sim quando quem faz o merge é o agente; quando é você, aparece no PR e o seu merge confirma (thomas)
+- [x] Decisão ainda não confirmada bloqueia o merge? — Sim quando quem faz o merge é o agente; quando é a pessoa, aparece no PR e o merge dela confirma (thomas, 2026-12-23)
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.

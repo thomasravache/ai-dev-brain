@@ -76,9 +76,10 @@ mandate start --by <nome> --until <ISO 8601 com fuso> --objective "<palavras da 
   grava docs/mandates/MAND-NNNN.md (id, granted_by, granted_at, until, scope, rule, allow, status)
   exit 2: sem --by, prazo passado ou acima de 24 h, spec inexistente, outro mandato ativo
 mandate next [--json]
-  {"action": "continue", "mandate": "MAND-0001", "spec": "SPEC-0126", "step": "<próximo passo do status>"}   exit 0
+  {"action": "continue", "kind": "spec", "mandate": "MAND-0001", "spec": "SPEC-0126", "step": "<próximo passo do status>"}   exit 0
   {"action": "stop", "reason": "expired | no_work | stopped | none", "detail": "..."}                          exit 3
   "skipped": [{"spec": "SPEC-0125", "why": "IMP-01 aberto"}]   nas duas respostas
+  `kind` pode ganhar valores novos; quem consome segue o texto de `step`, sem depender do `kind`
 mandate status    mandato ativo, tempo restante, limites
 mandate stop --by <nome>    encerra e grava o horário
 Escopo com um épico inclui as filhas.
@@ -117,7 +118,7 @@ Escopo com um épico inclui as filhas.
 - **IT-01** — Ciclo completo num repositório temporário: `start`, `next`, impedimento numa spec, `next` devolve outra, prazo vence, `next` para.
 
 ### 7.4 Testes de Contrato
-- **CT-01** — A saída de `mandate next --json` tem as chaves e os códigos de saída do contrato (`action`, `mandate`, `spec`, `step`, `reason`, `skipped`; exits 0 e 3), que a SPEC-0130 consome.
+- **CT-01** — A saída de `mandate next --json` tem as chaves e os códigos de saída do contrato (`action`, `kind`, `mandate`, `spec`, `step`, `reason`, `skipped`; exits 0 e 3), que a SPEC-0130 consome.
 
 ### 7.5 Testes E2E
 - N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
@@ -138,8 +139,8 @@ Escopo com um épico inclui as filhas.
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] Prazo máximo de 24 h por mandato? Recomendado: sim; para viagem longa, um novo mandato por dia pelo celular (thomas)
-- [ ] O mandato fica versionado no repositório, visível para o time? Recomendado: sim, porque é a prova da autorização; no modo privado fica no `spec_root` (thomas)
+- [x] Prazo máximo de 24 h por mandato? — Sim; em viagem longa, um novo mandato por dia pelo celular (thomas, 2026-12-23)
+- [x] O mandato fica versionado no repositório, visível para o time? — Sim, é a prova da autorização; no modo privado fica no `spec_root` (thomas, 2026-12-23)
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
