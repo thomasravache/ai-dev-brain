@@ -4,7 +4,7 @@ title: "gluon-spec: só os testes afetados até o G5"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -167,8 +167,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega, com o tempo do G2 antes e depois (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega, com o tempo do G2 antes e depois (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -182,7 +182,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — b74cdf2 | 2026-12-23 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-23 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-23 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — eaaa637 | 2026-12-23 |
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
@@ -243,7 +243,7 @@ O "antes" são os gates G5 e G2 desta spec, com outras tarefas na máquina. O "d
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -254,7 +254,7 @@ O "antes" são os gates G5 e G2 desta spec, com outras tarefas na máquina. O "d
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` 2026.12.9 depois do merge. G5 PASS em b74cdf2.
+Sem deploy: chega pelo plugin `fermion` 2026.12.9 depois do merge. G5 PASS em b74cdf2; CI verde no PR #101 em b940cd1 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51317108198 e 51317108182).
 
 ### Pendências
 - PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório passam a usar a seleção.
