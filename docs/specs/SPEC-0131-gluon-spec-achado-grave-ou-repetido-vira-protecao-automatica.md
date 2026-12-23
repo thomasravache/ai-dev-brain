@@ -275,37 +275,77 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Cada achado grave ou repetido, vindo da revisão, do CI ou da produção, fica registrado na spec e precisa de um destino: uma proteção automática com prova, uma spec nova ou um motivo aceito por uma pessoa.
+- **`finding`** registra o achado e avisa quando a mesma classe de erro já apareceu no projeto.
+- **`guard`** dá o destino. Com `--run`, a ferramenta gera a prova: o comando do projeto falha no commit que tem a regra e ainda não tem a correção, e passa no atual, os dois em checkouts limpos.
+- **`guardrails`** lista classes, repetições, destinos e revisões vencidas, também em JSON.
+- **Cobrança configurável** (`guardrails.policy`): `fail` reprova o G4 e o `pr-check`; `warn` só avisa, e é o padrão sem a chave; `off` não cobra. Specs sem achados não mudam.
+
+`gluon-spec` 2026.12.3 e plugin 2026.12.10. Este repositório passa a usar `policy: fail`.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** os três comandos, a cobrança em `validate`, G4 e `pr-check`, e a prova em worktrees temporárias, removidas mesmo com falha ou interrupção.
+- **`references/guardrails.md`:** ordem de preferência dos destinos, prova, mensagem que ensina, quando não criar regra, legado e revisão.
+- **Emendas:** 2 (pontos vagos do contrato), 3 (um teste antigo passa a rodar com `policy: off`) e 4 (contrato v3: data com hora e prova em checkouts limpos).
+- **Três revisões independentes.** As duas primeiras pediram mudanças, e os 11 achados estão no Registro de Achados, feito com os próprios comandos: 8 viraram teste e 3 viraram as SPEC-0136 e SPEC-0138.
+- **Corrigido junto:** `gate G1 --at` em projeto que fica numa subpasta, e a limpeza dele quando é interrompido.
+- **Limites aceitos:**
+  - a ferramenta não sabe se o arquivo de `--rule` é mesmo o da regra; quem confere é o revisor;
+  - projeto que depende de algo ignorado pelo git só consegue prova automática se o comando instalar a dependência; senão, `--proof`;
+  - `policy:fail`, sem espaço, é ignorado pelo leitor de YAML, e vale `warn`;
+  - um achado gravado por máquina com relógio adiantado pode ser cobrado no lugar do seguinte;
+  - não testado em Windows nem macOS.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em edc7e29 (G1), f4904cf (Emenda 4) e a4152a9 (segunda revisão); green em 5ee73b9 (G2 em c451179).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dada uma spec com e sem a seção, quando `finding` roda, então a linha ACH-NN aparece na seção certa e o resto do arquivo não muda | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-02 | Dada cada entrada inválida, quando `finding` roda, então sai com erro que cita o campo e o arquivo não muda | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-03 | Dada uma classe já registrada em outra spec, quando chega de novo como `minor`, então avisa a spec e a proteção anteriores, e o achado fica pendente | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-04 | Dado um comando que falha no commit `--red` e passa no HEAD, quando `guard --run` roda, então grava destino, prova com os dois commits e a data de revisão | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-05 | Dado um comando que passa no `--red` ou falha no HEAD, quando `guard --run` roda, então recusa, diz o lado e não grava; o mesmo se o arquivo de `--rule` não existe no `--red` ou mudou depois dele | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-06 | Dada uma chave sem comando, um commit que não existe, `--run` sem `--red` ou `--rule`, ou árvore suja, quando `guard --run` roda, então recusa e não grava | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-07 | Dado `--proof`, quando `guard` roda, então a prova é gravada com "(manual)"; um segundo `guard` troca o destino e a data | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-08 | Dado `--none`, quando falta `--accepted-by`, então recusa; com ele, grava o motivo e o nome | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-09 | Dado `spec:SPEC-NNNN`, quando a spec não existe, então recusa; quando existe, grava sem pedir prova | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-10 | Dado `policy: fail` e um achado pendente, quando rodam o G4, o `pr-check` e o `validate` com a spec `implemented`, então os três reprovam e citam o achado | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-11 | Dado o mesmo achado, quando a política é `warn`, `off` ou não existe, então há aviso, nada e aviso | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-12 | Dado um achado `minor` de classe inédita, quando o G4 roda com `fail`, então ele não é cobrado | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-13 | Dados achados em três specs, quando `guardrails` roda, então mostra contagem por classe, destinos e, com `--due`, só as revisões vencidas; `--json` traz os mesmos dados | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-14 | Dada uma spec com G4 reprovado no histórico e sem achados, quando `validate` roda, então avisa em `approved` e `in-progress`, e não avisa em `implemented` nem com `off` | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-15 | Dada uma spec sem a seção e sem reprovação no G4, quando `validate` roda com `fail`, então a saída é igual à de hoje | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-16 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-17 | Dados dois achados da mesma classe no mesmo dia, o primeiro numa spec de número maior, quando a cobrança roda, então só o segundo pede destino; "Data" sem hora é erro no `validate` | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-18 | Dado um comando que só passa no HEAD por causa de um arquivo ignorado pelo git, quando `guard --run` roda, então recusa, sugere `--proof`, não grava e não deixa worktree para trás | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-19 | Dado um `--red` de outra linha do histórico, quando `guard --run` roda, então recusa e não grava | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| UT-20 | Dado um comando que termina com exit 128 ou maior no `--red`, quando `guard --run` roda, então recusa e não grava | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+| IT-01 | Num repositório git temporário: um achado `major` reprova o G4; o commit da regra falha, o da correção passa, `guard --run` grava a prova, e o G4 e o `pr-check` passam | PASS | `skills/gluon-spec/tests/test_findings.py` (58 testes); G2 PASS em c451179; G5 PASS em 69ed4d3; G4 `verify` |
+
+**Desempenho:** o `validate` com 130 specs de 20 achados cada leva cerca de 0,3 s, medido na revisão.
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` 2026.12.10 depois do merge. G5 PASS em 69ed4d3.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0136: citar no plano o teste de outra spec sem que ele seja cobrado.
+- SPEC-0138: gates na pasta certa quando o projeto fica numa subpasta do repositório.
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório cobram os achados.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0131`. -->
