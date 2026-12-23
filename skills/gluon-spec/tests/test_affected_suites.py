@@ -162,6 +162,35 @@ class SelectionTest(SuitesTest):
                          "scripts/x.py não casa com nenhuma suíte: só o comando `test` completo deveria rodar")
         self.assert_gate(p, out, "G2", "PASS", "suíte completa (scripts/x.py sem suíte): test exit 0 (OK)")
 
+    def test_without_merge_base_runs_everything(self):
+        """SPEC-0126:UT-03 — sem ponto em comum com a base não há como saber o que mudou: roda o `test` completo."""
+        def unrelated(root):
+            git(root, "checkout", "-q", "--orphan", "outra")
+            git(root, "commit", "-qm", "chore: outra história")
+            git(root, "branch", "-f", "main", "outra")
+            git(root, "checkout", "-q", "work")
+
+        cases = {"base com outra história": unrelated, "base inexistente": lambda root: git(root, "branch", "-D", "main")}
+        for label, break_base in cases.items():
+            with self.subTest(label):
+                p = self.project(self.three_suites())
+                self.change(p, "src/a/x.py")
+                break_base(p.root)
+                out = self.gate(p, "G2")
+                self.assertEqual(self.ran(), ["completa"],
+                                 f"{label}: só o `test` completo deveria rodar\n{out.stdout}{out.stderr}")
+                self.assert_gate(p, out, "G2", "PASS", "suíte completa", "test exit 0 (OK)")
+
+    def test_moved_file_counts_in_both_paths(self):
+        """SPEC-0126:UT-03 — arquivo movido afeta a suíte de onde saiu e a de onde chegou."""
+        p = self.project(self.three_suites(), base_files={"src/a/x.py": "x = 1\n" * 20, "src/b/y.py": "y = 1\n"})
+        git(p.root, "mv", "src/a/x.py", "src/b/x.py")
+        git(p.root, "commit", "-qm", f"refactor: move\n\nRefs: {SID}")
+        out = self.gate(p, "G2")
+        self.assertEqual(self.ran(), ["modulo-a", "modulo-b"],
+                         "src/a/x.py foi para src/b/x.py: as suítes dos dois módulos deveriam rodar")
+        self.assert_gate(p, out, "G2", "PASS", "modulo-a exit 0 (OK)", "modulo-b exit 0 (OK)")
+
     def docs_config(self) -> str:
         return f"test: {json.dumps(self.cmd('completa'))}\n" + suites_yaml([
             ("modulo-a", ["src/a/**"], self.cmd("modulo-a")),
@@ -278,6 +307,93 @@ class ConfigTest(SuitesTest):
             with self.subTest(gates.strip() or "sem affected_gates"):
                 out = self.validate(self.TEST + "test_suites:\n" + self.A + docs + gates)
                 self.assertEqual(out.returncode, 0, f"configuração válida reprovada\n{out.stdout}{out.stderr}")
+
+
+class UnreadableSuiteTest(SuitesTest):
+    """Suíte escrita de um jeito que o leitor de YAML do script não entende: erro, nunca sumiço em silêncio.
+
+    A suíte `inteira` cobre os mesmos arquivos e passa; a outra, mal escrita, falha. Se a mal escrita sumir, o G2 fica
+    verde só com a `inteira`.
+    """
+
+    def forms(self) -> dict:
+        """{forma: (bloco da suíte mal escrita, nome, trecho da linha com o problema)}."""
+        run = f"    run: {json.dumps(self.cmd('quebrada', 1))}\n"
+        body = '    paths: ["shared/x/**"]\n' + run
+        forms = {f"nome {key}": (f"  {key}\n{body}", key.strip(':"'), key)
+                 for key in ('"b":', "api.b:", "api b:", "2b:")}
+        other = f"    run: {json.dumps(self.cmd('modulo-c'))}\n"
+        forms["nome repetido"] = (
+            f'  modulo-b:\n{body}  modulo-b:\n    paths: ["src/c/**"]\n{other}', "modulo-b", "modulo-b:")
+        forms["paths em várias linhas"] = (
+            f'  modulo-b:\n    paths: [\n      "shared/x/**",\n      "src/b/**"\n    ]\n{run}', "modulo-b", "paths: [")
+        forms["vírgula dentro das aspas"] = (
+            f'  modulo-b:\n    paths: ["shared/{{x,y}}/**"]\n{run}', "modulo-b", "{x,y}")
+        return forms
+
+    def config(self, block) -> str:
+        return (f"test: {json.dumps(self.cmd('completa', 1))}\n"
+                + suites_yaml([("inteira", ["shared/**"], self.cmd("inteira"))]) + block)
+
+    def test_validate_rejects_and_points_to_the_suite(self):
+        """SPEC-0126:UT-08 — o erro cita `test_suites` e o nome da suíte ou a linha do sdd-config.yml."""
+        for label, (block, name, snippet) in self.forms().items():
+            with self.subTest(label):
+                self.count += 1
+                root = self.tmp / f"repo{self.count}"
+                root.mkdir()
+                p = Project(root, self.config(block))
+                out = p.run("validate", env=self.env)
+                self.assertEqual(out.returncode, 1, f"{label}: o validate deveria reprovar\n{out.stdout}{out.stderr}")
+                lines = (root / "docs/specs/sdd-config.yml").read_text(encoding="utf-8").splitlines()
+                places = [rf"\b{re.escape(name)}\b"]
+                places += [rf"(?:linha |:){n}\b" for n, line in enumerate(lines, 1) if snippet in line]
+                errors = [line for line in out.stdout.splitlines() if line.startswith("ERROR")]
+                self.assertTrue(any("test_suites" in e and any(re.search(x, e) for x in places) for e in errors),
+                                f"{label}: falta um ERROR com test_suites e o nome ({name}) ou a linha; erros: {errors}")
+
+    def test_gate_never_passes_without_the_unreadable_suite(self):
+        """SPEC-0126:UT-08 — configuração inválida roda o `test` completo, que inclui a suíte que falha."""
+        for label, (block, _, _) in self.forms().items():
+            with self.subTest(label):
+                p = self.project(self.config(block))
+                self.change(p, "shared/x/comum.py")
+                out = self.gate(p, "G2")
+                self.assertEqual(self.ran(), ["completa"],
+                                 f"{label}: só o `test` completo deveria rodar\n{out.stdout}{out.stderr}")
+                self.assert_gate(p, out, "G2", "FAIL", "suíte completa", "test exit 1 (FAILED)")
+
+    def test_supported_forms_are_accepted_and_selected(self):
+        """SPEC-0126:UT-08 — o que o leitor entende continua válido, e cada suíte é escolhida (passa antes da mudança)."""
+        p = self.project(f"""test: {json.dumps(self.cmd('completa'))}
+test_suites:
+  # comentário dentro do bloco
+  app_web-2:
+    paths: ["app/[id]/**"]   # rota dinâmica
+
+    run: {json.dumps(self.cmd('app_web-2'))}
+
+# comentário sem recuo
+  lib_x:
+    paths:
+      - "src/x/**"   # com aspas
+      # comentário entre os itens
+      - src/y/**
+    run: {json.dumps(self.cmd('lib_x'))}
+
+  _docs:
+    paths: [docs/**, README.md]
+    run: ""
+  outra:
+    paths: ["outra/**"]
+    run: "teste --filtro 'a, b' --caso [x]  # não é comentário"
+affected_gates: [G1, G2]
+""")
+        self.cli(p, "validate")
+        self.change(p, "app/[id]/page.tsx", "src/y/y.py", "README.md")
+        out = self.gate(p, "G2")
+        self.assertEqual(self.ran(), ["app_web-2", "lib_x"], f"as duas suítes deveriam rodar\n{out.stdout}{out.stderr}")
+        self.assert_gate(p, out, "G2", "PASS", "app_web-2 exit 0 (OK)", "lib_x exit 0 (OK)")
 
 
 class TwoModulesTest(SuitesTest):
