@@ -96,6 +96,8 @@ if mode == "mess-staged":
 if mode in ("edit", "wait"):
     Path("src/a.txt").write_text("edição da pessoa\\n", encoding="utf-8")
 if mode == "wait":
+    print("já subi o número", flush=True)
+    print("falta publicar", file=sys.stderr, flush=True)
     Path(str(trace) + ".ready").touch()
     time.sleep(60)
 if mode in ("branch", "branch-commit"):
@@ -127,6 +129,14 @@ if mode.startswith("swap:"):
     Path(mode[5:]).unlink()
     Path(mode[5:]).mkdir()
     Path(mode[5:], "novo.txt").write_text("feito pelo comando\\n", encoding="utf-8")
+if mode.startswith("link:"):
+    os.replace(mode[5:], str(trace) + ".destino")
+    Path(mode[5:]).symlink_to(str(trace) + ".destino")
+if mode == "chmod":
+    for name in ("docs/specs/INDEX.md", "CHANGELOG.md", "app/version.txt"):
+        Path(name).chmod(0o755)
+if mode == "break-status":
+    Path(".git/index").write_bytes(b"estragado")
 if mode == "explain":
     print("o servidor de versões recusou o número: " + "motivo comprido, " * 12 + "fim do motivo", file=sys.stderr)
     print("última linha do comando", file=sys.stderr)
@@ -635,6 +645,85 @@ class ReleaseFailureTest(ReleaseTest):
                 self.assertEqual(self.state(p.root)[0], expected, seen(out))
                 self.assertIn(name, self.told(out), f"a saída diz que ele não voltou{seen(out)}")
 
+    def test_index_or_changelog_swapped_by_a_link_stays(self):
+        """SPEC-0125:UT-05 e SPEC-0125:UT-10 — o comando levou o arquivo para outro lugar e deixou um link: o destino fica igual."""
+        target = Path(str(self.trace) + ".destino")
+        for docs in ("no git", "ignorados pelo git"):
+            for name, key in ((INDEX, "index"), (CHANGELOG, "changelog")):
+                with self.subTest(docs=docs, file=name):
+                    p = self.failing(f"link:{name}")
+                    self.docs(p, docs)
+                    before = self.state(p.root)[0]
+                    out = p.run("release")
+                    self.assertEqual(out.returncode, 1, seen(out))
+                    self.assertEqual(target.read_bytes().decode("utf-8"), self.ran()[0][key],
+                                     f"o release não escreve no destino do link{seen(out)}")
+                    self.assertTrue((p.root / name).is_symlink(), "o link do comando fica")
+                    after = self.state(p.root)[0]
+                    del before[name], after[name]
+                    self.assertEqual(after, before, "o outro volta")
+                    self.assertIn(name, self.told(out), f"a saída diz que ele não voltou{seen(out)}")
+
+    def test_index_or_changelog_that_is_a_broken_link_is_refused(self):
+        """SPEC-0125:UT-10 (link para arquivo que não existe: exit 2, o link fica e o destino não nasce)"""
+        target = self.tmp / "nao-existe.md"
+        for name in (INDEX, CHANGELOG):
+            with self.subTest(file=name):
+                p = self.failing("ok")
+                (p.root / name).unlink()
+                (p.root / name).symlink_to(target)
+                commit(p.root, "chore: link pendurado")
+                self.refused(p, 2, words=[name.lower()])
+                self.assertTrue((p.root / name).is_symlink(), "o link continua no lugar")
+                self.assertEqual(os.readlink(p.root / name), str(target))
+                self.assertFalse(target.exists(), "nada é gravado no destino")
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "root escreve em arquivo sem permissão de escrita")
+    def test_read_only_index_or_changelog_is_refused(self):
+        """SPEC-0125:UT-10 (sem permissão de escrita: exit 2 com a mensagem, antes de gravar qualquer um dos dois)"""
+        for name in (CHANGELOG, INDEX):
+            with self.subTest(file=name):
+                p = self.failing("ok")
+                (p.root / name).chmod(0o444)
+                before = self.state(p.root)
+                out = process(p.root, "release")
+                self.assertEqual(out.returncode, 2, seen(out))
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertIn(name, out.stderr)
+                self.assertEqual(self.state(p.root), before, "nada é gravado")
+                self.assertEqual(self.ran(), [])
+
+    def test_each_file_is_in_one_list(self):
+        """SPEC-0125:UT-05 — nenhum arquivo aparece como voltou e como ficou, nem em duas listas do que ficou."""
+        mess = (INDEX, CHANGELOG, "app/version.txt", "README.md", "gerado/novo.txt")
+        for mode, names in (("mess", mess), ("mess-staged", mess), ("chmod", (INDEX, CHANGELOG, "app/version.txt")),
+                            (f"touch:{INDEX}", (INDEX, CHANGELOG)), (f"link:{CHANGELOG}", (INDEX, CHANGELOG)),
+                            ("folder", (INDEX, CHANGELOG, "README.md", "README.md/novo.txt"))):
+            with self.subTest(mode=mode):
+                out = self.failing(mode).run("release")
+                self.assertEqual(out.returncode, 1, seen(out))
+                lists = "\n".join(line for line in (out.stdout + out.stderr).splitlines() if "desfazer" not in line.lower())
+                self.assertEqual({name: len(re.findall(rf"(?<![\w/]){re.escape(name)}(?![\w/])", lists)) for name in names},
+                                 dict.fromkeys(names, 1), f"vezes que cada arquivo aparece{seen(out)}")
+
+    def test_advice_says_what_the_command_discards(self):
+        """SPEC-0125:UT-05 — a lista pode ter mudança da pessoa, e o comando descarta o que estiver no lugar do arquivo."""
+        for mode in ("edit", "folder"):
+            with self.subTest(mode=mode):
+                out = self.failing(mode).run("release")
+                self.assertEqual(out.returncode, 1, seen(out))
+                for words in (r"pode[^.\n]*(?:mudança|edição|trabalho)", r"descarta|apaga", r"`git status`", r"`git diff HEAD`"):
+                    self.assertRegex(out.stderr, words, seen(out))
+
+    def test_status_that_fails_after_the_command_is_told(self):
+        """SPEC-0125:UT-05 (o comando estragou o índice do git: a lista não sai, e a saída avisa)"""
+        p = self.failing("break-status")
+        before = [(p.root / name).read_bytes() for name in (INDEX, CHANGELOG)]
+        out = p.run("release")
+        self.assertEqual(out.returncode, 1, seen(out))
+        self.assertEqual([(p.root / name).read_bytes() for name in (INDEX, CHANGELOG)], before, "os dois voltam assim mesmo")
+        self.assertRegex(out.stderr, r"git status.*(?:falh|incomplet)", seen(out))
+
     def test_failure_shows_the_whole_reason(self):
         """SPEC-0125:UT-05 (o que o comando escreveu sai inteiro, sem corte)"""
         out = self.failing("explain", 5).run("release")
@@ -752,11 +841,11 @@ class WorkSafetyTest(ReleaseTest):
         return {path.relative_to(p.root).as_posix(): path.read_bytes() for path in p.root.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(p.root).parts}
 
-    def interrupted(self, p: Repo, number: int):
+    def interrupted(self, p: Repo, number: int, **env):
         """`release` num processo de verdade, que recebe o sinal com o release_prepare no meio do trabalho."""
         ready = Path(str(self.trace) + ".ready")
         ready.unlink(missing_ok=True)
-        with subprocess.Popen([sys.executable, str(SCRIPT), "release"], cwd=p.root, env=dict(os.environ, PYTHONUTF8="1"),
+        with subprocess.Popen([sys.executable, str(SCRIPT), "release"], cwd=p.root, env=dict(os.environ, PYTHONUTF8="1", **env),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8") as run:
             try:
                 end = time.monotonic() + 30
@@ -780,7 +869,7 @@ class WorkSafetyTest(ReleaseTest):
                 end = time.monotonic() + 30
                 while not ready.exists() and process.poll() is None and time.monotonic() < end:
                     time.sleep(0.02)
-                timeout = 0.05
+                timeout = 0.3
             return communicate(process, input=input, timeout=timeout)
 
         with mock.patch.object(subprocess.Popen, "communicate", short):
@@ -838,14 +927,14 @@ class WorkSafetyTest(ReleaseTest):
         write(library, "taxa.txt", "v1\n")
         write(library, "nota.txt", "v1\n")
         commit(library, "feat: moeda")
-        for mode in ("submodule", "submodule-commit"):
-            with self.subTest(mode=mode):
+        for mode, ignore in (("submodule", "none"), ("submodule", "all"), ("submodule-commit", "dirty")):
+            with self.subTest(mode=mode, ignore=ignore):
                 p = self.failing(mode)
                 git(p.root, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(library), "libs/moeda")
                 commit(p.root, "chore: submódulo")
                 git(p.root, "config", "submodule.recurse", "true")
+                git(p.root, "config", "submodule.libs/moeda.ignore", ignore)
                 if mode == "submodule-commit":
-                    git(p.root, "config", "submodule.libs/moeda.ignore", "dirty")
                     git(p.root / "libs/moeda", "update-index", "--assume-unchanged", "nota.txt")
                     write(p.root, "libs/moeda/nota.txt", "trabalho da pessoa\n")
                     write(p.root, "libs/moeda/novo.txt", "trabalho da pessoa\n")
@@ -900,6 +989,25 @@ class WorkSafetyTest(ReleaseTest):
                 out = self.check_only_the_command(self.failing("wait"), "wait", "src/a.txt", run=run, alone="edit")
                 self.assertRegex(out.stderr.lower(), reason, f"a saída diz o motivo{seen(out)}")
                 self.assertRegex(out.stderr, r"git (restore|checkout|stash|reset)", "e como desfazer")
+                if run == self.out_of_time:
+                    self.assertIn("já subi o número\n", out.stdout, "o que o comando escreveu antes de o tempo acabar")
+                    self.assertIn("falta publicar\n", out.stderr)
+
+    def test_second_signal_does_not_stop_the_cleanup(self):
+        """SPEC-0125:UT-05 — o `git` do teste manda outro sinal ao `release` quando a limpeza o chama, antes de os dois voltarem."""
+        program = self.tmp / "bin" / "git"
+        ready = shlex.quote(str(self.trace) + ".ready")
+        for first, second in ((signal.SIGTERM, signal.SIGTERM), (signal.SIGINT, signal.SIGINT), (signal.SIGTERM, signal.SIGINT)):
+            with self.subTest(first=first.name, second=second.name):
+                write(program.parent, "git", f"#!/bin/sh\n[ -e {ready} ] && kill -{int(second)} $PPID && : > {ready}.sinal\n"
+                                             f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+                program.chmod(0o755)
+                sent = Path(str(self.trace) + ".ready.sinal")
+                sent.unlink(missing_ok=True)
+                self.check_only_the_command(
+                    self.failing("wait"), "wait", "src/a.txt", alone="edit",
+                    run=lambda p, first=first: self.interrupted(p, first, PATH=f"{program.parent}{os.pathsep}{os.environ['PATH']}"))
+                self.assertTrue(sent.exists(), "preparo do teste: o segundo sinal não foi mandado")
 
     def test_marker_with_pathspec_characters(self):
         """SPEC-0125:UT-06 (o marcador é um nome, não um padrão que casa com outro arquivo)"""
@@ -980,6 +1088,22 @@ class ReleaseFlowTest(ReleaseTest):
                 lines = "\n".join(re.findall(r"^.*\bescrit.*$", out.stdout + out.stderr, re.MULTILINE))
                 self.assertEqual({name for name in (INDEX, CHANGELOG) if name in lines}, names, seen(out))
                 self.assertEqual(set(git(p.root, "diff", "HEAD", "--name-only").split()), names)
+
+    def test_signed_commits_shown_by_git_log(self):
+        """SPEC-0125:IT-01 (`log.showSignature=true` põe a conferência da assinatura na saída do `git log`)"""
+        signer = self.tmp / "assina"
+        signer.write_text('#!/bin/sh\ncase "$*" in *--verify*) echo "assinatura conferida" >&2;; *) cat > /dev/null; '
+                          'echo "[GNUPG:] SIG_CREATED x" >&2; printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n'
+                          '-----END PGP SIGNATURE-----\\n";; esac\n', encoding="utf-8")
+        signer.chmod(0o755)
+        p = self.project()
+        for key, value in (("gpg.program", str(signer)), ("commit.gpgSign", "true"), ("log.showSignature", "true")):
+            git(p.root, "config", key, value)
+        self.new_version(p)
+        self.assertIn("assinatura conferida", git(p.root, "log", "-1", "--format=%H"), "preparo do teste: commit sem assinatura")
+        self.close(p, "SPEC-0002")
+        self.released(p, "SPEC-0002")
+        self.check_changelog(p, "SPEC-0002")
 
     def test_changelog_shapes(self):
         """SPEC-0125:IT-01 (sem [Unreleased], a seção nasce antes da versão mais nova; vazia no fim do arquivo, é usada)"""
