@@ -1,0 +1,507 @@
+"""Varreduras de segurança por camada (SPEC-0133): `security.scans` no G5 e no G6, com a ausência visível na evidência.
+
+Run: python3 -m unittest discover -s skills/gluon-spec/tests -p test_security_scans.py
+
+Tudo é observado pela CLI, como processo: código de saída, saída e linha do gate gravada na spec. Cada comando
+configurado é um script de mentira que anota num arquivo o próprio nome e a pasta em que rodou; esse rastro, e não a
+evidência, diz o que rodou e em que ordem.
+
+O repositório é montado uma vez (`setUpModule`) e copiado por teste. Os arquivos de docs/specs ficam fora do git: gravar um
+gate não suja a árvore, e a evidência termina sempre no mesmo commit.
+"""
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+from test_abuse_cases import without_security
+from test_private_mode import PrivateEnv, commit_file
+from test_spec_graph import SKILL, Project, git, sg
+
+CATALOG = SKILL / "references" / "security.md"
+CONFIG_TEMPLATE = SKILL / "references" / "sdd-config.template.yml"
+G5_LAYERS = ("secrets", "dependencies", "code", "iac")
+LAYERS = (*G5_LAYERS, "dynamic")
+TIERS = ("full", "lite")
+MISSING = "varredura não configurada"
+REASON = "sem infraestrutura como código"
+WAIVED = f"N/A — {REASON}"
+
+BASE_CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n"
+FAKE = """import os, sys
+trace, name, code, *lines = sys.argv[1:]
+with open(trace, "a", encoding="utf-8") as f:
+    f.write(name + "\\t" + os.getcwd() + "\\n")
+sys.stdout.reconfigure(encoding="utf-8")
+print("\\n".join(lines or ["ok " + name]))
+sys.exit(int(code))
+"""
+
+_BASE = {}
+
+
+def setUpModule():
+    tmp = Path(tempfile.mkdtemp()).resolve()
+    _BASE["tmp"] = tmp
+    root = tmp / "base"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "t@t")
+    git(root, "config", "user.name", "t")
+    (root / "README.md").write_text("# demo\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "chore: init")
+    (root / "docs/specs").mkdir(parents=True)
+    p = Copy(root)
+    p.configure()
+    for tier in TIERS:
+        sid = p.new(tier, f"Spec {tier}")
+        p.fill(sid, touches="[src/a/**]")
+        path = p.path(sid)
+        path.write_text(without_security(path.read_text(encoding="utf-8")), encoding="utf-8")
+        _BASE[tier] = sid
+
+
+def tearDownModule():
+    shutil.rmtree(_BASE["tmp"], ignore_errors=True)
+
+
+def yaml_block(scans) -> str:
+    """`scans`: dict (camada → valor), texto (YAML escrito à mão, já com `security:`) ou None (sem a chave)."""
+    if scans is None:
+        return ""
+    if isinstance(scans, str):
+        return scans
+    return "security:\n  scans:\n" + "".join(f"    {k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in scans.items())
+
+
+class Copy(Project):
+    """Projeto que já existe no disco; o registro da máquina de quem roda fica fora do teste."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def run(self, *args, env=None):
+        """A CLI num processo, como `python3 spec_graph.py ...`, mas pelo `main()` importado: o bytecode fica guardado na
+        pasta temporária da suíte e cada chamada custa metade do tempo."""
+        full_env = dict(os.environ, SDD_CONFIG_HOME=str(_BASE["tmp"] / "user"), GITHUB_ACTIONS="",
+                        PYTHONPYCACHEPREFIX=str(_BASE["tmp"] / "pycache"), PYTHONPATH=str(SKILL / "scripts"), **(env or {}))
+        full_env.pop("PYTHONDONTWRITEBYTECODE", None)
+        return subprocess.run([sys.executable, "-c", "import sys, spec_graph; sys.exit(spec_graph.main())", *args],
+                              check=False, cwd=self.root, capture_output=True, text=True, env=full_env)
+
+    def configure(self, scans=None, **commands):
+        (self.root / "docs/specs/sdd-config.yml").write_text(
+            BASE_CONFIG + "".join(f"{k}: {json.dumps(v)}\n" for k, v in commands.items()) + yaml_block(scans),
+            encoding="utf-8")
+
+
+def pass_until(path: Path, gate: str):
+    """Marca como PASS os gates anteriores a `gate`; ele e os seguintes voltam a PENDING."""
+    order = list(sg.GATE_ROWS)
+    text = path.read_text(encoding="utf-8")
+    for g in order:
+        row = "PASS | preparado pelo teste | 2026-01-01" if order.index(g) < order.index(gate) else "PENDING | | "
+        text, n = re.subn(rf"^\| ({g} [^|]*)\|.*$", rf"| \1| {row} |", text, count=1, flags=re.MULTILINE)
+        assert n == 1, f"preparo do teste: a spec não tem a linha do {g}"
+    path.write_text(text, encoding="utf-8")
+
+
+def gate_row(path: Path, gate: str):
+    """(status, evidência) da linha do gate na spec."""
+    row = next(line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(f"| {gate} "))
+    cells = [c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]]
+    return cells[1], cells[2]
+
+
+def layers_in(evidence: str, words: str) -> set:
+    """Camadas citadas nos trechos da evidência (separados por `;`) que têm `words`."""
+    return {layer for part in evidence.split(";") if words in part for layer in LAYERS if re.search(rf"\b{layer}\b", part)}
+
+
+def errors(out) -> list:
+    return [line for line in out.stdout.splitlines() if line.startswith("ERROR")]
+
+
+class ScansTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        shutil.copytree(_BASE["tmp"] / "base", self.tmp / "repo", symlinks=True)
+        self.root = self.tmp / "repo"
+        self.p = Copy(self.root)
+        self.trace = self.tmp / "rastro.txt"
+        self.script = self.tmp / "comando.py"
+        self.script.write_text(FAKE, encoding="utf-8")
+        self.sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=self.root, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+    def cmd(self, name, code=0, *lines) -> str:
+        return shlex.join([sys.executable, "-I", "-S", str(self.script), str(self.trace), name, str(code), *lines])
+
+    def cmds(self, *names) -> dict:
+        return {name: self.cmd(name) for name in names}
+
+    def runs(self) -> list:
+        """[(nome, pasta)] do que rodou desde a última leitura, na ordem."""
+        text = self.trace.read_text(encoding="utf-8") if self.trace.exists() else ""
+        self.trace.unlink(missing_ok=True)
+        return [tuple(line.split("\t")) for line in text.splitlines()]
+
+    def ran(self) -> list:
+        return [name for name, _ in self.runs()]
+
+    def gate(self, gate, *extra, tier="full"):
+        """Roda o gate com os anteriores em PASS. Devolve (processo, status, evidência gravada)."""
+        path = self.p.path(_BASE[tier])
+        pass_until(path, gate)
+        out = self.p.run("gate", _BASE[tier], gate, "--run", *extra)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertNotIn("unrecognized arguments", out.stderr, "falta a opção no comando gate")
+        return (out, *gate_row(path, gate))
+
+    def passes(self, gate, *extra, tier="full") -> str:
+        out, status, evidence = self.gate(gate, *extra, tier=tier)
+        self.assertEqual((out.returncode, status), (0, "PASS"), f"o {gate} deveria passar\n{out.stdout}{out.stderr}")
+        self.assertIn(evidence, out.stdout, "a saída deveria mostrar a evidência gravada")
+        return evidence
+
+    def fails(self, gate, *extra, tier="full") -> str:
+        out, status, evidence = self.gate(gate, *extra, tier=tier)
+        self.assertEqual((out.returncode, status), (1, "FAIL"), f"o {gate} deveria reprovar\n{out.stdout}{out.stderr}")
+        return evidence
+
+
+# ---------------------------------------------------------------- G5
+
+class IntegrationGateTest(ScansTest):
+    def test_configured_layers_run_after_the_commands_of_today(self):
+        """SPEC-0133:UT-01 — as camadas rodam depois dos comandos de hoje, na ordem do contrato, e entram na evidência."""
+        for tier in TIERS:
+            with self.subTest("só duas camadas, sem outro comando", tier=tier):
+                self.p.configure(self.cmds("secrets", "dependencies"))
+                evidence = self.passes("G5", tier=tier)
+                self.assertEqual(self.ran(), ["secrets", "dependencies"])
+                self.assertIn("secrets exit 0 (ok secrets)", evidence)
+                self.assertIn("dependencies exit 0 (ok dependencies)", evidence)
+        with self.subTest("ordem do contrato, não a do arquivo; security_scan continua valendo"):
+            today = ("build", "test", "test_integration", "test_e2e", "arch_test", "security_scan")
+            self.p.configure(self.cmds(*reversed(G5_LAYERS)), **self.cmds(*today))
+            evidence = self.passes("G5")
+            self.assertEqual(self.ran(), [*today, *G5_LAYERS])
+            self.assertNotIn(MISSING, evidence, "nenhuma camada do G5 está faltando")
+
+    def test_layer_output_is_reduced_to_the_last_line(self):
+        """SPEC-0133:UT-01 — da saída da camada só vai a última linha, cortada: um valor impresso antes não é gravado."""
+        self.p.configure({"secrets": self.cmd("secrets", 1, "achado: chave=VALOR-FALSO-1", "1 achado " + "x" * 200 + "FIM"),
+                          "code": self.cmd("code", 0, "achado: chave=VALOR-FALSO-2", "0 achados")})
+        out, status, evidence = self.gate("G5")
+        self.assertEqual(status, "FAIL")
+        self.assertIn("secrets exit 1 (1 achado", evidence)
+        self.assertIn("code exit 0 (0 achados)", evidence)
+        for place in (self.p.path(_BASE["full"]).read_text(encoding="utf-8"), out.stdout + out.stderr):
+            self.assertNotIn("VALOR-FALSO", place)
+            self.assertNotIn("xFIM", place)
+
+    def test_failing_layer_fails_the_gate_and_the_others_still_run(self):
+        """SPEC-0133:UT-02 — qualquer camada que falha reprova o G5, e todas as outras rodam."""
+        for bad in G5_LAYERS:
+            with self.subTest(falha=bad):
+                self.p.configure({**self.cmds(*G5_LAYERS), bad: self.cmd(bad, 3)}, test=self.cmd("test"))
+                evidence = self.fails("G5")
+                self.assertEqual(self.ran(), ["test", *G5_LAYERS])
+                for layer in G5_LAYERS:
+                    self.assertIn(f"{layer} exit {3 if layer == bad else 0} ", evidence)
+        with self.subTest("ferramenta que não está instalada"):
+            self.p.configure({"secrets": "sdd-scanner-que-nao-existe", "code": self.cmd("code")}, test=self.cmd("test"))
+            self.assertRegex(self.fails("G5"), r"secrets exit [1-9]")
+            self.assertEqual(self.ran(), ["test", "code"])
+
+    def test_layer_without_command_is_written_in_the_evidence(self):
+        """SPEC-0133:UT-03 — camada vazia, ou que nem está na chave, aparece como não configurada e não reprova."""
+        cases = {"vazia": ({**self.cmds("secrets", "dependencies", "iac"), "code": ""}, {"code"}),
+                 "fora da chave": (self.cmds("secrets"), {"dependencies", "code", "iac"}),
+                 "todas vazias": (dict.fromkeys(LAYERS, ""), set(G5_LAYERS))}
+        for label, (scans, missing) in cases.items():
+            for scan in ({}, self.cmds("security_scan")):
+                with self.subTest(label, security_scan=bool(scan)):
+                    self.p.configure(scans, test=self.cmd("test"), **scan)
+                    evidence = self.passes("G5")
+                    self.assertEqual(layers_in(evidence, MISSING), missing, evidence)
+                    self.assertEqual(self.ran(), ["test", *scan, *(k for k in G5_LAYERS if scans.get(k))])
+
+    def test_waived_layer_does_not_run_and_keeps_its_reason(self):
+        """SPEC-0133:UT-04 — "N/A — motivo" (ou com `-` e `:`) não executa e leva o motivo para a evidência."""
+        for separator in (" — ", " - ", ": "):
+            with self.subTest(separator=separator):
+                self.p.configure({**self.cmds("secrets", "dependencies", "code"), "iac": f"N/A{separator}{REASON}"})
+                evidence = self.passes("G5")
+                self.assertEqual(self.ran(), ["secrets", "dependencies", "code"])
+                self.assertEqual(layers_in(evidence, "dispensada"), {"iac"}, evidence)
+                self.assertIn(REASON, evidence)
+                self.assertNotIn("iac exit", evidence)
+                self.assertNotIn(MISSING, evidence, "dispensada não é o mesmo que não configurada")
+
+    def test_nothing_to_run_is_the_error_of_today(self):
+        """SPEC-0133:UT-03 — sem nenhum comando para o G5, a chave não vira um PASS vazio: vale o erro de hoje."""
+        for label, scans in {"sem a chave": None, "vazias": dict.fromkeys(LAYERS, ""), "dispensadas":
+                             dict.fromkeys(LAYERS, WAIVED), "só dynamic": self.cmds("dynamic")}.items():
+            with self.subTest(label):
+                self.p.configure(scans)
+                out, status, _ = self.gate("G5")
+                self.assertEqual((out.returncode, status), (2, "PENDING"), out.stdout + out.stderr)
+                self.assertIn("nenhum comando configurado para G5", out.stderr)
+                self.assertEqual(self.ran(), [])
+
+
+class WithoutTheKeyTest(ScansTest):
+    def test_project_with_security_scan_is_unchanged(self):
+        """SPEC-0133:UT-07 (guarda) — sem `security.scans` e com `security_scan`, saída e evidência são as de hoje."""
+        for label, security, code, status in (("sem security", None, 0, "PASS"), ("sem security", None, 1, "FAIL"),
+                                              ("com security.cases", "security:\n  cases: fail\n", 0, "PASS")):
+            with self.subTest(label, exit=code):
+                self.p.configure(security, test=self.cmd("test"), security_scan=self.cmd("security_scan", code),
+                                 smoke_test=self.cmd("smoke_test"))
+                out, got, evidence = self.gate("G5")
+                self.assertEqual((out.returncode, got), (code, status))
+                self.assertEqual(evidence, f"test exit 0 (ok test); security_scan exit {code} (ok security_scan) — {self.sha}")
+                self.assertEqual(out.stdout, f"{_BASE['full']} G5 = {status} — {evidence}\n")
+                self.assertEqual(self.passes("G6"), f"smoke_test exit 0 (ok smoke_test) — {self.sha}")
+                self.assertEqual(self.ran(), ["test", "security_scan", "smoke_test"])
+
+    def test_project_without_any_scan_gets_the_warning(self):
+        """SPEC-0133:UT-07 — sem `security.scans` e com `security_scan` vazio, o G5 é o de hoje mais o aviso."""
+        for label, security in {"sem security": None, "com security.cases": "security:\n  cases: fail\n",
+                                "scans: {}": "security:\n  scans: {}\n"}.items():
+            with self.subTest(label):
+                self.p.configure(security, test=self.cmd("test"), security_scan="")
+                evidence = self.passes("G5")
+                self.assertEqual(self.ran(), ["test"])
+                self.assertTrue(evidence.startswith("test exit 0 (ok test)"), evidence)
+                self.assertTrue(evidence.endswith(f"— {self.sha}"), evidence)
+                self.assertIn(MISSING, evidence)
+
+
+# ---------------------------------------------------------------- G6
+
+class DeployGateTest(ScansTest):
+    def test_dynamic_runs_only_in_the_deploy_gate(self):
+        """SPEC-0133:UT-05 — `dynamic` não entra no G5; no G6 roda depois do smoke_test, ou sozinha, e reprova se falha."""
+        self.p.configure(self.cmds("dynamic", "secrets"), test=self.cmd("test"), smoke_test=self.cmd("smoke_test"))
+        with self.subTest("G5"):
+            evidence = self.passes("G5")
+            self.assertEqual(self.ran(), ["test", "secrets"])
+            self.assertNotIn("dynamic", evidence, "o G5 só fala das camadas dele")
+        for env in ((), ("--env", "staging")):
+            with self.subTest("G6", env=env):
+                evidence = self.passes("G6", *env)
+                self.assertEqual(self.ran(), ["smoke_test", "dynamic"])
+                self.assertIn("dynamic exit 0 (ok dynamic)", evidence)
+                self.assertEqual(layers_in(evidence, MISSING), set(), "as camadas do G5 não são assunto do G6")
+        with self.subTest("smoke_test vazio"):
+            self.p.configure(self.cmds("dynamic"), smoke_test="")
+            self.assertIn("dynamic exit 0", self.passes("G6"))
+            self.assertEqual(self.ran(), ["dynamic"])
+        with self.subTest("dynamic falha"):
+            self.p.configure({"dynamic": self.cmd("dynamic", 2)}, smoke_test=self.cmd("smoke_test"))
+            self.assertIn("dynamic exit 2", self.fails("G6"))
+            self.assertEqual(self.ran(), ["smoke_test", "dynamic"])
+
+    def test_dynamic_missing_or_waived_is_visible_in_the_deploy_gate(self):
+        """SPEC-0133:UT-05 — no G6, `dynamic` sem comando ou dispensada também aparece na evidência, sem reprovar."""
+        for value, words in (("", MISSING), ("N/A — sem servidor", "dispensada")):
+            with self.subTest(value=value):
+                self.p.configure({**self.cmds("secrets"), "dynamic": value}, smoke_test=self.cmd("smoke_test"))
+                evidence = self.passes("G6")
+                self.assertEqual(self.ran(), ["smoke_test"])
+                self.assertEqual(layers_in(evidence, words), {"dynamic"}, evidence)
+                self.assertIn(value.replace("N/A — ", ""), evidence)
+
+    def test_dynamic_never_runs_in_production(self):
+        """SPEC-0133:UT-06 — com `--env production`, só o smoke_test roda, e a evidência diz por que `dynamic` não rodou."""
+        for tier in TIERS:
+            with self.subTest(tier=tier):
+                self.p.configure(self.cmds("dynamic"), smoke_test=self.cmd("smoke_test"))
+                evidence = self.passes("G6", "--env", "production", tier=tier)
+                self.assertEqual(self.ran(), ["smoke_test"])
+                self.assertIn("smoke_test exit 0", evidence)
+                self.assertNotIn("dynamic exit", evidence)
+                self.assertEqual(layers_in(evidence, MISSING), set(), "a camada está configurada")
+                self.assertTrue(any("dynamic" in part and "produ" in part.lower() for part in evidence.split(";")),
+                                f"a evidência deveria dizer que `dynamic` não roda em produção: {evidence}")
+        with self.subTest("sem smoke_test"):
+            self.p.configure(self.cmds("dynamic"))
+            self.gate("G6", "--env", "production")
+            self.assertEqual(self.ran(), [], "nem sem outro comando a varredura ativa roda em produção")
+
+    def test_env_is_refused_outside_the_deploy_gate(self):
+        """SPEC-0133:UT-06 — `--env` em outro gate é recusado, dizendo que vale no G6, sem rodar nem gravar nada."""
+        self.p.configure(self.cmds("secrets"), build=self.cmd("build"), test=self.cmd("test"))
+        for gate in ("G0", "G2", "G5"):
+            with self.subTest(gate=gate):
+                out, status, _ = self.gate(gate, "--env", "production")
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(status, "PENDING", "a recusa não é uma reprovação do gate")
+                self.assertIn("--env", out.stderr)
+                self.assertIn("G6", out.stderr)
+                self.assertEqual(self.ran(), [])
+
+
+# ---------------------------------------------------------------- configuração
+
+class ConfigTest(ScansTest):
+    def invalid(self) -> dict:
+        """rótulo → (configuração, palavra que a mensagem precisa ter: a camada ou, sem camada, a chave)."""
+        run = json.dumps(self.cmd("secrets"))
+        return {
+            "camada desconhecida": ({**self.cmds("secrets"), "container": self.cmd("container")}, "container"),
+            **{f"{value!r} sem motivo": ({**self.cmds("secrets"), layer: value}, layer)
+               for layer, value in zip(G5_LAYERS, ("N/A", "N/A —", "N/A - ", "N/A:"))},
+            "camada em lista": ("security:\n  scans:\n    secrets: [a, b]\n", "secrets"),
+            "camada em mapa": (f"security:\n  scans:\n    secrets:\n      run: {run}\n", "secrets"),
+            "mapa numa linha só": (f"security:\n  scans: {{secrets: {run}}}\n", "scans"),
+            "lista": (f"security:\n  scans:\n    - {run}\n", "scans"),
+            "texto": (f"security:\n  scans: {run}\n", "scans"),
+            "security numa linha só": (f"security: {{scans: {{secrets: {run}}}}}\n", "security"),
+        }
+
+    def test_invalid_configuration_fails_validate(self):
+        """SPEC-0133:UT-08 — o `validate` do projeto e o de uma spec proposta reprovam e dizem a camada ou a chave."""
+        shapes = ("camada desconhecida", "mapa numa linha só", "lista", "texto", "security numa linha só")
+        cases = {label: (scans, (word,)) for label, (scans, word) in self.invalid().items() if label in shapes}
+        cases["todas sem motivo"] = (dict(zip(LAYERS, ("N/A", "N/A —", "N/A - ", "N/A:", "N/A"))), LAYERS)
+        cases["camadas em lista e em mapa"] = ("security:\n  scans:\n    secrets: [a, b]\n    code:\n      run: a\n",
+                                               ("secrets", "code"))
+        for label, (scans, words) in cases.items():
+            self.p.configure(scans)
+            for args in ((), (_BASE["full"],)):
+                with self.subTest(label, args=args):
+                    out = self.p.validate(*args)
+                    self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+                    found = [line for line in errors(out) if "security" in line]
+                    for word in words:
+                        self.assertTrue(any(re.search(rf"\b{word}\b", line) for line in found), f"sem '{word}': {found}")
+                    self.assertFalse([line for line in found if "scans: chave desconhecida" in line],
+                                     "`scans` é uma chave do contrato")
+
+    def test_invalid_configuration_never_skips_the_scan_in_silence(self):
+        """SPEC-0133:UT-08 — com os outros comandos verdes, o gate reprova ou recusa dizendo a camada: nunca passa."""
+        invalid = self.invalid()
+        cases = [("G5", label, *invalid[label]) for label in invalid]
+        cases += [("G6", label, *invalid[label]) for label in ("camada desconhecida", "mapa numa linha só")]
+        cases += [("G6", "dynamic sem motivo", {"dynamic": "N/A"}, "dynamic")]
+        for gate, label, scans, word in cases:
+            with self.subTest(label, gate=gate):
+                self.p.configure(scans, test=self.cmd("test"), smoke_test=self.cmd("smoke_test"))
+                out, status, _ = self.gate(gate)
+                self.assertNotEqual(out.returncode, 0, out.stdout)
+                self.assertNotEqual(status, "PASS")
+                self.assertRegex(out.stdout + out.stderr, rf"\b{word}\b", "a mensagem deveria dizer o que corrigir")
+
+    def test_valid_configuration_has_no_error(self):
+        """SPEC-0133:UT-08 — a configuração do contrato, a vazia e a do modelo passam no `validate`."""
+        template = CONFIG_TEMPLATE.read_text(encoding="utf-8")
+        scans = (sg.parse_yaml_subset(template).get("security") or {}).get("scans")
+        self.p.configure()
+        baseline = errors(self.p.validate())
+        cases = {"contrato": {**self.cmds("secrets", "dependencies", "dynamic"), "code": "", "iac": WAIVED},
+                 "scans: {}": "security:\n  scans: {}\n", "scans sem valor": "security:\n  scans:\n  cases: warn\n",
+                 "vazias": dict.fromkeys(LAYERS, "")}
+        for label, config in cases.items():
+            with self.subTest(label):
+                self.p.configure(config)
+                self.assertEqual(errors(self.p.validate()), baseline)
+        with self.subTest("modelo do sdd-config"):
+            self.assertIsInstance(scans, dict, "sdd-config.template.yml deveria trazer security.scans")
+            self.assertEqual(set(scans), set(LAYERS), "o modelo deveria trazer as cinco camadas")
+            (self.root / "docs/specs/sdd-config.yml").write_text(template, encoding="utf-8")
+            self.assertEqual([line for line in errors(self.p.validate()) if "sdd-config" in line], [])
+
+    def test_reference_covers_every_layer_and_the_pinning_rule(self):
+        """SPEC-0133:UT-08 — references/security.md explica `security.scans`, cada camada e a regra de fixar a versão."""
+        text = CATALOG.read_text(encoding="utf-8")
+        for name in ("security.scans", *LAYERS):
+            with self.subTest(name=name):
+                self.assertTrue(f"`{name}`" in text, f"security.md não cita `{name}`")
+        for word in ("pin", "hash"):  # a referência é em inglês: "pin the tool by version or hash"
+            with self.subTest(word=word):
+                self.assertTrue(re.search(rf"\b{word}", text, re.IGNORECASE), f"security.md não diz '{word}'")
+
+
+# ---------------------------------------------------------------- IT
+
+class FlowTest(ScansTest):
+    def scans(self) -> dict:
+        return {**self.cmds("secrets", "dependencies", "dynamic"), "code": "", "iac": WAIVED}
+
+    def assert_g5_evidence(self, evidence):
+        self.assertIn("secrets exit 0", evidence)
+        self.assertIn("dependencies exit 0", evidence)
+        self.assertEqual(layers_in(evidence, MISSING), {"code"}, evidence)
+        self.assertEqual(layers_in(evidence, "dispensada"), {"iac"}, evidence)
+        self.assertIn(REASON, evidence)
+
+    def step(self, sid, gate, *args) -> str:
+        """Roda o gate como na entrega, sem preparar os anteriores, e devolve a evidência gravada."""
+        out = self.p.run("gate", sid, gate, *args)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        status, evidence = gate_row(self.p.path(sid), gate)
+        self.assertEqual(status, "PASS")
+        return evidence
+
+    def test_gates_record_what_ran_what_is_missing_and_what_was_waived(self):
+        """SPEC-0133:IT-01 — do G5 ao G6 de produção, a spec guarda o que rodou, na pasta do `--cwd`, e o que não rodou."""
+        worktree = self.tmp / "wt"
+        git(self.root, "worktree", "add", "-q", "--detach", str(worktree))
+        self.p.configure(self.scans(), test=self.cmd("test"), smoke_test=self.cmd("smoke_test"))
+        for tier in TIERS:
+            with self.subTest(tier=tier):
+                sid = _BASE[tier]
+                path = self.p.path(sid)
+                self.p.set(sid, status="in-progress", approved_by="t", approved_at="today")
+                pass_until(path, "G5")
+                before = errors(self.p.validate(sid))
+                self.assert_g5_evidence(self.step(sid, "G5", "--run", "--cwd", str(worktree)))
+                self.assertEqual(self.runs(), [(name, str(worktree)) for name in ("test", "secrets", "dependencies")],
+                                 "a varredura olha a mesma pasta que os testes")
+                self.step(sid, "H2", "--by", "t")
+                self.assertIn("dynamic exit 0", self.step(sid, "G6", "--run"))
+                self.assertEqual(self.ran(), ["smoke_test", "dynamic"])
+                self.assertNotIn("dynamic exit", self.step(sid, "G6", "--run", "--env", "production"))
+                self.assertEqual(self.ran(), ["smoke_test"])
+                self.assert_g5_evidence(gate_row(path, "G5")[1])
+                self.assertEqual(errors(self.p.validate(sid)), before, "a evidência não pode quebrar a spec")
+
+    def test_private_mode_records_the_same_evidence(self):
+        """SPEC-0133:IT-01 — no modo privado as camadas rodam depois do `ci`, e nada é escrito no repositório do time."""
+        e = PrivateEnv(self.tmp / "privado")
+        e.init()
+        self.assertEqual(e.run("new", "--tier", "lite", "--title", "Corrige soma").returncode, 0)
+        path = next((e.spec_root / "specs").glob("SPEC-0001-*.md"))
+        commands = self.cmds("test", "ci", "smoke_test")
+        (e.spec_root / "sdd-config.yml").write_text(
+            BASE_CONFIG + "".join(f"{k}: {json.dumps(v)}\n" for k, v in commands.items()) + yaml_block(self.scans()),
+            encoding="utf-8")
+        subprocess.run(["git", "switch", "-q", "-c", "fix/soma"], cwd=e.repo, env=e.env, check=True)
+        commit_file(e, "src/a.py", "x = 1\n", "corrige soma")
+        for gate, expected in (("G5", ["test", "ci", "secrets", "dependencies"]), ("G6", ["smoke_test", "dynamic"])):
+            pass_until(path, gate)
+            out = e.run("gate", "SPEC-0001", gate, "--run")
+            status, evidence = gate_row(path, gate)
+            self.assertEqual((out.returncode, status), (0, "PASS"), out.stdout + out.stderr)
+            self.assertEqual(self.ran(), expected)
+            if gate == "G5":
+                self.assert_g5_evidence(evidence)
+        self.assertEqual(e.repo_status(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

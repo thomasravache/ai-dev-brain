@@ -573,7 +573,8 @@ class NewSpecTest(AbuseTest):
         """SPEC-0132:IT-01 — projeto novo nasce com `security.cases: fail`, sem gatilho próprio nem dispensa."""
         config = sg.parse_yaml_subset(CONFIG_TEMPLATE.read_text(encoding="utf-8")).get("security")
         self.assertIsInstance(config, dict, "sdd-config.template.yml deveria trazer o mapa `security`")
-        self.assertEqual({k: v or "{}" for k, v in config.items()}, {"cases": "fail", "extra": "{}", "waived": "{}"})
+        expected = {"cases": "fail", "extra": "{}", "waived": "{}"}  # `scans` é da SPEC-0133 (test_security_scans.py)
+        self.assertEqual({k: config.get(k) or "{}" for k in expected}, expected)
 
 
 if __name__ == "__main__":
