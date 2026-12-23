@@ -19,7 +19,7 @@ A finding fixed only in its own spec comes back in the next one. Here, every **s
    spec_graph.py guard SPEC-0042 ACH-01 --with lint:preco-nao-negativo --run lint --red abc1234 --rule rules/preco.yml
    ```
 
-A finding **asks for a destination** when its severity is in `guardrails.severities`, or from the `repeat_threshold`-th occurrence of its class on, whatever the severity (occurrences on the same day are ordered by spec, then by ID). Earlier occurrences don't change.
+A finding **asks for a destination** when its severity is in `guardrails.severities`, or from the `repeat_threshold`-th occurrence of its class on, whatever the severity (the order is the `Data` column: date and time in UTC, written by `finding`). Earlier occurrences don't change.
 
 ## Destinations, in order of preference
 
@@ -39,12 +39,13 @@ An instruction in a document (`AGENTS.md`, a guide) is not a destination: it dep
 
 ## Proof
 
-- **`--run <key>`** (preferred): the tool runs the project's command for that key at `--red`, in a temporary worktree, and at the `HEAD` of the current checkout (or of `--cwd`). It must fail in the first and pass in the second, and the `--rule` file must be the same in both: what changed was the code, not the rule. Accepted keys: `build`, `test`, `lint`, `coverage`, `arch_test`, `test_integration`, `test_e2e`, `security_scan`. A free command is never accepted.
-- **Order of commits:** rule (the command fails) → fix (it passes). `--red` is the rule commit, never the `HEAD`. `--rule` is the path from the repository root.
+- **`--run <key>`** (preferred): the tool runs the project's command for that key at `--red` and at the `HEAD` of the current checkout (or of `--cwd`), each in a clean temporary worktree. It must fail in the first and pass in the second, and the `--rule` file must be the same in both: what changed was the code, not the rule. Accepted keys: `build`, `test`, `lint`, `coverage`, `arch_test`, `test_integration`, `test_e2e`, `security_scan`. A free command is never accepted.
+- **Order of commits:** rule (the command fails) → fix (it passes). `--red` is the rule commit: an ancestor of the `HEAD`, never the `HEAD` itself. `--rule` is the path from the repository root.
 - **The tool cannot tell whether `--rule` is really the file of the rule**: it only checks that the file exists and is the same in both commits. The Reviewer checks that this file defines the rule the destination names, and that the rule is what made the red run fail.
 - **Commit before `guard --run`.** `finding` changes the spec, so in the same checkout the tree is dirty and the proof is refused: commit the record first. With the code in another worktree, use `--cwd <worktree>`: only that folder needs to be clean, and the record still goes to the spec of the current checkout. It must be a worktree of the same repository, and only makes sense with `--run`.
-- **Read the output of the red run**, which the command prints: it must fail because of the rule. The temporary worktree has only versioned files; a missing dependency also fails, and that proves nothing.
-- **`--proof "..."`** for what no command shows (e.g. "no longer compiles with a negative value"). It is recorded with the mark `(manual)`.
+- **Read the output of the red run**, which the command prints: it must fail because of the rule. A command that didn't run (exit 124, 126, 127) or was killed by a signal (128 or more) is refused.
+- **Only versioned files enter the proof.** The temporary worktrees don't have what git ignores, such as installed dependencies or a local configuration. If the command fails at `HEAD` for that reason, make it work from a clean checkout, as CI does, or use `--proof`.
+- **`--proof "..."`** for what no command shows (e.g. "no longer compiles with a negative value") or can't show in a clean checkout. It is recorded with the mark `(manual)`.
 - `guard` on a finding that already has a destination replaces it, with a new date. The previous one stays in git.
 
 ## The message teaches the fix

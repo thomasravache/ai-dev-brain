@@ -58,7 +58,7 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `impede SPEC-X --type T --reason "..." --owner "..." [--phase G2] [--tried "..."]` | Record an impediment (`spec \| decisão \| trabalho \| externo \| falha`) |
 | `resolve SPEC-X IMP-NN --resolution "..."` | Close an impediment pointing to its resolution (Emenda, answer/ADR, SPEC-NNNN, action) |
 | `finding SPEC-X --from review\|ci\|production --severity blocker\|major\|minor --class <slug> --what "..."` | Record a finding (`ACH-NN`) in the spec's `Registro de Achados`; tells how many times the class appeared, where and with which protection |
-| `guard SPEC-X ACH-NN --with <type>:<ref> (--run <key> --red <commit> --rule <file> \| --proof "...")` | Give the finding its destination (`api`, `tipo`, `lint`, `arquitetura`, `teste`, `spec`). `--run` proves it: the project's command fails at `--red` and passes at `HEAD` (`--cwd WORKTREE` for the code's folder). Without a protection: `--none "motivo" --accepted-by <person>` |
+| `guard SPEC-X ACH-NN --with <type>:<ref> (--run <key> --red <commit> --rule <file> \| --proof "...")` | Give the finding its destination (`api`, `tipo`, `lint`, `arquitetura`, `teste`, `spec`). `--run` proves it: the project's command fails at `--red` and passes at `HEAD`, each in a clean temporary checkout (`--cwd WORKTREE` when the code is in another worktree). Without a protection: `--none "motivo" --accepted-by <person>` |
 | `guardrails [--due] [--json]` | Classes of findings, repetitions, destinations and overdue reviews; read-only |
 | `set ID [ID ...] key=value ...` | Update frontmatter (`today` = current date; lists as `[A, B]`) |
 | `impacted SPEC-X` | Specs affected by a change in SPEC-X |

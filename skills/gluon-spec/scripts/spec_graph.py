@@ -69,6 +69,7 @@ FINDING_ORIGINS = ("review", "ci", "production")
 FINDING_SEVERITIES = ("blocker", "major", "minor")
 FINDING_CLASS_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 ACH_ID_RE = re.compile(r"^ACH-(\d{2,})$")
+FINDING_DATE = "%Y-%m-%dT%H:%M:%SZ"  # UTC com segundos: dá a ordem das repetições no mesmo dia
 GUARD_TYPES = ("api", "tipo", "lint", "arquitetura", "teste", "spec")
 NO_GUARD = "nenhum:"            # Destino de `guard --none`: "nenhum: <motivo>", com quem aceitou na Prova
 ACCEPTED_BY = "aceito por "
@@ -2213,7 +2214,7 @@ def findings(doc: Doc) -> list:
 
 
 def findings_by_class(project: Project) -> dict:
-    """classe → [(spec, achado)] do projeto inteiro, do mais antigo ao mais novo (no mesmo dia: por spec e por ID)."""
+    """classe → [(spec, achado)] do projeto inteiro, do mais antigo ao mais novo (no mesmo segundo: por spec e por ID)."""
     classes = defaultdict(list)
     for sid, doc in project.specs.items():
         for item in findings(doc):
@@ -2263,8 +2264,12 @@ def validate_findings(project: Project, doc: Doc, add):
         if iid in seen:
             add("ERROR", sid, f"achado {iid} duplicado")
         seen.add(iid)
-        if not valid_date(item["Data"]):
-            add("ERROR", sid, f"{iid}: 'Data' deve ser uma data YYYY-MM-DD")
+        try:  # ida e volta: o strptime sozinho aceita mês e hora sem o zero à esquerda, o que quebraria a ordem
+            dated = dt.datetime.strptime(item["Data"], FINDING_DATE).strftime(FINDING_DATE) == item["Data"]
+        except ValueError:
+            dated = False
+        if not dated:
+            add("ERROR", sid, f"{iid}: 'Data' deve ser data e hora em UTC, como 2026-12-23T14:05:31Z")
         for column, accepted in (("Origem", FINDING_ORIGINS), ("Severidade", FINDING_SEVERITIES)):
             if item[column] not in accepted:
                 add("ERROR", sid, f"{iid}: {column} '{item[column]}' inválida ({' | '.join(accepted)})")
@@ -3170,7 +3175,7 @@ def stop_process(process, own_group: bool):
 @contextmanager
 def exit_on_signals():
     """Enquanto o bloco roda, SIGTERM e SIGHUP viram SystemExit, e os `finally` limpam o que foi criado. Sinal que não
-    existe no sistema, que a pessoa mandou ignorar (nohup) ou que um bloco externo já trata fica como está."""
+    existe no sistema ou que a pessoa mandou ignorar (nohup) fica como está."""
     handled = []
 
     def leave(number, _frame):
@@ -3811,8 +3816,9 @@ def cmd_finding(project: Project, spec_id: str, origin: str, severity: str, name
         create_findings_section(doc)
     numbers = [int(m.group(1)) for item in findings(doc) for m in [ACH_ID_RE.match(item["ID"])] if m]
     iid = f"ACH-{max(numbers, default=0) + 1:02d}"
-    add_record_row(doc, FINDINGS_SECTION, {"ID": iid, "Data": today(), "Origem": origin, "Severidade": severity,
-                                           "Classe": name, "Achado": what.strip()})
+    add_record_row(doc, FINDINGS_SECTION, {"ID": iid, "Data": dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE),
+                                           "Origem": origin, "Severidade": severity, "Classe": name,
+                                           "Achado": what.strip()})
     print(f"{spec_id}/{iid} registrado: {severity}, {name} — {what.strip()}")
     entries = findings_by_class(project)[name]
     if len(entries) > 1:
@@ -3914,7 +3920,8 @@ def relative_rule(rule: str, folders) -> str:
 
 
 def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
-    """Prova de que a proteção pega o erro: o comando falha no --red, passa no HEAD, e a regra é a mesma nos dois."""
+    """Prova de que a proteção pega o erro: o comando falha no --red, passa no HEAD, e a regra é a mesma nos dois.
+    Os dois rodam num checkout temporário limpo: arquivo fora do git, na pasta da pessoa, não entra na prova."""
     if key not in GUARD_COMMANDS:
         die(f"--run aceita uma chave de comando do sdd-config ({', '.join(GUARD_COMMANDS)}), não um comando livre")
     if not project.cfg(key):
@@ -3938,6 +3945,8 @@ def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
         die(f"há alterações não commitadas em {workdir}: a prova precisa apontar um commit (commite antes, inclusive a spec)")
     if red_sha == head_sha:
         die(f"--red {red} é o próprio HEAD: a prova compara o commit da regra com o da correção")
+    if run_git(workdir, "merge-base", "--is-ancestor", red_sha, head_sha)[0] != 0:
+        die(f"--red {red} não é ancestral do HEAD {head_sha}: aponte um commit da mesma linha, anterior à correção")
     before, after = (rule_blob(workdir, commit, rule) for commit in (red_sha, head_sha))
     for commit, blob in ((f"--red {red_sha}", before), (f"HEAD {head_sha}", after)):
         if not blob:
@@ -3945,17 +3954,19 @@ def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
     if before != after:
         die(f"--rule {rule}: a regra mudou entre {red_sha} e {head_sha} — aponte em --red um commit com a regra atual")
     command = project.cfg(key)
-    with exit_on_signals(), temp_worktree(workdir, red_sha, "sdd-guard-") as folder:
+    with temp_worktree(workdir, red_sha, "sdd-guard-") as folder:
         red_exit, summary = run_shell(command, folder, own_group=True)
     if red_exit == 0:
         die(f"{key} passa no --red {red_sha} ({summary}): a regra não pega o erro")
-    if red_exit in NOT_RUN_EXITS:
-        die(f"{key} não chegou a rodar no --red {red_sha} (exit {red_exit}: {summary}): isso não prova a regra")
+    if red_exit in NOT_RUN_EXITS or red_exit >= 128 or red_exit < 0:  # negativo: o sinal chegou direto ao processo
+        die(f"{key} não rodou até o fim no --red {red_sha} (exit {red_exit}: {summary}): comando que não rodou ou foi morto "
+            "por sinal não prova a regra")
     print(f"{key} no --red {red_sha}: exit {red_exit} ({summary})")
-    with exit_on_signals():
-        head_exit, summary = run_shell(command, workdir, own_group=True)
+    with temp_worktree(workdir, head_sha, "sdd-guard-") as folder:
+        head_exit, summary = run_shell(command, folder, own_group=True)
     if head_exit != 0:
-        die(f"{key} falha no HEAD {head_sha} (exit {head_exit}: {summary}): a correção precisa passar na regra")
+        die(f"{key} falha no HEAD {head_sha}, num checkout limpo (exit {head_exit}: {summary}): a correção precisa passar na "
+            "regra. Se o comando depende de algo que o git ignora, use --proof \"...\"")
     return f"{key}: {red_sha} exit {red_exit} → {head_sha} exit 0 (regra: {rule})"
 
 
@@ -5755,9 +5766,9 @@ def main(argv=None):
     target.add_argument("--none", dest="none_reason", metavar="MOTIVO", help="sem proteção; exige --accepted-by")
     p.add_argument("--accepted-by", help="pessoa que aceitou ficar sem proteção")
     p.add_argument("--run", metavar="CHAVE", help=f"gera a prova com um comando do sdd-config: {', '.join(GUARD_COMMANDS)}")
-    p.add_argument("--red", metavar="COMMIT", help="commit que tem a regra e ainda não tem a correção (o comando precisa falhar)")
+    p.add_argument("--red", metavar="COMMIT", help="commit, ancestral do HEAD, que tem a regra e ainda não tem a correção (o comando precisa falhar)")
     p.add_argument("--rule", metavar="ARQUIVO", help="arquivo da regra, igual no --red e no HEAD")
-    p.add_argument("--cwd", help="pasta onde a prova roda (padrão: a raiz do projeto atual); o registro vai para a spec daqui")
+    p.add_argument("--cwd", help="worktree de onde sai o HEAD da prova (padrão: a atual); o registro vai para a spec daqui")
     p.add_argument("--proof", help="prova em texto livre, gravada com a marca (manual)")
     p = sub.add_parser("guardrails", help="classes de achados, repetições, destinos e revisões vencidas (só leitura)")
     p.add_argument("--due", action="store_true", help="só as proteções com a revisão vencida")
