@@ -3229,6 +3229,9 @@ def cmd_index(project: Project, stdout: bool):
     return 0
 
 
+GIT_PATHS = {"encoding": "utf-8", "errors": "surrogateescape"}  # caminho fora do UTF-8 volta igual para o sistema
+
+
 def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
     """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro).
     encoding: codificação da saída (padrão: a da máquina); errors: o que fazer com bytes fora dela (padrão: exceção)."""
@@ -4491,8 +4494,13 @@ def rule_blob(root: Path, commit: str, rule: str) -> str:
 
 def common_git_dir(folder: Path):
     """Pasta do git que as worktrees de um repositório compartilham; None fora de um repositório."""
-    code, out, _ = run_git(folder, "rev-parse", "--git-common-dir")
-    return (folder / out.strip()).resolve() if code == 0 else None
+    return git_path(folder, "--git-common-dir")
+
+
+def git_path(folder: Path, option: str):
+    """Um caminho do `git rev-parse`, inteiro mesmo com quebra de linha no nome; None se o git falhar."""
+    code, out, _ = run_git(folder, "rev-parse", option, **GIT_PATHS)
+    return Path(os.path.realpath(folder / out.removesuffix("\n"))) if code == 0 else None
 
 
 def relative_rule(rule: str, folders) -> str:
@@ -4778,6 +4786,9 @@ Para encerrar antes do prazo: `mandate stop --by <nome>`.
 NO_MANDATE = "nenhum mandato: só uma pessoa autoriza, com `mandate start`"
 MANDATE_STOP_EXIT = 3
 CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})", re.MULTILINE)
+# Uma worktree na saída sem -z. Fora deste formato, o caminho tem quebra de linha e não dá para saber onde ele termina.
+WORKTREE_BLOCK_RE = re.compile(r"worktree .+\n(?:bare|HEAD [0-9a-f]+(?:\n(?:branch .+|detached))?)"
+                               r"(?:\nlocked(?: .*)?)?(?:\nprunable(?: .*)?)?\n?")
 APPROVAL_FIELD_RE = re.compile(r"^\s*[\"']?(status|approved_by|approved_at)[\"']?\s*:")
 
 
@@ -4878,12 +4889,12 @@ def load_mandates(folder: Path, clock: dt.datetime) -> dict:
         paths = mandate_files(folder)
     except OSError as error:
         paths = []
-        found["unread"].append(f"pasta de mandatos ilegível, {folder}: {error.strerror}")
+        found["unread"].append(printable(f"pasta de mandatos ilegível, {folder}: {error.strerror}"))
     for path in paths:
         try:
             found["mandates"].append(read_mandate(path, clock))
         except OSError as error:
-            found["unread"].append(f"mandato ilegível, {path}: {error.strerror}")
+            found["unread"].append(printable(f"mandato ilegível, {path}: {error.strerror}"))
         except ValueError as error:
             found["problems"].append(printable(f"mandato ilegível, {path}: {error}"))
     active = found["active"] = [m for m in found["mandates"] if m["status"] == "active" and clock < m["until"]]
@@ -4893,30 +4904,90 @@ def load_mandates(folder: Path, clock: dt.datetime) -> dict:
     return found
 
 
-def in_repository(folder: Path, repository: Path) -> bool:
-    """A pasta é uma worktree deste repositório? A que foi apagada do disco, não. Sem permissão, sim: a leitura é que falha."""
+def listed_worktrees(root: Path):
+    """([linhas do git sobre cada worktree], problemas), a principal primeiro. O caminho vem inteiro, sem aparar."""
+    code, out, _ = run_git(root, "worktree", "list", "--porcelain", "-z", **GIT_PATHS)
+    if code == 0:
+        return [block.split("\0") for block in out.split("\0\0") if block], []
+    code, out, error = run_git(root, "worktree", "list", "--porcelain", **GIT_PATHS)  # git anterior ao 2.36, sem o -z
+    if code != 0:
+        return [], [f"outras worktrees não conferidas, `git worktree list` falhou: {error.strip()}"]
+    blocks = [block for block in out.split("\n\n") if block]
+    unsafe = [block for block in blocks if not WORKTREE_BLOCK_RE.fullmatch(block)]
+    return ([block.split("\n") for block in blocks if block not in unsafe],
+            [f"worktree não conferida, caminho com quebra de linha: {block}" for block in unsafe])
+
+
+def is_worktree(path: Path, repository: Path) -> bool:
+    """A pasta existe, e o git a reconhece como a raiz de uma worktree deste repositório?"""
     try:
-        return common_git_dir(folder) == repository
-    except (FileNotFoundError, NotADirectoryError):
+        return git_path(path, "--git-common-dir") == repository and git_path(path, "--show-toplevel") == Path(os.path.realpath(path))
+    except OSError:
         return False
-    except PermissionError:
+
+
+def is_missing(path: Path) -> bool:
+    try:
+        path.lstat()
+        return False
+    except (FileNotFoundError, NotADirectoryError):
         return True
+    except OSError:
+        return False
 
 
-def mandate_folders(project: Project) -> list:
-    """As pastas de mandatos deste projeto em todas as worktrees do repositório, a atual primeiro. No modo privado, só há uma."""
+def main_worktree(root: Path, listed: Path, repository: Path) -> Path:
+    """O checkout principal. Com a pasta do git separada, o git lista essa pasta no lugar dele."""
+    if is_worktree(listed, repository):
+        return listed
+    try:
+        return main_checkout(git_path(root, "--show-toplevel") or root)
+    except (OSError, RuntimeError, ValueError):  # RuntimeError: laço de links no resolve(), até o Python 3.12
+        return listed
+
+
+def worktree_roots(root: Path):
+    """(raízes das worktrees do repositório, o que não deu para conferir). Só fica de fora, sem aviso, a que não existe mais
+    e o git marca para limpeza, e o repositório principal sem arquivos (bare)."""
+    repository = common_git_dir(root)
+    if repository is None:
+        broken = any(os.path.lexists(folder / ".git") for folder in (root, *root.parents))
+        return [], [f"outras worktrees não conferidas: o git não reconhece {root}"] if broken else []
+    entries, problems = listed_worktrees(root)
+    roots = []
+    for number, (first, *marks) in enumerate(entries):
+        listed = path = Path(first[len("worktree "):])
+        if "bare" in marks:
+            continue
+        if number == 0:
+            path = main_worktree(root, listed, repository)
+        if is_worktree(path, repository):
+            roots.append(path)
+        elif not (is_missing(path) and any(mark.startswith("prunable") for mark in marks)):
+            what = "checkout principal não conferido" if number == 0 else "worktree não conferida"
+            problems.append(f"{what}, {listed}: a pasta não pode ser lida ou o git não a reconhece; se existe, rode "
+                            "`mandate stop` nela")
+    return roots, problems
+
+
+def mandate_folders(project: Project):
+    """(pastas de mandatos deste projeto em todas as worktrees, a atual primeiro; o que não deu para conferir). No modo
+    privado, só há uma pasta."""
     if project.private:
-        return [project.mandates_dir]
-    repository = common_git_dir(project.root)
-    subfolder = run_git(project.root, "rev-parse", "--show-prefix")[1].rstrip("\n")
-    roots = [main_checkout(project.root), *(Path(entry["path"]) / subfolder for entry in list_worktrees(project))]
-    folders = [project.mandates_dir] + [root / "docs" / "mandates" for root in roots if in_repository(root, repository)]
-    return list(dict.fromkeys(folder.resolve() for folder in folders))
+        return [project.mandates_dir], []
+    roots, problems = worktree_roots(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix", **GIT_PATHS)[1].removesuffix("\n")
+    folders = {}
+    for folder in [project.mandates_dir, *(root / subfolder / "docs" / "mandates" for root in roots)]:
+        folders.setdefault(os.path.realpath(folder), folder)
+    return list(folders.values()), [printable(problem) for problem in problems]
 
 
 def load_everywhere(project: Project, clock: dt.datetime) -> dict:
-    """O load_mandates somado de todas as worktrees."""
-    found = [load_mandates(folder, clock) for folder in mandate_folders(project)]
+    """O load_mandates somado de todas as worktrees; a que não deu para conferir conta como problema de acesso."""
+    folders, unchecked = mandate_folders(project)
+    found = [load_mandates(folder, clock) for folder in folders]
+    found.append({"mandates": [], "active": [], "problems": unchecked, "unread": unchecked})
     return {key: [item for one in found for item in one[key]] for key in found[0]}
 
 
@@ -5090,7 +5161,7 @@ def cmd_mandate_start(project: Project, by: str, until: str, objective: str, ids
         die("; ".join(found["problems"]) + " — corrija antes de criar outro")
     if found["active"]:
         other = found["active"][0]
-        die(f"{other['id']} está ativo até {instant_text(other['until'])} em {other['path'].parent}: encerre com "
+        die(f"{other['id']} está ativo até {instant_text(other['until'])} em {printable(str(other['path'].parent))}: encerre com "
             "`mandate stop --by <nome>`")
     mid = f"MAND-{max((mandate_number(m['id']) for m in found['mandates']), default=0) + 1:04d}"
     values = (mid, quoted(name), clock.isoformat(), deadline.isoformat(), fmt_value(scope), quoted(objective), quoted(rule),
@@ -5137,14 +5208,18 @@ def cmd_mandate_stop(project: Project, by: str) -> int:
     found = load_everywhere(project, clock)
     if not found["active"] and not found["unread"]:
         die("nada a encerrar: " + ("; ".join(found["problems"]) or current_mandate(project, clock)[2]))
-    failures = found["unread"]
+    failures, changed = found["unread"], []
     for mandate in found["active"]:
-        folder = mandate["path"].parent
+        folder = printable(str(mandate["path"].parent))
         try:
             end_mandate(mandate, name, clock)
             print(f"{mandate['id']} encerrado por {name} em {instant_text(clock)} — {folder}")
-        except OSError as error:
-            failures.append(f"{mandate['id']} segue ativo em {folder}: {error.strerror}")
+            changed.append(folder)
+        except (OSError, ValueError) as error:
+            failures.append(f"{mandate['id']} segue ativo em {folder}: {error}")
+    if changed and not project.private:  # no modo privado, o commit sai no fim do comando
+        print("Faça o commit em cada pasta que mudou; sem ele, uma worktree nova traz o mandato ainda ativo:")
+        print("\n".join(f"  {folder}" for folder in dict.fromkeys(changed)))
     for failure in failures:
         print(f"erro: {failure}", file=sys.stderr)
     return 1 if failures else 0

@@ -294,12 +294,13 @@ A mandate counts only in the worktree where its file is: run `start` and `next` 
 - `continue` (exit 0): do `step` for `spec`, with every gate as usual, then ask again. Follow the text of `step`, not `kind`. `skipped` tells which specs wait, and why.
 - `stop` (exit 3), or anything else, an error included: stop. Report what was done, the decisions taken and what waits for the person (`reason`, `detail`, `skipped`).
 
-**A step you can't finish** must not hold the rest of the scope. Record it with `impede`, then run `mandate next` again, which moves on to another spec, when the step:
+**A step you can't finish** must not hold the rest of the scope. Record it with `impede` (what is missing or was refused, and why), do what doesn't depend on it, and run `mandate next` again, which moves on to another spec. That is the case when the step:
 
 - depends on a merge the mandate doesn't allow, on CI, on an access or on an answer from the person;
-- repeats with no progress since the last answer.
+- repeats with no progress since the last `mandate next`;
+- was refused by the tool, the platform or its permission mode: never try the same thing another way, and don't stop to ask in the middle of the work. The request goes in the final report.
 
-When the cause is gone, close it with `resolve` and the spec comes back.
+Use `resolve` only when the cause is really gone: CI finished, the access is back, something changed since the step repeated. What waits for the person (merge, answer, decision, `falha`) closes only with their answer.
 
 **Doubts:** look for the answer in the order of `doubts.sources`, then apply `doubts.rule`, the person's own rule, which never overrides an accepted ADR:
 
@@ -309,7 +310,7 @@ When the cause is gone, close it with `resolve` and the spec comes back.
 
 No answer there: take the recommended option; on a tie, the easiest to undo. Record the decision, the source and the reason in the spec (*Emendas*, as a clarification that doesn't change the contract, or *Como foi feito* in the delivery report) and list it in the final report. A doubt that **can't be undone**, changes the approved contract or goes against an accepted ADR is not yours to decide: `impede --type decisão` (`spec` for a wrong contract) and ask `mandate next` again.
 
-**A mandate never grants** H1, production, spending, deleting data or credentials. H2 still comes from the person, or from `h2_policy: auto-on-green` that they approved. Merge only with `--allow merge` in the mandate (`mandate status` shows it) and with H1, G5 and CI green. After 3 consecutive FAILs on a gate the spec is skipped until the person resolves the `falha` impediment: run `resolve` only with their answer.
+**A mandate never grants** H1, production, spending, deleting data or credentials. H2 still comes from the person, or from `h2_policy: auto-on-green` that they approved. Merge only with `--allow merge` in the mandate (`mandate status` shows it) and with H1, G5 and CI green. After 3 consecutive FAILs on a gate the spec is skipped until the person resolves the `falha` impediment.
 
 ## Amendments
 
