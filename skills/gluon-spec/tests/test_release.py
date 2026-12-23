@@ -3,7 +3,8 @@
 Run: python3 -m unittest discover -s skills/gluon-spec/tests -p test_release.py
 
 O projeto nasce uma vez (`setUpModule`) e cada teste recebe uma cópia, num repositório git temporário. O marcador da
-versão é `app/version.txt`, e o último commit que o mudou é a versão 1.0.0. Antes dela só a SPEC-0001 foi entregue:
+versão é `app/version.txt`, e o último commit que o mudou é a versão 1.0.0, com o INDEX.md daquele momento. Antes dela só
+a SPEC-0001 foi entregue:
 
     SPEC-0001 feature, entregue antes da versão    SPEC-0004 épico
     SPEC-0002 feature, aprovada                    SPEC-0005 refactor, filha do épico, aprovada
@@ -18,23 +19,26 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 from test_properties import PrivateRepo, Repo, process
-from test_spec_graph import SKILL, Project, sg
+from test_spec_graph import SCRIPT, SKILL, Project, sg
 
 CONFIG = "docs/specs/sdd-config.yml"
 INDEX = "docs/specs/INDEX.md"
 CHANGELOG = "CHANGELOG.md"
 MARKER = "app/version.txt"
 DIRTY = r"árvore suja|sem commit|não commitad"
-OLD_INDEX = "# índice da última versão\n"
+# Frases que só valem quando tudo voltou ou nada foi commitado; "não voltaram" pode.
+CLAIMS = r"(?<!não )(?:voltaram|voltou|foram restaurados)|nada foi commitado"
 CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 
 HEADER = "# Changelog\n\nMudanças do projeto.\n\n"
@@ -60,10 +64,12 @@ RELEASED = """## [1.0.0] - 2026-01-10
 """
 
 # Programa do release_prepare: anota o que viu e faz o que o modo pede. Uso: prepare.py RASTRO MODO CÓDIGO
+# `edit` faz o papel da pessoa que edita um arquivo enquanto o comando roda; `wait` faz o mesmo e espera um sinal.
 PREPARE = '''import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 trace, mode, code = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
@@ -78,13 +84,30 @@ with trace.open("a", encoding="utf-8") as f:
     f.write(json.dumps({"specs": os.environ.get("SDD_RELEASE_SPECS"), "cwd": os.getcwd(),
                         "index": read("docs/specs/INDEX.md"), "changelog": read("CHANGELOG.md")}) + "\\n")
 if mode in ("bump", "mess", "mess-staged"):
-    Path("app/version.txt").write_text("1.1.0\\n", encoding="utf-8")
+    with Path("app/version.txt").open("a", encoding="utf-8") as f:
+        f.write("mais uma\\n")
 if mode.startswith("mess"):
     Path("README.md").unlink()
     Path("gerado").mkdir()
     Path("gerado/novo.txt").write_text("feito pelo comando\\n", encoding="utf-8")
 if mode == "mess-staged":
     subprocess.run(["git", "add", "-A", "."], check=True)
+if mode in ("edit", "wait"):
+    Path("src/a.txt").write_text("edição da pessoa\\n", encoding="utf-8")
+if mode == "wait":
+    Path(str(trace) + ".ready").touch()
+    time.sleep(60)
+if mode == "commit":
+    subprocess.run(["git", "commit", "-qam", "commit do comando"], check=True)
+if mode == "branch":
+    subprocess.run(["git", "checkout", "-q", "-b", "do-comando"], check=True)
+if mode == "lock":
+    Path("README.md").write_text("do comando\\n", encoding="utf-8")
+    Path(".git/index.lock").touch()
+if mode == "special":
+    for path in Path("especial").iterdir():
+        if path.name != "a.txt":
+            path.write_text("do comando\\n", encoding="utf-8")
 sys.exit(code)
 '''
 
@@ -112,7 +135,8 @@ def setUpModule():
         p.set(sid, status="approved", approved_by="ana", approved_at="2026-01-02")
     p.set("SPEC-0001", status="implemented")
     write(root, MARKER, "1.0.0\n")
-    write(root, INDEX, OLD_INDEX)
+    _BASE["index"] = p.run("index", "--stdout").stdout[:-1].encode("utf-8")
+    write(root, INDEX, _BASE["index"].decode("utf-8"))
     write(root, CHANGELOG, HEADER + UNRELEASED + RELEASED)
     commit(root, "chore: versão 1.0.0")
     write(root, "src/a.txt", "depois da versão\n")
@@ -187,6 +211,7 @@ class ReleaseTest(unittest.TestCase):
     def project(self, policy="index_policy: release\n", marker=f'release_marker: "{MARKER}"\n', prepare=None) -> Repo:
         """Cópia do projeto com as três chaves no sdd-config, já commitadas. prepare=None: o comando que só anota."""
         self.count += 1
+        self.trace.unlink(missing_ok=True)
         root = self.tmp / f"repo{self.count}"
         shutil.copytree(_BASE["tmp"] / "base", root, symlinks=True)
         p = Repo(root)
@@ -238,6 +263,18 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.ran(), [], f"release com exit {code} não roda o release_prepare")
         return out
 
+    def new_version(self, p: Repo):
+        """O PR de versão: o marcador sobe, o INDEX.md fica em dia e tudo vira um commit."""
+        write(p.root, MARKER, "1.1.0\n")
+        write(p.root, INDEX, p.run("index", "--stdout").stdout[:-1])
+        commit(p.root, "chore: versão 1.1.0")
+
+    def failing(self, mode: str, code=1, **options) -> Repo:
+        """Projeto com uma spec entregue e um release_prepare que faz o que `mode` pede e sai com `code`."""
+        p = self.project(prepare=f"release_prepare: {json.dumps(self.command(mode, code))}\n", **options)
+        self.close(p, "SPEC-0002")
+        return p
+
     def released(self, p: Repo, *ids):
         """`release` com sucesso; confere a lista de specs que o comando de versão recebeu."""
         out = p.run("release")
@@ -277,7 +314,7 @@ class IndexPolicyTest(ReleaseTest):
             with self.subTest(command=args[0]):
                 out = p.run(*args)
                 self.assertEqual(out.returncode, 0, seen(out))
-                self.assertEqual((p.root / INDEX).read_bytes(), OLD_INDEX.encode(),
+                self.assertEqual((p.root / INDEX).read_bytes(), _BASE["index"],
                                  f"com index_policy: release, `{args[0]}` não toca no INDEX.md{seen(out)}")
         text = out.stdout + out.stderr
         self.assertIn("release", text, "o `index` avisa que o índice só muda no release")
@@ -298,7 +335,7 @@ class IndexPolicyTest(ReleaseTest):
         current = p.run("index", "--stdout")
         self.assertEqual(current.returncode, 0, seen(current))
         self.assertRegex(current.stdout, r"\[SPEC-0002\].*\| in-progress \|")
-        self.assertEqual((p.root / INDEX).read_bytes(), OLD_INDEX.encode())
+        self.assertEqual((p.root / INDEX).read_bytes(), _BASE["index"])
         self.configure(p, "index_policy: commit\n")
         self.assertEqual(p.run("index", "--stdout").stdout, current.stdout)
 
@@ -349,8 +386,11 @@ class CompatibilityTest(ReleaseTest):
 
 # ---------------------------------------------------------------- release: o que entra
 
+COMMIT, RELEASE = "index_policy: commit\n", "index_policy: release\n"
+
+
 class ReleaseScopeTest(ReleaseTest):
-    def preview(self, p: Repo, *ids):
+    def preview(self, p: Repo, *ids, mode="ok"):
         """`release --dry-run` lista exatamente `ids`, com as entradas e o comando, e não grava nem executa."""
         before = self.state(p.root)
         out = p.run("release", "--dry-run")
@@ -359,33 +399,105 @@ class ReleaseScopeTest(ReleaseTest):
         self.assertEqual(self.ran(), [], "--dry-run não roda o release_prepare")
         self.assertEqual(sorted(set(re.findall(r"SPEC-\d{4}", out.stdout))), list(ids), f"specs da versão{seen(out)}")
         self.assertEqual(groups(out.stdout), self.entries(p, *ids), f"entradas erradas{seen(out)}")
-        self.assertIn(self.command(), out.stdout, "--dry-run mostra o comando que rodaria")
+        self.assertIn(self.command(mode), out.stdout, "--dry-run mostra o comando que rodaria")
 
     def test_dry_run_lists_the_specs_closed_since_the_version(self):
         """SPEC-0125:UT-03 — fecha fora de ordem; o épico entregue não entra, a filha dele sim."""
-        p = self.project()
-        self.close(p, "SPEC-0005", "SPEC-0003", "SPEC-0002", "SPEC-0004")
-        self.preview(p, "SPEC-0002", "SPEC-0003", "SPEC-0005")
+        for policy in (COMMIT, RELEASE):
+            with self.subTest(policy=policy):
+                p = self.project(policy)
+                self.close(p, "SPEC-0005", "SPEC-0003", "SPEC-0002", "SPEC-0004")
+                self.preview(p, "SPEC-0002", "SPEC-0003", "SPEC-0005")
 
     def test_old_delivery_touched_again_is_not_new(self):
         """SPEC-0125:UT-03 — conta o status no commit do marcador, não o arquivo ter mudado de texto ou de nome."""
-        p = self.project()
-        old = p.path("SPEC-0001")
-        p.edit("SPEC-0001", "# SPEC-0001", "Nota acrescentada depois.\n\n# SPEC-0001")
-        git(p.root, "mv", old.relative_to(p.root).as_posix(), "docs/specs/SPEC-0001-nome-novo.md")
-        self.close(p, "SPEC-0002")
-        self.preview(p, "SPEC-0002")
+        for policy in (COMMIT, RELEASE):
+            with self.subTest(policy=policy):
+                p = self.project(policy)
+                old = p.path("SPEC-0001")
+                p.edit("SPEC-0001", "# SPEC-0001", "Nota acrescentada depois.\n\n# SPEC-0001")
+                git(p.root, "mv", old.relative_to(p.root).as_posix(), "docs/specs/SPEC-0001-nome-novo.md")
+                self.close(p, "SPEC-0002")
+                self.preview(p, "SPEC-0002")
 
     def test_delivery_from_a_branch_older_than_the_version_is_new(self):
         """SPEC-0125:UT-03 — a branch fechou a spec antes da versão, mas só entrou na base depois dela."""
+        for policy in (COMMIT, RELEASE):
+            with self.subTest(policy=policy):
+                p = self.project(policy)
+                git(p.root, "checkout", "-qb", "antiga")
+                self.close(p, "SPEC-0003")
+                git(p.root, "checkout", "-q", "main")
+                self.new_version(p)
+                git(p.root, "merge", "-q", "--no-ff", "-m", "merge", "antiga")
+                self.preview(p, "SPEC-0003")
+
+    def test_delivery_parallel_to_the_version_pr_is_not_lost(self):
+        """SPEC-0125:UT-09 — fechada na base com o PR de versão aberto: entra na seguinte, com merge, squash ou rebase."""
+        def merge(p):
+            git(p.root, "merge", "-q", "--no-ff", "-m", "chore: versão 1.1.0", "versao")
+
+        def squash(p):
+            git(p.root, "merge", "-q", "--squash", "versao")
+            git(p.root, "commit", "-qm", "chore: versão 1.1.0")
+
+        def rebase(p):
+            git(p.root, "rebase", "-q", "main", "versao")
+            git(p.root, "checkout", "-q", "main")
+            git(p.root, "merge", "-q", "--ff-only", "versao")
+
+        for enter in (merge, squash, rebase):
+            with self.subTest(how=enter.__name__):
+                p = self.project(prepare=f"release_prepare: {json.dumps(self.command('bump'))}\n")
+                self.close(p, "SPEC-0002")
+                git(p.root, "checkout", "-q", "-b", "versao")
+                self.released(p, "SPEC-0002")
+                commit(p.root, "chore: versão 1.1.0")
+                git(p.root, "checkout", "-q", "main")
+                self.close(p, "SPEC-0003")
+                enter(p)
+                self.preview(p, "SPEC-0003", mode="bump")
+                self.released(p, "SPEC-0003")
+                commit(p.root, "chore: versão 1.2.0")
+                self.refused(p, 3)  # entrou uma vez só
+
+    def test_marker_changed_for_another_reason_does_not_hide_a_delivery(self):
+        """SPEC-0125:UT-09 (commit comum que muda o arquivo do marcador, sem PR de versão)"""
         p = self.project()
-        git(p.root, "checkout", "-qb", "antiga")
-        self.close(p, "SPEC-0003")
-        git(p.root, "checkout", "-q", "main")
-        write(p.root, MARKER, "1.1.0\n")
-        commit(p.root, "chore: versão 1.1.0")
-        git(p.root, "merge", "-q", "--no-ff", "-m", "merge", "antiga")
-        self.preview(p, "SPEC-0003")
+        p.set("SPEC-0003", title='"Estado | implemented | na lista"')  # o título não é o status
+        self.new_version(p)
+        self.close(p, "SPEC-0002", "SPEC-0003", "SPEC-0004")
+        write(p.root, MARKER, "1.1.0\noutro campo\n")
+        commit(p.root, "feat: muda outro campo do arquivo do marcador")
+        self.preview(p, "SPEC-0002", "SPEC-0003")
+
+    def test_index_already_up_to_date_does_not_hide_a_delivery(self):
+        """SPEC-0125:UT-09 (projeto que adota a política: o INDEX.md já mostra a entrega que ainda não tem versão)"""
+        p = self.project()
+        self.close(p, "SPEC-0002")
+        write(p.root, INDEX, p.run("index", "--stdout").stdout[:-1])
+        commit(p.root, "docs: índice em dia")
+        self.preview(p, "SPEC-0002")
+
+    def test_only_the_marker_counts_without_an_index(self):
+        """SPEC-0125:UT-09 (sem INDEX.md na HEAD, ou com `index_policy: commit`, as entregas antigas não voltam)"""
+        def removed(p):
+            git(p.root, "rm", "-q", INDEX)
+
+        def ignored(p):
+            removed(p)
+            write(p.root, ".gitignore", INDEX + "\n")
+            write(p.root, INDEX, "# índice que só existe nesta máquina\n")
+
+        def outdated(p):
+            write(p.root, INDEX, "# índice que ninguém regravou\n")
+
+        for policy, change in ((RELEASE, removed), (RELEASE, ignored), (COMMIT, outdated), ("", outdated)):
+            with self.subTest(policy=policy, index=change.__name__):
+                p = self.project(policy)
+                change(p)
+                self.close(p, "SPEC-0002")
+                self.preview(p, "SPEC-0002")
 
     def test_nothing_closed_since_the_version(self):
         """SPEC-0125:UT-04"""
@@ -394,8 +506,7 @@ class ReleaseScopeTest(ReleaseTest):
 
         def already_released(p):
             self.close(p, "SPEC-0002")
-            write(p.root, MARKER, "1.1.0\n")
-            commit(p.root, "chore: versão 1.1.0")
+            self.new_version(p)
 
         for label, prepare in (("nenhuma", lambda p: None), ("só o épico", epic_only),
                                ("entregue e já versionada", already_released)):
@@ -514,6 +625,30 @@ class ReleaseFailureTest(ReleaseTest):
                                      f"a mensagem deveria dizer que há mudança sem commit{seen(out)}")
                     self.assertNotIn("release_marker", out.stdout + out.stderr, "o marcador está certo")
 
+    def test_shallow_clone_is_refused(self):
+        """SPEC-0125:UT-06 (clone raso: o último commit do marcador pode ser outro)"""
+        origin = self.project()
+        self.close(origin, "SPEC-0002")
+        root = self.tmp / "raso"
+        git(self.tmp, "clone", "-q", "--depth", "1", origin.root.as_uri(), str(root))
+        out = self.refused(Repo(root), 2)
+        self.assertRegex((out.stdout + out.stderr).lower(), "raso|shallow")
+
+    def test_unreadable_changelog_is_refused(self):
+        """SPEC-0125:UT-06 (CHANGELOG fora de UTF-8: mensagem com o arquivo, e não um traceback)"""
+        p = self.project()
+        (p.root / CHANGELOG).write_bytes((HEADER + UNRELEASED + RELEASED).encode("latin-1"))
+        self.close(p, "SPEC-0002")
+        before = self.state(p.root)
+        for args in ((), ("--dry-run",)):
+            with self.subTest(args=args):
+                out = process(p.root, "release", *args)
+                self.assertEqual(out.returncode, 2, seen(out))
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertIn(CHANGELOG, out.stderr)
+                self.assertEqual(self.state(p.root), before)
+                self.assertEqual(self.ran(), [])
+
     def test_private_mode_is_refused(self):
         """SPEC-0125:UT-06 (modo privado: o índice não está no repositório do time)"""
         e = PrivateRepo(self.tmp / "privado")
@@ -529,6 +664,169 @@ class ReleaseFailureTest(ReleaseTest):
         self.assertIn("privado", "\n".join(message), "a mensagem de erro, e não só a faixa do modo, diz o motivo")
         self.assertEqual((self.state(e.repo), self.state(e.spec_root)), before, "nada muda nos dois repositórios")
         self.assertEqual(self.ran(), [])
+
+
+# ---------------------------------------------------------------- release: o trabalho da pessoa
+
+class WorkSafetyTest(ReleaseTest):
+    def files(self, p: Repo) -> dict:
+        """{arquivo: bytes} do disco, sem depender do `git status`."""
+        return {path.relative_to(p.root).as_posix(): path.read_bytes() for path in p.root.rglob("*")
+                if path.is_file() and ".git" not in path.relative_to(p.root).parts}
+
+    def interrupted(self, p: Repo, number: int):
+        """`release` num processo de verdade, que recebe o sinal com o release_prepare no meio do trabalho."""
+        ready = Path(str(self.trace) + ".ready")
+        ready.unlink(missing_ok=True)
+        with subprocess.Popen([sys.executable, str(SCRIPT), "release"], cwd=p.root, env=dict(os.environ, PYTHONUTF8="1"),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8") as run:
+            try:
+                end = time.monotonic() + 30
+                while not ready.exists() and run.poll() is None and time.monotonic() < end:
+                    time.sleep(0.02)
+                self.assertTrue(ready.exists(), "preparo do teste: o release_prepare não chegou a rodar")
+                run.send_signal(number)
+                out, err = run.communicate(timeout=30)
+            finally:
+                run.kill()
+        return subprocess.CompletedProcess("release", run.returncode, out, err)
+
+    def saved(self, p: Repo, out, rel: str) -> list:
+        """Conteúdos de `rel` nos objetos do git cujo SHA a saída traz."""
+        found = []
+        for sha in set(re.findall(r"\b[0-9a-f]{7,40}\b", out.stdout + out.stderr)):
+            shown = subprocess.run(["git", "show", f"{sha}:{rel}"], check=False, cwd=p.root, capture_output=True)
+            if shown.returncode == 0:
+                found.append(shown.stdout.decode("utf-8"))
+        return found
+
+    def test_git_status_that_fails_stops_the_release(self):
+        """SPEC-0125:UT-10 — com um submódulo quebrado não dá para saber se há trabalho sem commit."""
+        for mode, code in (("ok", 0), ("mess", 1)):
+            with self.subTest(mode=mode):
+                p = self.failing(mode, code)
+                git(p.root, "update-index", "--add", "--cacheinfo", f"160000,{git(p.root, 'rev-parse', 'HEAD').strip()},sub")
+                git(p.root, "commit", "-qm", "chore: submódulo")
+                write(p.root, "sub/.git", "gitdir: /nao-existe\n")
+                write(p.root, "src/a.txt", "trabalho da pessoa\n")
+                broken = subprocess.run(["git", "status", "--porcelain"], check=False, cwd=p.root, capture_output=True)
+                self.assertNotEqual(broken.returncode, 0, "preparo do teste: o git status deveria falhar")
+                before = self.files(p)
+                out = p.run("release")
+                self.assertEqual(out.returncode, 2, f"git status que falha: release sai com 2{seen(out)}")
+                self.assertEqual(self.files(p), before, "nada é gravado nem revertido")
+                self.assertEqual(self.ran(), [])
+                self.assertIn("git status", out.stdout + out.stderr)
+
+    def test_assume_unchanged_file_keeps_the_local_change(self):
+        """SPEC-0125:UT-10 — o `git status` não mostra o arquivo, e a restauração não passa por cima dele."""
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            for rel in ("src/a.txt", CHANGELOG):
+                for mode in ("ok", "mess", "mess-staged"):
+                    with self.subTest(flag=flag, file=rel, mode=mode):
+                        p = self.failing(mode)
+                        git(p.root, "update-index", flag, rel)
+                        write(p.root, rel, HEADER + "trabalho da pessoa\n\n" + RELEASED)
+                        before = self.files(p)
+                        out = p.run("release")
+                        self.assertEqual(out.returncode, 1, seen(out))
+                        after = self.files(p)
+                        after.pop("gerado/novo.txt", None)
+                        self.assertEqual(after, before)
+
+    def test_edit_made_while_the_command_runs_is_kept_in_a_git_object(self):
+        """SPEC-0125:UT-10 — o arquivo volta, e a edição fica no objeto cujo SHA a saída traz; também na interrupção."""
+        for label, mode in (("comando que falha", "edit"), ("interrupção", "wait")):
+            with self.subTest(case=label):
+                p = self.failing(mode)
+                before = self.state(p.root)
+                out = p.run("release") if mode == "edit" else self.interrupted(p, signal.SIGTERM)
+                self.assertNotEqual(out.returncode, 0, seen(out))
+                self.assertEqual(self.state(p.root), before, f"os arquivos versionados voltam{seen(out)}")
+                self.assertIn("edição da pessoa\n", self.saved(p, out, "src/a.txt"),
+                              f"nenhum SHA da saída tem a edição (git show <sha>:src/a.txt){seen(out)}")
+
+    def test_command_that_commits_or_switches_branch(self):
+        """SPEC-0125:UT-11 — exit 1, nada é restaurado, e a mensagem diz de qual commit partiu e como desfazer."""
+        for mode in ("commit", "branch"):
+            for code in (0, 4):
+                with self.subTest(mode=mode, code=code):
+                    p = self.failing(mode, code)
+                    head = git(p.root, "rev-parse", "HEAD").strip()
+                    out = p.run("release")
+                    text = out.stdout + out.stderr
+                    self.assertEqual(out.returncode, 1, f"o comando não pode mexer na história nem na branch{seen(out)}")
+                    self.assertIn(head[:7], text, f"a mensagem cita o commit anterior{seen(out)}")
+                    self.assertRegex(text, r"git (reset|switch|checkout|branch)", "e diz como desfazer")
+                    self.assertNotRegex(text.lower(), CLAIMS)
+                    index = (p.root / INDEX).read_text(encoding="utf-8")
+                    self.assertEqual(index + "\n", p.run("index", "--stdout").stdout, "o INDEX.md do release continua lá")
+                    self.assertIn("- Carrinho (SPEC-0002)\n", (p.root / CHANGELOG).read_text(encoding="utf-8"))
+                    if mode == "commit":
+                        self.assertEqual(git(p.root, "log", "-1", "--format=%s %P").strip(), f"commit do comando {head}")
+                    else:
+                        self.assertEqual(git(p.root, "rev-parse", "--abbrev-ref", "HEAD").strip(), "do-comando")
+
+    def test_restore_that_fails_says_so(self):
+        """SPEC-0125:UT-05 (o comando deixa .git/index.lock: o git não consegue voltar os arquivos)"""
+        p = self.failing("lock")
+        out = p.run("release")
+        self.assertEqual(out.returncode, 1, seen(out))
+        text = (out.stdout + out.stderr).lower()
+        self.assertNotRegex(text, CLAIMS, "não diz que voltou o que não voltou")
+        self.assertRegex(text, r"não (?:\w+ )?(?:restaur|volt|consegui)", f"avisa que os arquivos não voltaram{seen(out)}")
+
+    def test_interruption_restores_the_files(self):
+        """SPEC-0125:UT-05 (SIGTERM e Ctrl-C com o release_prepare rodando)"""
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number.name):
+                p = self.failing("wait")
+                before = self.state(p.root)
+                out = self.interrupted(p, number)
+                self.assertNotEqual(out.returncode, 0, f"interrompido não é sucesso{seen(out)}")
+                self.assertEqual(self.state(p.root), before, f"os arquivos voltam{seen(out)}")
+
+    def test_names_with_pathspec_characters(self):
+        """SPEC-0125:UT-05 e SPEC-0125:UT-10 — nome de arquivo não é padrão: volta o que o comando mudou, e só isso."""
+        for hidden in (False, True):
+            with self.subTest(neighbor_with_local_change=hidden):
+                p = self.project(prepare=f"release_prepare: {json.dumps(self.command('special', 1))}\n")
+                for name in ("[a].txt", ":topo.txt", "com espaço é.txt", "a.txt"):
+                    write(p.root, f"especial/{name}", "v1\n")
+                self.close(p, "SPEC-0002")
+                if hidden:
+                    git(p.root, "update-index", "--assume-unchanged", "especial/a.txt")
+                    write(p.root, "especial/a.txt", "trabalho da pessoa\n")
+                before = self.state(p.root)
+                out = p.run("release")
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertEqual(self.state(p.root), before)
+
+    def test_marker_with_pathspec_characters(self):
+        """SPEC-0125:UT-06 (o marcador é um nome, não um padrão que casa com outro arquivo)"""
+        p = self.project(COMMIT, marker='release_marker: "app/v[1].txt"\n')
+        write(p.root, "app/v[1].txt", "1.0.0\n")
+        commit(p.root, "chore: marcador novo")
+        self.close(p, "SPEC-0002")
+        write(p.root, "app/v1.txt", "outro arquivo\n")
+        commit(p.root, "chore: arquivo que o padrão pegaria")
+        self.released(p, "SPEC-0002")
+
+    def test_index_and_changelog_ignored_by_git_come_back(self):
+        """SPEC-0125:UT-05 (arquivo que o git ignora não volta pelo git: volta o conteúdo de antes)"""
+        p = self.failing("mess")
+        git(p.root, "rm", "-q", "--cached", INDEX, CHANGELOG)
+        write(p.root, ".gitignore", f"/{INDEX}\n/{CHANGELOG}\n")
+        commit(p.root, "chore: índice e mudanças fora do git")
+        write(p.root, INDEX, "# meu índice\n")
+        write(p.root, CHANGELOG, HEADER + UNRELEASED)
+        before = self.files(p)
+        out = p.run("release")
+        self.assertEqual(out.returncode, 1, seen(out))
+        self.assertNotEqual(self.ran()[0]["index"], "# meu índice\n", "o release tinha gravado o índice")
+        after = self.files(p)
+        self.assertEqual(after.pop("gerado/novo.txt", None), b"feito pelo comando\n")
+        self.assertEqual(after, before)
 
 
 # ---------------------------------------------------------------- integração
@@ -563,6 +861,23 @@ class ReleaseFlowTest(ReleaseTest):
         self.close(p, "SPEC-0002", "SPEC-0003", "SPEC-0005")
         self.released(p, "SPEC-0002", "SPEC-0003", "SPEC-0005")
         self.check_changelog(p, "SPEC-0005", hand=hand, released=released)
+
+    def test_only_a_spec_in_parentheses_in_an_item_is_already_there(self):
+        """SPEC-0125:UT-03 — citada de passagem ganha entrada; a que fica sem entrada é listada com o motivo."""
+        p = self.project()
+        hand = ("## [Unreleased]\n\nLeia antes o guia (SPEC-0006).\n\n### Added\n- Carrinho e preço juntos (SPEC-0002, SPEC-0003)\n"
+                "- O total aparece na tela, como pede a SPEC-0005\n\n")
+        write(p.root, CHANGELOG, HEADER + hand + RELEASED)
+        self.close(p, "SPEC-0002", "SPEC-0003", "SPEC-0005", "SPEC-0006")
+        for args in (("--dry-run",), ()):
+            with self.subTest(args=args):
+                out = p.run("release", *args)
+                self.assertEqual(out.returncode, 0, seen(out))
+                lines = [line for line in (out.stdout + out.stderr).splitlines() if "citad" in line.lower()]
+                self.assertEqual(set(re.findall(r"SPEC-\d{4}", "\n".join(lines))), {"SPEC-0002", "SPEC-0003"},
+                                 f"a saída diz quais já estavam citadas{seen(out)}")
+        self.check_changelog(p, "SPEC-0005", "SPEC-0006", hand=hand)
+        self.assertIn("\nLeia antes o guia (SPEC-0006).\n", (p.root / CHANGELOG).read_text(encoding="utf-8"))
 
     def test_changelog_shapes(self):
         """SPEC-0125:IT-01 (sem [Unreleased], a seção nasce antes da versão mais nova; vazia no fim do arquivo, é usada)"""
@@ -610,15 +925,15 @@ class ReleaseFlowTest(ReleaseTest):
 class SubfolderTest(ReleaseTest):
     """O projeto fica em apps/loja de um repositório que tem outras coisas, com mudanças ainda sem commit."""
 
-    def subproject(self, mode: str, code: int):
+    def subproject(self, mode: str, code: int, policy=COMMIT, marker=MARKER):
         """(projeto, raiz do repositório). A raiz tem um arquivo com o mesmo caminho do marcador, mudado depois."""
         top = self.tmp / "mono"
         shutil.copytree(_BASE["tmp"] / "base", top / "apps/loja", ignore=shutil.ignore_patterns(".git"))
         git(top, "init", "-q", "-b", "main")
-        for name in ("mudado.txt", "no-stage.txt"):
-            write(top, f"outro/{name}", "v1\n")
+        for name in ("outro/mudado.txt", "outro/no-stage.txt", "README.md", "so-na-raiz.txt"):
+            write(top, name, "v1\n")
         p = Repo(top / "apps/loja")
-        self.configure(p, "index_policy: release\n", f'release_marker: "{MARKER}"\n',
+        self.configure(p, policy, f'release_marker: "{marker}"\n',
                        f"release_prepare: {json.dumps(self.command(mode, code))}\n")
         self.close(p, "SPEC-0003")
         write(top, MARKER, "de outro projeto\n")
@@ -626,6 +941,7 @@ class SubfolderTest(ReleaseTest):
         write(top, "outro/no-stage.txt", "v2\n")
         git(top, "add", "-A")
         write(top, "outro/mudado.txt", "v2\n")
+        write(top, "README.md", "v2\n")
         write(top, "outro/novo.txt", "novo\n")
         return p, top
 
@@ -637,6 +953,16 @@ class SubfolderTest(ReleaseTest):
         self.check_changelog(p, "SPEC-0003")
         changed = {f" M apps/loja/{name}" for name in (INDEX, CHANGELOG, MARKER)}
         self.assertEqual(set(git(top, "status", "--porcelain").splitlines()), {*outside.splitlines(), *changed})
+
+    def test_marker_and_index_are_the_ones_of_the_project(self):
+        """SPEC-0125:UT-06 (arquivo de mesmo nome na raiz do repositório não vale) e SPEC-0125:UT-09 (o INDEX.md também)"""
+        p, top = self.subproject("ok", 0, marker="so-na-raiz.txt")
+        self.refused(p, 2, words=["release_marker"])
+        shutil.rmtree(top)
+        p, top = self.subproject("ok", 0, RELEASE)
+        write(p.root, MARKER, "outro campo\n")
+        git(top, "commit", "-qm", "feat: muda o arquivo do marcador", "--", f"apps/loja/{MARKER}")
+        self.released(p, "SPEC-0003")
 
     def test_dirty_project_in_a_subfolder(self):
         """SPEC-0125:UT-06 (na subpasta, a mudança sem commit do próprio projeto continua valendo)"""

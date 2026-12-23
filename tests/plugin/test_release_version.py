@@ -271,6 +271,23 @@ class ReleaseVersionTest(unittest.TestCase):
         again = copy.release()
         self.assertEqual(again.returncode, 3, f"o marcador andou: nada a versionar\n{again.stdout}{again.stderr}")
 
+    def test_spec_without_a_new_entry_is_listed_with_the_reason(self):
+        """SPEC-0125:UT-07 — sem skill nos `touches`, ou já citada no CHANGELOG dela; citada de passagem ganha entrada."""
+        copy = self.copy()
+        hand = "- Busca já anotada (SPEC-0002)\n- Limite revisto, como na SPEC-0003\n"
+        copy.write(changelog_of("photon-brain"), old_changelog("photon-brain").replace(HAND_NOTE + "\n", hand))
+        copy.commit("docs: anota a busca")
+        copy.close("SPEC-0002", "Busca por contexto", "skills/photon-brain/**", files=["skills/photon-brain/SKILL.md"])
+        copy.close("SPEC-0003", "Limite novo", "skills/photon-brain/**", files=["skills/photon-brain/SKILL.md"])
+        copy.close("SPEC-0004", "Guia revisto", "docs/**", files=["docs/guia.md"])
+        out = self.released(copy)
+        self.assertEqual(self.section(copy, "photon-brain", "2026.12.1").strip(),
+                         f"### Added\n{hand}- Limite novo (SPEC-0003)")
+        for word, sid in (("citad", "SPEC-0002"), ("skill", "SPEC-0004")):
+            lines = [line for line in (out.stdout + out.stderr).splitlines() if word in line.lower()]
+            self.assertIn(sid, "\n".join(lines), f"a saída lista a {sid} e diz o motivo\n{out.stdout}{out.stderr}")
+            self.assertNotIn("SPEC-0003", "\n".join(lines), "essa ganhou entrada")
+
     def test_spec_of_a_skill_that_only_changed_tests(self):
         """SPEC-0125:UT-07 — a skill não sobe, e a entrada espera no `[Unreleased]` dela pela próxima versão."""
         copy = self.copy()
@@ -360,10 +377,10 @@ class CheckTest(unittest.TestCase):
         """Tudo o que o PR de versão pode mudar."""
         self.plugin(version)
         self.r.write(INDEX, "índice novo\n")
-        self.r.write(TOOL_COPY, "cópia nova\n")
         for skill in SKILLS:
             self.bump(skill)
             self.r.append(changelog_of(skill), "- Entrada nova\n")
+        self.r.write(TOOL_COPY, self.r.read(SPEC_GRAPH))
 
     def verdict(self, code: int, *words, base=None):
         out = self.r.python(CHECK_SCRIPT, "--base", base or self.base)
@@ -456,6 +473,19 @@ class ReleasePolicyCheckTest(CheckTest):
                 self.plugin("2026.12.15", **fields)
                 self.r.commit("chore: versão com outro campo mudado")
                 self.assertRegex(self.verdict(1), rf"plugin\.json|{next(iter(fields))}")
+
+    def test_version_pr_needs_the_tool_copy_equal_to_the_script(self):
+        """SPEC-0125:UT-08 — a cópia que julga os PRs em tools/sdd/ é o script da skill, byte a byte."""
+        copy = self.r.root / TOOL_COPY
+        for label, change in (("outro conteúdo", lambda: self.r.append(TOOL_COPY, "# a mais\n")),
+                              ("fim de linha", lambda: self.r.write(TOOL_COPY, self.r.read(TOOL_COPY).replace("\n", "\r\n"))),
+                              ("apagada", copy.unlink), ("esquecida", lambda: self.r.write(TOOL_COPY, FILES[TOOL_COPY]))):
+            with self.subTest(copy=label):
+                self.restart()
+                self.version_pr()
+                change()
+                self.r.commit("chore: versão com a cópia diferente")
+                self.verdict(1, TOOL_COPY)
 
     def test_unreadable_policy_is_refused(self):
         """SPEC-0125:UT-08 — sem saber a política, a checagem reprova, mesmo com a versão maior."""
