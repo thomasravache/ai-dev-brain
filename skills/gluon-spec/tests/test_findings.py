@@ -11,19 +11,23 @@ próprio repositório de teste, declarado em `lint`. O tempo passa trocando a da
 """
 import datetime as dt
 import json
+import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
-from test_spec_graph import Project, git
+from test_private_mode import PrivateEnv
+from test_spec_graph import SCRIPT, Project, git
 
 A, B, C = "SPEC-0001", "SPEC-0002", "SPEC-0003"
 TITLE = "## Registro de Achados"
@@ -33,8 +37,8 @@ CELL_RE = re.compile(r"(?<!\\)\|")
 CLASS = "preco-negativo"
 RULE_FILE = "tests/regra.py"
 
-CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n" + "lint: " + json.dumps(
-    shlex.join([sys.executable, RULE_FILE])) + "\n"
+CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n"
+LINT = shlex.join([sys.executable, RULE_FILE])
 RULE = """import sys
 from pathlib import Path
 
@@ -75,7 +79,7 @@ def setUpModule():
     root.mkdir()
     p = Project(root)
     env = {"SDD_CONFIG_HOME": str(tmp / "user")}
-    (root / "docs/specs/sdd-config.yml").write_text(CONFIG, encoding="utf-8")
+    (root / "docs/specs/sdd-config.yml").write_text(CONFIG + f"lint: {json.dumps(LINT)}\n", encoding="utf-8")
     for sid, title, touches in ((A, "Preço", "[src/a/**, tests/**]"), (B, "Cupom", "[src/b/**]"),
                                 (C, "Estoque", "[src/c/**]")):
         out = p.run("new", "--tier", "full", "--title", title, env=env)
@@ -126,10 +130,19 @@ class FindingsTest(unittest.TestCase):
 
     # ---- execução
 
+    @property
+    def env(self):
+        return {"SDD_CONFIG_HOME": str(self.tmp / "user"), "GITHUB_ACTIONS": "", "PYTHONDONTWRITEBYTECODE": "1"}
+
+    def script(self, name, body) -> str:
+        """Comando de mentira fora do repositório, igual no --red e no HEAD; roda na pasta da prova."""
+        path = self.tmp / name
+        path.write_text("import sys, time\nfrom pathlib import Path\n" + body, encoding="utf-8")
+        return shlex.join([sys.executable, str(path)])
+
     def cli(self, *args):
         """Roda a CLI. Subcomando que ainda não existe reprova aqui, com a mensagem que diz isso."""
-        out = self.p.run(*args, env={"SDD_CONFIG_HOME": str(self.tmp / "user"), "GITHUB_ACTIONS": "",
-                                     "PYTHONDONTWRITEBYTECODE": "1"})
+        out = self.p.run(*args, env=self.env)
         if re.search(rf"invalid choice: '{args[0]}'", out.stderr):
             self.fail(f"falta o comando `{args[0]}` no spec_graph.py")
         self.assertNotIn("Traceback", out.stderr, f"`{' '.join(args)}` quebrou")
@@ -155,10 +168,12 @@ class FindingsTest(unittest.TestCase):
 
     # ---- estado
 
-    def configure(self, guardrails=""):
-        """`guardrails` = linhas dentro da chave; vazio = projeto sem a chave."""
+    def configure(self, guardrails="", **commands):
+        """`guardrails` = linhas dentro da chave; vazio = projeto sem a chave. `commands` = chaves de comando."""
         block = "guardrails:\n" + "".join(f"  {line}\n" for line in guardrails.split("\n")) if guardrails else ""
-        (self.root / "docs/specs/sdd-config.yml").write_text(CONFIG + block, encoding="utf-8")
+        (self.root / "docs/specs/sdd-config.yml").write_text(
+            CONFIG + "".join(f"{k}: {json.dumps(v)}\n" for k, v in dict({"lint": LINT}, **commands).items()) + block,
+            encoding="utf-8")
 
     def save_records(self):
         commit(self.root, f"docs(specs): registros\n\nRefs: {A}")
@@ -229,6 +244,20 @@ class FindingsTest(unittest.TestCase):
                         f"{label}: a mensagem deveria citar {' ou '.join(names)}; saída: {message}")
         return message
 
+    def assert_valid_or_refused(self, sid, word, option, *args):
+        """Texto com `{{...}}`: ou o comando recusa sem escrever, ou grava o texto e a spec continua válida."""
+        path = self.p.path(sid)
+        before = path.read_bytes()
+        out = self.cli(*args)
+        if out.returncode != 0:
+            self.assert_refused(out, f"{option} com marcador", option, "marcador", "{{")
+            self.assertEqual(path.read_bytes(), before, f"{option} com marcador: recusado, não pode escrever nada")
+            return
+        self.assertIn(word, " ".join(self.rows(sid)[-1].values()), f"{option} com marcador: o texto deveria ser gravado")
+        check = self.cli("validate", sid)
+        self.assertEqual(check.returncode, 0, f"{option} com marcador: `{args[0]}` aceitou e a spec ficou inválida — "
+                                              f"escape o texto ou recuse\n{check.stdout}")
+
     def assert_review_in(self, row, days, *since):
         """`Revisar em` = data do guard + `days`; `since` é o dia em que o teste começou, se virar a meia-noite."""
         due = {(day + dt.timedelta(days=days)).isoformat() for day in (*since, dt.date.today())}
@@ -272,6 +301,30 @@ class FindingTest(FindingsTest):
         self.assertIn(block, self.text(A), "o bloco de código do contrato não pode mudar")
         self.assertEqual([r["ID"] for r in self.rows(A)], ["ACH-01"], "o achado deveria ir para a seção de verdade")
 
+    def test_marker_in_the_text_does_not_break_the_spec(self):
+        """SPEC-0131:UT-01 — `{{x}}` no achado (código de template, por exemplo) não vira marcador por preencher."""
+        self.assert_valid_or_refused(A, "preco", "--what", "finding", A, "--from", "review", "--severity", "minor",
+                                     "--class", CLASS, "--what", "o template mostra {{preco}} negativo")
+
+    def test_private_mode_commits_the_record_and_keeps_the_title_out_of_the_repo(self):
+        """SPEC-0131:UT-01 — modo privado: `finding` faz commit no spec_root; o leak-check conhece o título da seção."""
+        e = PrivateEnv(self.tmp / "privado")
+        e.init()
+        sid = e.run("new", "--tier", "full", "--title", "Preço").stdout.split()[0]
+        before = e.root_log()
+        out = e.run("finding", sid, "--from", "review", "--severity", "major", "--class", CLASS, "--what", "aceita negativo")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(len(e.root_log()), len(before) + 1, "`finding` deveria fazer um commit no spec_root")
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=e.spec_root, check=True, capture_output=True,
+                                text=True, env=e.env).stdout
+        self.assertEqual((status, e.repo_status()), ("", ""), "nada sem commit no spec_root, nada no repositório do time")
+
+        (e.repo / "notas.txt").write_text(f"ok\n{TITLE}\n", encoding="utf-8")
+        subprocess.run(["git", "add", "notas.txt"], cwd=e.repo, check=True, env=e.env)
+        out = e.run("leak-check", "--staged")
+        self.assertEqual(out.returncode, 1, f"o título da seção é marca do SDD\n{out.stdout}{out.stderr}")
+        self.assertIn("notas.txt:2", out.stdout)
+
     def test_invalid_input_names_the_field_and_writes_nothing(self):
         """SPEC-0131:UT-02"""
         good = {"--from": "review", "--severity": "major", "--class": CLASS, "--what": "x"}
@@ -310,6 +363,15 @@ class FindingTest(FindingsTest):
         self.finding(A, severity="minor")
         self.assertTrue(self.pending(A), "o achado novo repete a classe: deveria pedir destino")
         self.assertFalse(self.pending(B), "o achado anterior era minor e único: não passa a pedir destino")
+
+    def test_every_occurrence_after_the_limit_is_charged(self):
+        """SPEC-0131:UT-03 — a cobrança vale da 2ª vez em diante, não só na 2ª."""
+        self.configure("policy: warn")
+        for sid, date in ((A, "2026-01-01"), (B, "2026-02-01"), (C, "2026-03-01")):
+            self.finding(sid, severity="minor")
+            self.edit_row(sid, "ACH-01", f"| {self.row(sid)['Data']} |", f"| {date} |")
+        self.assertEqual([bool(self.pending(sid)) for sid in (A, B, C)], [False, True, True],
+                         "1ª, 2ª e 3ª vez da classe: a 1ª não muda, a 2ª e a 3ª pedem destino")
 
 
 class GuardTest(FindingsTest):
@@ -376,6 +438,98 @@ class GuardTest(FindingsTest):
                 messages[label] = re.sub(r"\b[0-9a-f]{7,40}\b", "", self.assert_refused(out, label, *names))
         self.assertEqual(len(set(messages.values())), len(cases), f"cada recusa deveria dizer o seu motivo: {messages}")
         self.assert_no_worktree_left()
+
+    def test_run_refuses_a_command_that_did_not_run(self):
+        """SPEC-0131:UT-05 — tempo esgotado (124), sem permissão (126) e não encontrado (127) não provam a regra."""
+        self.finding(A)
+        for code in (124, 126, 127):
+            command = self.script(f"sai{code}.py", "bad = 'ERRO' in Path('src/a/preco.py').read_text(encoding='utf-8')\n"
+                                                   f"sys.exit({code} if bad else 0)\n")
+            self.configure("policy: warn", lint=command)
+            self.save_records()
+            with self.subTest(code), self.nothing_written(f"exit {code}"):
+                out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE["rule"])
+                self.assert_refused(out, f"exit {code} no --red", str(code))
+
+    def test_run_refuses_head_as_the_red_commit(self):
+        """SPEC-0131:UT-05 — um comando instável falha e depois passa no mesmo commit: isso não prova nada."""
+        self.finding(A)
+        state = self.tmp / "ja-rodou"
+        self.configure("policy: warn", lint=self.script("instavel.py", f"state = Path({str(state)!r})\n"
+                                                        "first = not state.exists()\nstate.touch()\nsys.exit(int(first))\n"))
+        self.save_records()
+        for red in ("HEAD", sha(self.root)):
+            state.unlink(missing_ok=True)
+            with self.subTest(red), self.nothing_written("--red igual ao HEAD"):
+                out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", red)
+                self.assert_refused(out, "--red igual ao HEAD", "HEAD")
+
+    def test_run_refuses_a_key_that_is_not_a_check(self):
+        """SPEC-0131:UT-06 — deploy e smoke têm comando no sdd-config, mas não verificam código."""
+        self.finding(A)
+        self.configure("policy: warn", smoke_test=LINT, deploy_production=LINT)
+        self.save_records()
+        for key in ("smoke_test", "deploy_production"):
+            with self.subTest(key), self.nothing_written(key):
+                out = self.cli("guard", A, "ACH-01", *self.WITH, "--run", key, "--red", _BASE["rule"], "--rule", RULE_FILE)
+                self.assert_refused(out, f"--run {key}", "--run", key)
+
+    def test_run_refuses_another_repository(self):
+        """SPEC-0131:UT-06 — a prova de outro repositório não vale, mesmo com regra, falha e correção lá."""
+        self.found()
+        other = self.tmp / "outro"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        git(other, "config", "user.email", "t@t")
+        git(other, "config", "user.name", "t")
+        commit(other, "test: regra", {RULE_FILE: RULE, "src/a/preco.py": BAD, "outro.txt": "outro projeto\n"})
+        red = sha(other)
+        commit(other, "fix: preço", {"src/a/preco.py": GOOD})
+        with self.nothing_written("--cwd em outro repositório"):
+            out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", red, "--cwd", str(other))
+            self.assert_refused(out, "--cwd em outro repositório", "--cwd", "repositório")
+
+    def test_cwd_only_makes_sense_with_run(self):
+        """SPEC-0131:UT-06 — `--cwd` sem `--run` é recusado, como `--red` e `--rule`."""
+        self.found(commit_records=False)
+        for extra in (("--cwd", str(self.root)), ("--red", _BASE["rule"]), ("--rule", RULE_FILE)):
+            for target in ((*self.WITH, "--proof", "não compila"), ("--none", "código removido", "--accepted-by", "Fulana")):
+                with self.subTest(f"{extra[0]} com {target[-2]}"), self.nothing_written(extra[0]):
+                    out = self.cli("guard", A, "ACH-01", *target, *extra)
+                    self.assert_refused(out, f"{extra[0]} sem --run", extra[0])
+
+    def test_table_without_a_column_is_refused(self):
+        """SPEC-0131:UT-16 — tabela editada à mão, sem uma coluna: o `guard` diz qual falta."""
+        self.found(commit_records=False)
+        original = self.text(A)
+        for column in ("Destino", "Prova", "Revisar em"):
+            start, end = self.section(A)
+            lines, skip = original.split("\n"), COLUMNS.index(column)
+            for i in range(start, end):
+                if lines[i].startswith("|"):
+                    cells = CELL_RE.split(lines[i].strip()[1:-1])
+                    lines[i] = "|" + "|".join(cells[:skip] + cells[skip + 1:]) + "|"
+            self.p.path(A).write_text("\n".join(lines), encoding="utf-8")
+            with self.subTest(column), self.nothing_written(f"sem {column}"):
+                out = self.cli("guard", A, "ACH-01", "--with", "api:Preco.positivo", "--proof", "não compila")
+                self.assert_refused(out, f"tabela sem a coluna {column}", column)
+            self.p.path(A).write_text(original, encoding="utf-8")
+
+    def test_marker_in_the_guard_does_not_break_the_spec(self):
+        """SPEC-0131:UT-07 — `{{x}}` na prova ou na referência."""
+        self.found(commit_records=False)
+        for option, word, args in (("--proof", "preco", ("--with", "api:Preco", "--proof", "falha com {{preco}}")),
+                                   ("--with", "modelo", ("--with", "lint:sem-{{modelo}}", "--proof", "falhou"))):
+            with self.subTest(option):
+                self.assert_valid_or_refused(A, word, option, "guard", A, "ACH-01", *args)
+
+    def test_marker_in_the_accepted_reason_does_not_break_the_spec(self):
+        """SPEC-0131:UT-08 — `{{x}}` no motivo ou no nome."""
+        self.found(commit_records=False)
+        for option, word, args in (("--none", "tela", ("--none", "a {{tela}} vai sair", "--accepted-by", "Fulana")),
+                                   ("--accepted-by", "nome", ("--none", "código vai sair", "--accepted-by", "{{nome}}"))):
+            with self.subTest(option):
+                self.assert_valid_or_refused(A, word, option, "guard", A, "ACH-01", *args)
 
     def test_run_refuses_unknown_key_or_commit_and_missing_options(self):
         """SPEC-0131:UT-06 — só chaves de comando do sdd-config (nunca um comando livre), com --red e --rule."""
@@ -463,6 +617,8 @@ class GuardTest(FindingsTest):
 
 
 class PolicyTest(FindingsTest):
+    BY_HAND = (("--manual", "--evidence", "revisão feita em reunião"), ("--na", "revisão independente dispensada pelo time"))
+
     def test_fail_blocks_g4_pr_check_and_implemented(self):
         """SPEC-0131:UT-10"""
         self.configure("policy: fail")
@@ -485,6 +641,43 @@ class PolicyTest(FindingsTest):
         self.assertEqual(out.returncode, 1)
         self.assertTrue(lines_with(out.stdout, "ERROR", A, "ACH-01"),
                         f"spec implemented com achado pendente: falta o ERROR do validate\n{out.stdout}")
+
+    def test_g4_by_hand_is_charged_under_fail(self):
+        """SPEC-0131:UT-10 — `--manual` e `--na` não passam por cima do achado pendente."""
+        self.configure("policy: fail")
+        self.finding(A)
+        for args in self.BY_HAND:
+            with self.subTest(args[0]), self.nothing_written(f"G4 {args[0]}"):
+                self.assert_refused(self.cli("gate", A, "G4", *args), f"G4 {args[0]} com achado pendente", "ACH-01")
+
+    def test_g4_by_hand_only_warns_under_warn(self):
+        """SPEC-0131:UT-11 — `--manual` e `--na` com `policy: warn`: grava e avisa."""
+        self.configure("policy: warn")
+        self.finding(A)
+        for args, status in zip(self.BY_HAND, ("PASS", "N/A")):
+            with self.subTest(args[0]):
+                out = self.ok("gate", A, "G4", *args)
+                self.assertIn("ACH-01", out.stdout + out.stderr, f"G4 {args[0]} deveria avisar do ACH-01")
+                self.assertTrue(lines_with(self.text(A), "| G4 ", f"| {status} |"), f"o G4 deveria ficar {status}")
+
+    def test_inconsistent_rows_are_errors(self):
+        """SPEC-0131:UT-11 — a tabela é validada: ID repetido, destino sem prova e falta de proteção sem quem aceitou."""
+        def errors():
+            return lines_with(self.cli("validate", A).stdout, "ERROR", A, "ACH-01")
+        self.configure("policy: warn")
+        self.finding(A)
+        self.finding(A, cls="sem-estoque")
+        for label, args in (("destino sem prova", ("--with", "api:Preco.positivo", "--proof", "não compila")),
+                            ("sem quem aceitou", ("--none", "código vai sair", "--accepted-by", "Fulana"))):
+            with self.subTest(label):
+                self.guard(A, "ACH-01", *args)
+                self.assertFalse(errors(), f"{label}: a linha escrita pela ferramenta é válida")
+                self.edit_row(A, "ACH-01", f"| {self.row(A)['Prova']} |", "|  |")
+                self.assertTrue(errors(), f"{label}: o validate deveria acusar o ACH-01")
+        self.guard(A, "ACH-01", "--with", f"spec:{B}")
+        self.assertFalse(errors())
+        self.edit_row(A, "ACH-02", "| ACH-02 |", "| ACH-01 |")
+        self.assertTrue(errors(), "ID repetido: o validate deveria acusar o ACH-01")
 
     def test_warn_and_missing_key_only_warn(self):
         """SPEC-0131:UT-11 — `policy: warn` e projeto sem a chave: aviso nos três, sem reprovar."""
@@ -562,7 +755,8 @@ class PolicyTest(FindingsTest):
         """SPEC-0131:UT-16"""
         cases = (("policy: talvez", "policy"), ("severities: [major, critica]", "severities"),
                  ("repeat_threshold: duas", "repeat_threshold"), ("repeat_threshold: -1", "repeat_threshold"),
-                 ("review_days: nunca", "review_days"), ("review_days: -1", "review_days"))
+                 ("review_days: nunca", "review_days"), ("review_days: -1", "review_days"),
+                 ("politica: fail", "politica"), ("policy: fail\nrepeat_treshold: 3", "repeat_treshold"))
         for config, key in cases:
             with self.subTest(config):
                 self.configure(config)
@@ -572,6 +766,16 @@ class PolicyTest(FindingsTest):
                 # \b separa `policy` de `h1_policy`: o `_` conta como letra.
                 self.assertTrue(any(re.search(rf"\b{key}\b", line) for line in errors),
                                 f"{config}: falta um ERROR que cite {key}; erros: {errors}")
+
+    def test_invalid_config_blocks_g4_and_pr_check(self):
+        """SPEC-0131:UT-16 — política escrita errada não pode virar `warn` em silêncio."""
+        self.configure("policy: fial")
+        self.g4_row_pass()
+        for name, out in (("pr-check", self.pr_check()), ("G4", self.g4("--allow-dirty"))):
+            with self.subTest(name):
+                self.assertEqual(out.returncode, 1, f"{name} com configuração inválida deveria reprovar\n{out.stdout}")
+                self.assertTrue(any(re.search(r"\bpolicy\b", line) for line in lines_with(out.stdout, "FAIL")),
+                                f"{name} deveria citar a chave policy\n{out.stdout}")
 
     def test_valid_config_is_accepted(self):
         """SPEC-0131:UT-16 — os valores do contrato, com 0 nos dois números, são válidos (passa antes da mudança)."""
@@ -658,6 +862,40 @@ class FullFlowTest(FindingsTest):
         self.save_records()
         out = self.pr_check()
         self.assertEqual(out.returncode, 0, f"com a proteção provada, o pr-check deveria passar\n{out.stdout}{out.stderr}")
+
+    @unittest.skipIf(os.name == "nt", "SIGTERM não chega ao processo no Windows")
+    def test_interrupted_proof_leaves_nothing_behind(self):
+        """SPEC-0131:IT-01 — SIGTERM com o comando rodando no --red: sem worktree temporária e sem nada escrito."""
+        ready, release, temp = self.tmp / "rodando", self.tmp / "solte", self.tmp / "temporarios"
+        temp.mkdir()
+        self.finding(A)
+        # Avisa que começou e só sai quando o teste soltar, apagar a pasta ou passar 60 s: não pode sobrar processo.
+        self.configure("policy: warn", lint=self.script("espera.py", f"ready = Path({str(ready)!r})\nready.touch()\n"
+                       f"end = time.monotonic() + 60\nrelease = Path({str(release)!r})\n"
+                       "while ready.exists() and not release.exists() and time.monotonic() < end:\n"
+                       "    time.sleep(0.05)\nsys.exit(1)\n"))
+        self.save_records()
+        with self.nothing_written("guard interrompido"):
+            process = subprocess.Popen(
+                [sys.executable, str(SCRIPT), "guard", A, "ACH-01", "--with", "lint:preco-nao-negativo", "--run", "lint",
+                 "--red", _BASE["rule"], "--rule", RULE_FILE],
+                cwd=self.root, env=dict(os.environ, **self.env, TMPDIR=str(temp)), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                end = time.monotonic() + 30
+                while not ready.exists() and process.poll() is None and time.monotonic() < end:
+                    time.sleep(0.02)
+                self.assertTrue(ready.exists(), "preparo do teste: o comando da prova não começou")
+                process.send_signal(signal.SIGTERM)
+                out = "".join(process.communicate(timeout=30))
+            finally:
+                release.touch()
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate()
+        self.assertNotEqual(process.returncode, 0, f"guard interrompido não pode sair com sucesso\n{out}")
+        self.assert_no_worktree_left()
+        self.assertEqual([f.name for f in temp.iterdir()], [], "a pasta temporária da prova deveria ser removida")
 
 
 if __name__ == "__main__":
