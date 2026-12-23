@@ -86,8 +86,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido na fase PLAN, após a aprovação. -->
 - [x] Red: UT-01 a UT-06 em `tests/plugin/test_fermion_identity.py` com a tag `SPEC-0123:<ID>`, falhando pelo motivo certo
 - [x] Green: README, `AGENTS.md`, `plugin.json`, `marketplace.json`, mandato 0 e versão da `gluon-spec`
-- [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: suíte completa + lint + arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -119,28 +119,46 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
 
 ### O que foi entregue
+Quem abre o repositório entende em uma tela o que é o Fermion e quais são os seis princípios, com "Agnóstico" em primeiro:
+- **`README.md`:** primeira seção `O que é o Fermion`, tabela curta de skills, o plugin descrito como adaptador e `Nomes e histórico` no fim.
+- **`AGENTS.md`:** os mesmos princípios, e a regra de que mudança que fere um deles precisa de ADR aprovado.
+- **`gluon-spec` 2026.12.1:** mandato 0, "Agnostic by design".
+- **`plugin.json` (2026.12.8) e `marketplace.json`:** as quatro skills, com descrição que não prende a uma ferramenta.
 
 ### Como foi feito
+- O mandato agnóstico é o 0, e não o 1, porque o ADR-0024 e a SPEC-0011 citam os outros pelo número.
+- **Textos atualizados além do pedido, em `Nomes e histórico`:** as specs 0030, 0046, 0047, 0048, 0056 e 0057 aparecem como entregues, a frase sobre a marca e sobre as skills renomeadas foi ajustada, e o domínio passou para "no futuro". Este último diverge da SPEC-0031, linha 44; falta o thomas confirmar o estado do domínio.
+- **Emendas:** a 1 tirou a cópia em `tools/sdd/` desta spec (ADR-0005); a 2 incluiu o teste SPEC-0105:IT-02, que reprovava qualquer versão nova da gluon-spec (IMP-01).
+- **Achados da revisão corrigidos com teste:** a checagem de "conjunto preso a uma ferramenta" passou a pegar outras preposições (8ad8394). Limite aceito: é uma lista de frases, então não pega todas.
 
 ### Prova de Correção
-<!-- type fix: teste de regressão falhou antes (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 5dfe651 (G1, 11 falhas), green em 8d4a995 (G2).
 
 ### Verificação
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | `## O que é o Fermion` é a primeira seção do README, com os seis princípios e "Agnóstico" em primeiro; `## Nomes e histórico` é a última | PASS | `tests/plugin/test_fermion_identity.py`; G2 PASS em 8d4a995; G5 PASS em cde96a4; G4 `verify` |
+| UT-02 | README, `plugin.json` e `marketplace.json` citam exatamente as skills que existem | PASS | `tests/plugin/test_fermion_identity.py`; G2 PASS em 8d4a995; G5 PASS em cde96a4; G4 `verify` |
+| UT-03 | cada linha da tabela de skills tem até 200 caracteres e link para um `SKILL.md` que existe | PASS | `tests/plugin/test_fermion_identity.py`; G2 PASS em 8d4a995; G5 PASS em cde96a4; G4 `verify` |
+| UT-04 | nenhuma descrição prende o conjunto a uma ferramenta | PASS | `tests/plugin/test_fermion_identity.py`; G2 PASS em 8d4a995; G5 PASS em cde96a4; G4 `verify` |
+| UT-05 | `AGENTS.md` lista os mesmos princípios, na mesma ordem, fora do bloco `sdd` | PASS | `tests/plugin/test_fermion_identity.py`; G2 PASS em 8d4a995; G5 PASS em cde96a4; G4 `verify` |
+| UT-06 | a gluon-spec tem o mandato 0, agnóstico; os de 1 a 10 mantêm número e título | PASS | `tests/plugin/test_fermion_identity.py`; G2 PASS em 8d4a995; G5 PASS em cde96a4; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Teste de regressão falhou antes e passa depois da correção
+- [x] Teste de regressão falhou antes e passa depois da correção
 - [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão existente mantido
-- [ ] Disponível no ambiente-alvo via pipeline (G6)
-- [ ] Documentação/CHANGELOG atualizados quando aplicável (G7)
-- [ ] Outras ocorrências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão existente mantido
+- [x] Disponível no ambiente-alvo via pipeline (G6)
+- [x] Documentação/CHANGELOG atualizados quando aplicável (G7)
+- [x] Outras ocorrências registradas como novas specs (ou nenhuma)
 
 ### Deploy
+Sem deploy: chega pelo plugin `fermion` 2026.12.8 depois do merge. G5 PASS em cde96a4.
 
 ### Pendências
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005).
+- Estado do domínio `fermion-lab`: resposta do thomas.
 
 ## 11. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->

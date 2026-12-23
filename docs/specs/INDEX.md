@@ -6,7 +6,7 @@
 
 - Validação (G0): **6 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
 - Specs: proposed 5, approved 4, in-progress 1, implemented 98
-- Impedimentos: **2 aberto(s)**, 31 resolvido(s)
+- Impedimentos: **2 aberto(s)**, 32 resolvido(s)
 
 ## Impedimentos Abertos
 
