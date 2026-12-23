@@ -9,7 +9,7 @@ created: 2026-12-23
 parent:
 depends_on: []
 consumes_contract: []
-touches: [README.md, AGENTS.md, .claude-plugin/plugin.json, .claude-plugin/marketplace.json, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/scripts/spec_graph.py, tests/plugin/**]
+touches: [README.md, AGENTS.md, .claude-plugin/plugin.json, .claude-plugin/marketplace.json, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/scripts/spec_graph.py, tests/plugin/**, skills/gluon-spec/tests/test_delivery_verify2.py]
 adrs: []
 external: []
 size: S
@@ -112,7 +112,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
-| IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0105:IT-02 (skills/gluon-spec/tests/test_delivery_verify2.py) exige que a versão atual do CHANGELOG cite a SPEC-0105, então reprova qualquer versão nova da gluon-spec; o arquivo está fora de touches | G2 completo em 49500e5 e suíte da gluon-spec isolada: 280 testes, só este falha | thomas (emenda) |  |  |
+| IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0105:IT-02 (skills/gluon-spec/tests/test_delivery_verify2.py) exige que a versão atual do CHANGELOG cite a SPEC-0105, então reprova qualquer versão nova da gluon-spec; o arquivo está fora de touches | G2 completo em 49500e5 e suíte da gluon-spec isolada: 280 testes, só este falha | thomas (emenda) | Emenda 2 — teste SPEC-0105:IT-02 confere a versão que trouxe a SPEC-0105 | 2026-12-23 |
 
 ## 10. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
@@ -146,3 +146,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Versão | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
 | 1 (sem mudança de contrato público) | 2026-12-23 | A cópia em `tools/sdd/` sai desta spec (§3 item 5, `touches` e checklist) e vai num PR próprio, depois do merge | Erro da spec: o ADR-0005 ("Cópia julgadora") proíbe atualizar a cópia no PR que muda o script | Nenhuma | thomas (2026-12-23, no chat) |
+| 2 (sem mudança de contrato público) | 2026-12-23 | `touches` inclui `skills/gluon-spec/tests/test_delivery_verify2.py`: o teste SPEC-0105:IT-02 passa a conferir a versão do CHANGELOG que trouxe a SPEC-0105, e não a mais nova | IMP-01: o teste reprovava qualquer versão nova da gluon-spec | SPEC-0105 (implemented; a proteção não muda) | thomas (2026-12-23, no chat) |
