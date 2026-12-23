@@ -1,0 +1,202 @@
+---
+id: SPEC-0125
+title: "gluon-spec: PRs sem conflito de índice e versão"
+tier: full
+type: feature
+user_facing: false
+status: proposed
+created: 2026-12-23
+parent: SPEC-0124
+depends_on: []
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, docs/adr/**, tests/plugin/**, scripts/**, .github/workflows/ci.yml, AGENTS.md, README.md, .claude-plugin/plugin.json]
+adrs: [ADR-0029]
+external: []
+size: M
+approved_by:
+approved_at:
+---
+
+# SPEC-0125 — gluon-spec: PRs sem conflito de índice e versão
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+Vários PRs abertos ao mesmo tempo deixam de conflitar por causa do `INDEX.md`, do CHANGELOG e dos números de versão. Esses arquivos passam a mudar só num **PR de versão**, gerado por um comando.
+
+## 2. Motivação & Escopo
+**Motivação:** todo PR regrava o `INDEX.md` e sobe a versão do plugin. Em 2026-12, o PR #96 conflitou duas vezes com a `main`: na primeira, em `plugin.json` e `INDEX.md`; na segunda, no `INDEX.md`, com a mesma versão já usada na `main`. Com o modo autônomo abrindo vários PRs, isso se repetiria a cada merge.
+
+**Objetivos (dentro do escopo):**
+- Chave `index_policy: commit | release` no `sdd-config.yml` (`commit` é o de hoje e continua o padrão).
+- Comando `release`: regenera o índice, monta as entradas do CHANGELOG a partir das specs fechadas desde a última versão e roda o comando de versão do projeto.
+- Neste repositório: script que sobe a versão do plugin e das skills que mudaram, e a checagem da SPEC-0056 adaptada à regra nova.
+
+**Não-objetivos (fora do escopo):**
+- Publicar em marketplace, criar tag ou fazer o merge do PR de versão.
+- Resolver conflito de código entre specs (isso é papel de `touches` e das ondas).
+
+## 3. Dependências
+- **Implementações necessárias:** N/A
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** o `index` grava o arquivo inteiro a cada mudança de status, e o ADR-0005 e a SPEC-0056 pedem a versão no mesmo PR da mudança.
+
+**Decisão:** tirar dos PRs comuns tudo o que é gerado ou é contador global e concentrar num PR de versão, montado só com o que já está nas specs (`report --changelog`).
+
+**Justificativa:** é o modelo de "PR de versão" conhecido de ferramentas como Changesets e release-please (não verificado nas documentações; conferir antes do G0). A spec já guarda o texto da mudança, então não é preciso um arquivo novo por PR.
+
+**Desvio do padrão existente:** muda a regra de versão do ADR-0005 e a SPEC-0056; precisa de um ADR próprio, aprovado junto com esta spec.
+
+**Alternativas descartadas:** `merge=union` no `.gitattributes` (duplica linhas e não resolve número de versão); não versionar o índice (some da leitura no site do repositório); robô que commita na `main` (fere o mandato 7).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0029.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** N/A — comando local e raro.
+- **Segurança:** o comando de versão vem do `sdd-config.yml` do próprio projeto, como os comandos dos gates.
+- **Privacidade e dados pessoais:** N/A — nenhum dado pessoal além do nome de quem aprova, que a spec já registra.
+- **Disponibilidade e resiliência:** `release` com árvore suja ou sem specs novas não grava nada.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `spec_graph.py release [--dry-run]`
+
+```text
+sdd-config.yml
+  index_policy: commit | release        # padrão: commit
+  release_prepare: "<comando>"          # opcional; recebe SDD_RELEASE_SPECS="SPEC-0125 SPEC-0126"
+
+spec_graph.py release [--dry-run]
+  exit 0  índice regenerado, entradas de CHANGELOG impressas ou gravadas, release_prepare executado
+  exit 1  release_prepare falhou (nada é commitado)
+  exit 3  nenhuma spec fechada desde a última versão
+  exit 2  árvore suja ou index_policy inválida
+index_policy: release → set, gate e index não tocam no INDEX.md fora do release; `index --stdout` mostra o atual
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| PR comum | `index_policy: release`, `set` e `gate` | `INDEX.md` não muda | UT-01 |
+| Compatibilidade | sem a chave | comportamento de hoje | UT-02 |
+| Versão | specs fechadas desde a última | índice, entradas e `release_prepare` com a lista de specs | UT-03, IT-01 |
+| Nada a versionar | nenhuma spec nova | exit 3, nada gravado | UT-04 |
+| Falha | `release_prepare` com exit diferente de 0 | exit 1 e arquivos restaurados | UT-05 |
+| Dois PRs | duas branches com specs diferentes | as duas entram na base sem conflito | IT-02 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — Dado `index_policy: release`, quando `set` e `gate` rodam, então o `INDEX.md` fica igual.
+- **UT-02** — Dado um projeto sem a chave, quando `index` roda, então grava como hoje.
+- **UT-03** — Dadas duas specs fechadas desde a última versão, quando `release --dry-run` roda, então lista as duas e não grava nada.
+- **UT-04** — Dado nenhum fechamento novo, quando `release` roda, então sai com 3.
+- **UT-05** — Dado `release_prepare` que falha, quando `release` roda, então sai com 1 e os arquivos voltam ao estado anterior.
+
+### 7.3 Testes de Integração
+- **IT-01** — Num repositório git temporário, `release` grava índice e CHANGELOG e chama o comando com `SDD_RELEASE_SPECS`.
+- **IT-02** — Duas branches criadas do mesmo ponto, cada uma fechando uma spec, são mescladas em sequência sem conflito.
+
+### 7.4 Testes de Contrato
+- N/A — nenhum contrato entre specs é consumido.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** projetos sem a chave não mudam; neste repositório, a checagem da SPEC-0056 passa a exigir a versão só no PR de versão.
+- **Observabilidade:** mensagens da CLI e a evidência nos gates.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+- [ ] Quem usa o plugin só recebe a mudança quando o PR de versão entra. Tudo bem? Recomendado: sim, com o agente abrindo esse PR no fim de cada leva (thomas)
+- [ ] Como marcar a última versão: tag do git ou a versão do manifesto no histórico? Recomendado: o commit que mudou a versão, para não depender de tag (thomas)
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PENDING | | |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0125`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|

@@ -1,0 +1,117 @@
+---
+id: SPEC-0124
+title: "gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora"
+tier: epic
+type: feature
+status: proposed
+created: 2026-12-23
+depends_on: []
+adrs: [ADR-0029]
+external: []
+approved_by:
+approved_at:
+---
+
+# SPEC-0124 — gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora (Épico)
+
+<!-- type: feature | migration | foundation (produto novo: ver references/greenfield.md). O épico não é executado: define visão, decisões, decomposição e entrega. Quem executa são as specs filhas (tier full ou lite, tamanho S/M, `parent: SPEC-0124`). A ordem de execução é calculada a partir do frontmatter das filhas (`spec_graph.py waves`). -->
+
+## 1. Visão
+A pessoa sai, diz o que quer adiantado e até quando, e o trabalho anda sem ela, com as mesmas regras de sempre: contrato aprovado por ela, teste antes do código, revisor separado e prova em cada gate. Na volta, ela lê em poucos minutos o que ficou pronto e o que precisa dela.
+
+O modo muda **quando** a pessoa aprova, nunca **se** aprova.
+
+## 2. Escopo
+**Objetivos (dentro do escopo):**
+- **Tirar o que faz o trabalho parar ou se repetir**, com ou sem modo autônomo: conflito entre PRs (SPEC-0125) e suíte completa em todo gate (SPEC-0126).
+- **Mandato e laço:** objetivo, prazo, escopo e limites num arquivo, e um comando que diz o que fazer agora ou por que parar (SPEC-0127).
+- **Aprovação que não trava:** em lote antes de sair e por comentário no PR quando a pessoa está fora (SPEC-0128).
+- **Volta rápida:** relatório gerado e decisões a confirmar (SPEC-0129).
+- **Adaptadores opcionais:** máquina ligada, memória e Claude Code (SPEC-0130).
+
+**Não-objetivos (fora do escopo):**
+- H1 provisório ou aprovação dada por agente. Se o relatório mostrar muito tempo parado por falta de H1, o assunto volta com esses números.
+- Deploy em produção, gastos, apagar dados e uso de credenciais: nunca entram num mandato.
+- Contornar permissões do agente ou da plataforma.
+- Várias sessões no mesmo mandato.
+
+## 3. Arquitetura Alvo
+**Contexto:** projeto existente. O `spec_graph.py` já diz a fase e o próximo passo só pelos arquivos (`status`, `next`), já registra impedimentos e já tem H2 automático (`h2_policy: auto-on-green`). Falta a autorização com prazo, o laço e a aprovação à distância.
+
+```text
+pessoa ── objetivo, prazo, escopo ──► mandate start ──► docs/mandates/MAND-NNNN.md
+                                                             │
+   ┌─────────────────────────────────────────────────────────┘
+   ▼
+mandate next ── continue: SPEC-X, passo ──► agente segue a gluon-spec (G1 a G5, PR) ──┐
+   ▲   │                                                                              │
+   │   ├── check_approvals ──► lê o comentário no PR ──► approve --via <link>         │
+   │   └── stop: prazo, sem trabalho, encerrado ──► mandate report ──► pessoa         │
+   └──────────────────────────────────────────────────────────────────────────────────┘
+Fora do núcleo, opcionais: keep_awake, hook de parada, /fermion:autopilot, laço de shell
+```
+
+**Decisões (ADRs):** ADR-0029 — autonomia por mandato em arquivo, núcleo agnóstico e adaptadores opcionais. A SPEC-0125 traz um ADR próprio, porque muda a regra de versão do ADR-0005.
+
+**Regras de arquitetura a garantir (G3):**
+- O `spec_graph.py` continua arquivo único, só com biblioteca padrão e sem rede (ADR-0001).
+- O núcleo não cita agente, plataforma de PR nem sistema operacional dos adaptadores (SPEC-0130:UT-06).
+- Nenhum comando amplia ou renova um mandato (SPEC-0127).
+
+## 4. Decomposição
+| Spec | Título | Tier | Tipo | Tamanho | Depende de | Consome contrato de |
+|---|---|---|---|---|---|---|
+| SPEC-0125 | PRs sem conflito de índice e versão | full | feature | M | — | — |
+| SPEC-0126 | Só os testes afetados até o G5 | full | feature | S | — | — |
+| SPEC-0127 | Mandato e laço | full | feature | M | — | — |
+| SPEC-0128 | Fila, aprovação em lote e pelo celular | full | feature | M | SPEC-0127 | — |
+| SPEC-0129 | Relatório de volta e decisões a confirmar | full | feature | S | SPEC-0127 | — |
+| SPEC-0130 | Adaptadores (máquina ligada, memória e Claude Code) | full | feature | M | SPEC-0127 | SPEC-0127@1 |
+
+Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência**, na ordem da tabela, mesmo quando não dependem uma da outra.
+
+## 5. Estratégia de Entrega
+- **Ambientes:** não há servidor. Cada filha entra por PR e chega pelo plugin ou pela cópia da pasta da skill.
+- **Entrega por onda:** cada filha serve sozinha.
+  - Com a 0125 e a 0126, o trabalho de hoje já fica mais rápido.
+  - Com a 0127, já dá para sair e deixar specs aprovadas andando.
+  - A 0128 evita a parada por falta de aprovação, a 0129 encurta a volta e a 0130 dá conforto.
+- **Feature flags:** N/A — sem mandato e sem as chaves novas do `sdd-config.yml`, nada muda.
+- **Rollback:** reverter o merge da filha.
+- **Métricas de sucesso pós-release:** nos três primeiros mandatos, contar specs que chegaram ao PR, conflitos entre PRs, tempo parado por falta de H1 e decisões revertidas.
+
+## 6. Riscos & Mitigações
+- **O agente se dá um mandato ou uma aprovação.** O script não tem como provar quem digitou. Mitigação: texto literal, autor e origem registrados, como no `approved_by` de hoje; a regra no `SKILL.md`; o relatório mostra tudo o que foi aprovado e por onde.
+- **Trabalho em cima de contrato ruim.** Mitigação: só anda spec com H1; o `brief` deixa a leitura curta, e o contrato aprovado tem impressão digital (SPEC-0128).
+- **Laço sem fim.** Mitigação: prazo obrigatório de até 24 h, 3 falhas pulam a spec e a dúvida sempre responde "pare" (SPEC-0127).
+- **Falha que só aparece no G5.** Mitigação: arquivo sem mapa roda tudo, e nada entra na base sem a suíte completa (SPEC-0126).
+- **Máquina sem memória.** Em 2026-12-23 havia 5,7 GB disponíveis e o swap cheio. Mitigação: limite de paralelismo pela memória livre (SPEC-0130).
+- **O agente para e pede permissão.** O mandato não resolve isso. Mitigação: checagem antes de a pessoa sair (SPEC-0130).
+
+## 7. Critérios de Aceite do Épico
+- [ ] Dois PRs de specs diferentes entram na base, em sequência, sem conflito de índice ou versão — SPEC-0125:IT-02
+- [ ] Uma mudança em um módulo roda só a suíte dele no G2 e todas no G5 — SPEC-0126:IT-01
+- [ ] Um mandato anda de spec em spec, pula a que travou e para no prazo — SPEC-0127:IT-01
+- [ ] Specs são aprovadas em lote, e contrato mudado depois do H1 é acusado — SPEC-0128:IT-01
+- [ ] O relatório mostra o que está pronto, o que travou e o que precisa da pessoa — SPEC-0129:IT-01
+- [ ] No Claude Code, o trabalho continua enquanto o mandato está ativo e para com ele — SPEC-0130:IT-02
+
+## 8. Questões em Aberto
+- [x] H1 provisório para specs criadas na ausência? — Não; aprovação em lote e por comentário (thomas, 2026-12-23)
+- [ ] As duas abordagens novas que o thomas vai trazer mudam este épico, ou viram épicos próprios? (thomas)
+
+## 9. Aprovação (H1)
+Uma aprovação humana cobre o épico e as specs filhas apresentadas junto com ele. Registrada no frontmatter (`approved_by`, `approved_at`) do épico e de cada filha.
+
+## 10. Registro de Impedimentos
+<!-- Problemas que envolvem várias filhas (conflito de integração da onda, CI quebrado, decisão transversal). Impedimento que trava uma filha específica vai na própria filha. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 11. Relatório de Entrega
+<!-- Preenchido ao fechar o épico: o que foi entregue, como (ondas e deploys com versão/data), resultado dos critérios de aceite com os testes que os provam, métricas pós-release, pendências como novas specs. `spec_graph.py report SPEC-0124` ajuda a montar. -->
+
+## 12. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
+| Versão | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|

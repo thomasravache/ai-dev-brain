@@ -1,0 +1,209 @@
+---
+id: SPEC-0128
+title: "gluon-spec: fila de specs, aprovação em lote e pelo celular"
+tier: full
+type: feature
+user_facing: false
+status: proposed
+created: 2026-12-23
+parent: SPEC-0124
+depends_on: [SPEC-0127]
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, .claude-plugin/plugin.json]
+adrs: [ADR-0029]
+external: []
+size: M
+approved_by:
+approved_at:
+---
+
+# SPEC-0128 — gluon-spec: fila de specs, aprovação em lote e pelo celular
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+A pessoa aprova várias specs de uma vez antes de sair e, fora do computador, aprova as novas com um comentário no PR. O H1 continua sendo dela, sempre sobre um contrato que ela viu.
+
+## 2. Motivação & Escopo
+**Motivação:** o H1 é o ponto em que o trabalho mais para. Specs são aprovadas uma a uma, só no chat, e quem está fora não tem como responder.
+
+**Objetivos (dentro do escopo):**
+- `brief`: resumo curto e padronizado de todas as specs que esperam H1.
+- `approve`: registra H1 de uma ou mais specs com a origem (chat ou link) e a impressão digital do contrato aprovado.
+- `validate` acusa contrato ou plano de testes que mudou depois do H1 sem emenda.
+- Guia para aprovar por comentário num PR só de spec, com GitHub como primeiro exemplo.
+- `mandate next` devolve "conferir aprovações" e "escrever a próxima spec" quando não há spec aprovada pronta.
+
+**Não-objetivos (fora do escopo):**
+- Aprovar em nome da pessoa ou por silêncio.
+- Notificar por outro canal: a plataforma do PR já avisa no celular.
+- Acesso à rede no `spec_graph.py`: quem lê os comentários é o agente, com a CLI da plataforma.
+
+## 3. Dependências
+- **Implementações necessárias:** SPEC-0127 — `mandate next` ganha dois passos novos.
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** `h1_policy: pr-approval` já aceita a aprovação formal de um PR com `approved_via`; os adaptadores de board ficam em guias (`references/trackers/`).
+
+**Decisão:** comandos `brief` e `approve`, valor novo `h1_policy: pr-comment` e guia por plataforma em `references/approvals/`.
+
+**Justificativa:** estende a política que já existe e mantém o script sem rede. A impressão digital vale também para quem aprova no chat.
+
+**Desvio do padrão existente:** Nenhum
+
+**Alternativas descartadas:** aprovação formal do PR (o GitHub não deixa o autor aprovar o próprio PR, e aqui autor e aprovador usam a mesma conta); H1 provisório (ver ADR-0029).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0029.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** N/A — comandos locais.
+- **Segurança:** vale só comentário de quem está em `approvers`, com o texto exato e posterior ao último commit da spec; o agente nunca escreve esse texto. Limite conhecido: se o agente usa a conta da pessoa, a plataforma não distingue os dois; o link fica registrado para conferência.
+- **Privacidade e dados pessoais:** N/A — nenhum dado pessoal além do nome de quem aprova, que a spec já registra.
+- **Disponibilidade e resiliência:** comentário ambíguo, de outra pessoa ou anterior à última mudança não aprova.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `spec_graph.py brief | approve`
+
+```text
+brief [SPEC-X ...]
+  por spec em proposed com G0 PASS: título, o que muda, contrato em até 5 linhas, nº de testes, riscos, ADRs novos
+approve SPEC-X [SPEC-Y ...] --by <nome> --via "chat" | --via "<link do comentário>"
+  grava status=approved, approved_by, approved_at, approved_via, approved_contract=<sha256 das seções de contrato e testes>
+  exit 2: spec sem G0 PASS, --by fora de approvers (quando declarado), --via ausente
+sdd-config.yml
+  h1_policy: chat | pr-approval | pr-comment
+  approvers: [thomas=github:<login>]
+validate: contrato diferente do approved_contract, sem linha nova aprovada em Emendas → ERRO
+  spec sem approved_contract (anterior a esta versão) → nada muda
+Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| Resumo | três specs esperando H1 | três blocos curtos | UT-01 |
+| Lote | duas specs com G0 PASS | as duas aprovadas com origem e impressão digital | UT-02, IT-01 |
+| Recusa | sem G0, sem `--via` ou aprovador desconhecido | exit 2, nenhuma muda | UT-03 |
+| Contrato alterado | seção 6 ou 7 mudou depois do H1 | `validate` reprova | UT-04, IT-01 |
+| Emenda aprovada | mudança com linha em Emendas | `validate` passa | UT-05 |
+| Spec antiga | sem `approved_contract` | como hoje | UT-06 |
+| Fila vazia | mandato ativo sem spec aprovada | `next` manda conferir aprovações ou escrever a próxima | UT-07 |
+| Guia | `references/approvals/github.md` | diz as três condições e que o agente nunca comenta a aprovação | UT-08 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — `brief` lista só as que têm G0 PASS e esperam H1.
+- **UT-02** — `approve` com duas specs grava os cinco campos nas duas.
+- **UT-03** — Uma spec inválida no lote impede todas.
+- **UT-04** — Mudar a seção 6 ou 7 depois do H1 reprova; mudar o checklist não.
+- **UT-05** — Com emenda aprovada, a mudança passa.
+- **UT-06** — Spec sem `approved_contract` não gera achado.
+- **UT-07** — Sem spec aprovada, `mandate next` devolve `check_approvals` se há spec esperando H1 e `write_spec` se não há.
+- **UT-08** — O guia do GitHub traz as condições e a proibição.
+
+### 7.3 Testes de Integração
+- **IT-01** — Num repositório temporário: aprovar duas, mudar o contrato de uma, `validate` acusa só ela.
+
+### 7.4 Testes de Contrato
+- N/A — nenhum contrato entre specs é consumido.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** `chat` e `pr-approval` continuam iguais; as specs antigas não ganham achado novo.
+- **Observabilidade:** `approved_via` e o achado do `validate`.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+- [ ] O agente usa a sua conta do GitHub, então o comentário não prova sozinho que foi você. Aceita com o link registrado, ou prefere uma conta separada para o agente? Recomendado: aceitar agora, porque o chat tem a mesma confiança, e avaliar a conta separada depois (thomas)
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PENDING | | |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0128`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|
