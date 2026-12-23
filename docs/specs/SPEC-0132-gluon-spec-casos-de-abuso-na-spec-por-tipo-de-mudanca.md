@@ -184,8 +184,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-11 e IT-01 em `skills/gluon-spec/tests/test_abuse_cases.py`, com a tag `SPEC-0132:<ID>`, falhando pelo motivo certo
-- [ ] Green: `security` no frontmatter e no `sdd-config`, tabela nos modelos, `validate` e `references/security.md`
-- [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
+- [x] Green: `security` no frontmatter e no `sdd-config`, tabela nos modelos, `validate` e `references/security.md`
+- [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)

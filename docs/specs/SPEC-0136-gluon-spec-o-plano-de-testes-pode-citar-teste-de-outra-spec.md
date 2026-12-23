@@ -11,6 +11,7 @@ depends_on: [SPEC-0131]
 consumes_contract: []
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/CHANGELOG.md, .claude-plugin/plugin.json]
 adrs: [ADR-0001]
+security: none
 external: []
 size: S
 approved_by:
@@ -38,6 +39,9 @@ Quando o Plano de Testes de uma spec cita um teste de outra, como `SPEC-0078:CH-
 
 **Outras ocorrências:** Nenhuma conhecida; os outros usos de `plan_test_ids` ganham a correção junto.
 
+### Casos de Abuso
+N/A — leitura do texto da própria spec, sem acesso, dado de usuário nem dinheiro.
+
 ## 4. Plano de Testes (TDD)
 <!-- Mínimo: um teste de regressão que reproduz o problema e FALHA antes da correção, no nível em que o defeito aparece (IT para fronteiras de I/O, E2E para jornadas de usuário). Código sem cobertura: primeiro CH-xx fixando o comportamento atual. Tag no código: `SPEC-0136:<ID>`. Modo privado: sem tag no código; aponte o teste no fim da linha com `→ caminho::nome` (ex.: `→ tests/test_soma.py::test_soma`). Categoria sem teste: "N/A — motivo" SEM ID. -->
 - Caracterização: N/A — a suíte atual já fixa a leitura do plano.
@@ -58,7 +62,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PASS | validate: 0 erro(s) — 8321b0b | 2026-12-23 |
+| G0 Spec | PASS | validate: 0 erro(s) — 759ce89 (árvore suja) | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
