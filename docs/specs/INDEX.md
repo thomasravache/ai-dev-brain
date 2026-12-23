@@ -5,7 +5,7 @@
 ## Saúde
 
 - Validação (G0): **9 erro(s), 28 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 7, approved 12, in-progress 1, implemented 102
+- Specs: proposed 8, approved 12, in-progress 1, implemented 102
 - Impedimentos: **2 aberto(s)**, 35 resolvido(s)
 
 ## Impedimentos Abertos
@@ -56,6 +56,7 @@ Perfil: **minimo**
 | 17 | SPEC-0120 | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0133, SPEC-0028; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0134; saiu da onda 11: arquivos em comum com SPEC-0135; saiu da onda 12: arquivos em comum com SPEC-0137; saiu da onda 13: arquivos em comum com SPEC-0130; saiu da onda 14: arquivos em comum com SPEC-0083; saiu da onda 15: arquivos em comum com SPEC-0085; saiu da onda 16: arquivos em comum com SPEC-0119 |
 | 18 | SPEC-0136 | gluon-spec: o plano de testes pode citar teste de outra spec | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0133; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0134; saiu da onda 11: arquivos em comum com SPEC-0135; saiu da onda 12: arquivos em comum com SPEC-0137; saiu da onda 13: arquivos em comum com SPEC-0130; saiu da onda 14: arquivos em comum com SPEC-0083; saiu da onda 15: arquivos em comum com SPEC-0085; saiu da onda 16: arquivos em comum com SPEC-0119; saiu da onda 17: arquivos em comum com SPEC-0120 |
 | 19 | SPEC-0138 | gluon-spec: gates em projeto que fica numa subpasta do repositório | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0133; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0134; saiu da onda 11: arquivos em comum com SPEC-0135; saiu da onda 12: arquivos em comum com SPEC-0137; saiu da onda 13: arquivos em comum com SPEC-0130; saiu da onda 14: arquivos em comum com SPEC-0083; saiu da onda 15: arquivos em comum com SPEC-0085; saiu da onda 16: arquivos em comum com SPEC-0119; saiu da onda 17: arquivos em comum com SPEC-0120; saiu da onda 18: arquivos em comum com SPEC-0136 |
+| 20 | SPEC-0139 | gluon-spec: erro claro na configuração que o leitor não entende | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0125; saiu da onda 7: arquivos em comum com SPEC-0127; saiu da onda 8: arquivos em comum com SPEC-0128; saiu da onda 9: arquivos em comum com SPEC-0129; saiu da onda 10: arquivos em comum com SPEC-0134; saiu da onda 11: arquivos em comum com SPEC-0135; saiu da onda 12: arquivos em comum com SPEC-0137; saiu da onda 13: arquivos em comum com SPEC-0130; saiu da onda 14: arquivos em comum com SPEC-0083; saiu da onda 15: arquivos em comum com SPEC-0085; saiu da onda 16: arquivos em comum com SPEC-0119; saiu da onda 17: arquivos em comum com SPEC-0120; saiu da onda 18: arquivos em comum com SPEC-0136; saiu da onda 19: arquivos em comum com SPEC-0138 |
 
 ## Épicos
 
@@ -89,6 +90,7 @@ flowchart LR
   S0120["SPEC-0120<br/>photon-brain e neutrino-vault: detector…"]:::proposed
   S0136["SPEC-0136<br/>gluon-spec: o plano de testes pode cita…"]:::proposed
   S0138["SPEC-0138<br/>gluon-spec: gates em projeto que fica n…"]:::proposed
+  S0139["SPEC-0139<br/>gluon-spec: erro claro na configuração …"]:::proposed
   subgraph E0016["SPEC-0016 · Second brain: skill de segundo cérebro no Obsidian"]
     S0023["SPEC-0023<br/>second-brain: manutenção do vault (lint)"]:::implemented
   end
@@ -153,6 +155,7 @@ flowchart LR
   S0131 --> S0136
   S0129 --> S0137
   S0131 --> S0138
+  S0133 --> S0139
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -301,6 +304,7 @@ flowchart LR
 | [SPEC-0136](SPEC-0136-gluon-spec-o-plano-de-testes-pode-citar-teste-de-outra-spec.md) | gluon-spec: o plano de testes pode citar teste de outra spec | lite | fix | proposed | 2026-12-23 | — | SPEC-0131 | — |
 | [SPEC-0137](SPEC-0137-fermion-maquina-ativa-vigiada-e-com-retomada-no-modo-autonom.md) | fermion: máquina ativa, vigiada e com retomada no modo autônomo | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0129 | — |
 | [SPEC-0138](SPEC-0138-gluon-spec-gates-em-projeto-que-fica-numa-subpasta-do-reposi.md) | gluon-spec: gates em projeto que fica numa subpasta do repositório | lite | fix | proposed | 2026-12-23 | — | SPEC-0131 | — |
+| [SPEC-0139](SPEC-0139-gluon-spec-erro-claro-na-configuracao-que-o-leitor-nao-enten.md) | gluon-spec: erro claro na configuração que o leitor não entende | lite | fix | proposed | 2026-12-23 | — | SPEC-0133 | — |
 
 ## ADRs
 

@@ -208,9 +208,9 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-05 | 2026-12-23T13:52:33Z | review | minor | evidencia-de-etapa-perdida | 8d7efeb: o G6 de produção sobrescreve o resultado da varredura feita em teste |  |  |  |
 | ACH-06 | 2026-12-23T13:52:33Z | review | minor | ambiente-desconhecido-roda-varredura | 8d7efeb: --env live e --env prod-eu contam como teste e rodam dynamic |  |  |  |
 | ACH-07 | 2026-12-23T14:18:44Z | review | major | segredo-visto-pelo-agente | 6c4743f: multi-agent.md manda o Integrator rodar a camada secrets no próprio shell, onde veria a saída inteira |  |  |  |
-| ACH-08 | 2026-12-23T14:18:44Z | review | minor | configuracao-invalida-falha-aberta | 6c4743f: restos raros: scans na raiz do arquivo, 'Security:' com maiúscula e chave com ?, & ou !! ainda somem sem erro |  |  |  |
-| ACH-09 | 2026-12-23T14:18:45Z | review | minor | configuracao-valida-recusada | 6c4743f: linha 'security: ...' dentro do texto de outra chave é acusada como chave não lida |  |  |  |
-| ACH-10 | 2026-12-23T14:18:45Z | review | minor | erro-sem-mensagem | 6c4743f: barra invertida entre aspas duplas (grep \\d) derruba a CLI com traceback, sem dizer a linha; anterior a esta spec |  |  |  |
+| ACH-08 | 2026-12-23T14:18:44Z | review | minor | configuracao-invalida-falha-aberta | 6c4743f: restos raros: scans na raiz do arquivo, 'Security:' com maiúscula e chave com ?, & ou !! ainda somem sem erro | spec:SPEC-0139 | — | — |
+| ACH-09 | 2026-12-23T14:18:45Z | review | minor | configuracao-valida-recusada | 6c4743f: linha 'security: ...' dentro do texto de outra chave é acusada como chave não lida | spec:SPEC-0139 | — | — |
+| ACH-10 | 2026-12-23T14:18:45Z | review | minor | erro-sem-mensagem | 6c4743f: barra invertida entre aspas duplas (grep \\d) derruba a CLI com traceback, sem dizer a linha; anterior a esta spec | spec:SPEC-0139 | — | — |
 | ACH-11 | 2026-12-23T14:18:45Z | review | minor | regra-sem-teste | 6c4743f: lista sem aspas no início do comando e BOM colado em security não têm teste |  |  |  |
 
 ## 14. Relatório de Entrega
