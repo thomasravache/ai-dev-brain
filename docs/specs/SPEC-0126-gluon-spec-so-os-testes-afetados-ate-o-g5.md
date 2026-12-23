@@ -167,8 +167,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega, com o tempo do G2 antes e depois (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega, com o tempo do G2 antes e depois (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -243,7 +243,7 @@ O "antes" são os gates G5 e G2 desta spec, com outras tarefas na máquina. O "d
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -254,7 +254,7 @@ O "antes" são os gates G5 e G2 desta spec, com outras tarefas na máquina. O "d
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` 2026.12.9 depois do merge. G5 PASS em b74cdf2.
+Sem deploy: chega pelo plugin `fermion` 2026.12.9 depois do merge. G5 PASS em b74cdf2; CI verde no PR #101 em b940cd1 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51317108198 e 51317108182).
 
 ### Pendências
 - PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório passam a usar a seleção.
