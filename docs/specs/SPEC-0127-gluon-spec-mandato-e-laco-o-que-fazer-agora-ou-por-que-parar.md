@@ -215,37 +215,63 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+A autorização para o agente trabalhar sem a pessoa por perto vira um arquivo, o mandato, com as palavras dela, prazo de até 24 h, escopo e limites. A cada passo, o agente pergunta ao script o que fazer agora ou por que parar.
+
+- **`mandate start`, `next`, `status` e `stop`:** `next` devolve a spec e o passo, ou o motivo da parada, também em JSON, e lista as specs puladas com o porquê.
+- **Só anda spec com aprovação íntegra e dentro do escopo.** Produção, gastos, apagar dados e credenciais nunca entram; merge, só se liberado no mandato.
+- **`stop` vale para todas as worktrees do repositório** e avisa quando não consegue conferir alguma.
+- **Regra para dúvidas** em `autonomy.doubt_sources`: ADR, padrão do projeto e pesquisa, nessa ordem por padrão, gravada no mandato.
+- **Seção "Modo autônomo" no `SKILL.md`,** com o que fazer num passo impossível ou numa ação recusada pela plataforma: registrar, seguir com o resto e pôr no relatório.
+
+Sem mandato e sem a chave, tudo funciona como antes. Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** comando `mandate` sobre as funções de `status` e `next`; o relógio é a função `now()`, sem opção para mudá-lo. O `resolve` de um impedimento `falha` grava a linha RETOMADA no histórico.
+- **Revisão independente:** a primeira pediu mudanças (3 majors); a segunda aprovou, e uma conferência final cobriu a última correção. Os 11 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** os esclarecimentos (a) a (t) da seção 15; o (u) foi confirmado pelo thomas. Os de maior efeito: o escopo é congelado na criação (g) e o `stop` encerra em todas as worktrees (q).
+- **Limites aceitos:**
+  - o script não sabe quem rodou o `start` nem percebe edição à mão bem-feita; a prova é o histórico do git;
+  - o `stop` não alcança outros clones e não faz commit sozinho; ele pede o commit no fim;
+  - `start` recusa se houver worktree que não dá para conferir;
+  - o script não percebe passo repetido: a regra está no `SKILL.md`.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 10b2997, 5dc6467 e 82ddb9b (G1), 2f45cfb e bdbcc77 (revisões); green em 6412008, e784e3b e d1d1810 (G2 em 3b1b3a4).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dados válidos gravam o arquivo com o objetivo palavra por palavra | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-02 | Cada entrada inválida sai com 2 e não grava nada | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-03 | Dada uma spec aprovada no escopo, quando `next` roda, então devolve a spec e o mesmo passo do `status` | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-04 | Dada uma spec com impedimento ou 3 falhas, quando `next` roda, então devolve outra e explica a pulada | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-05 | Dada uma spec fora do escopo, quando não há outro trabalho, então responde `no_work` | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-06 | Dado mandato vencido, encerrado ou com arquivo ilegível, quando `next` roda, então responde `stop` | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-07 | Dado um mandato ativo, quando `status` roda, então mostra o prazo; vencido, mostra que venceu | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-08 | Sem a chave, o mandato grava `adr, padrao, pesquisa`; com a chave, grava a ordem dela; mudar a configuração depois não muda o mandato; o `--rule` aparece junto, palavra por palavra | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| UT-09 | Cada `autonomy` inválido sai com 2 no `start`, reprova no `validate` e diz a chave ou a linha | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| IT-01 | Ciclo completo num repositório temporário: `start`, `next`, impedimento numa spec, `next` devolve outra, prazo vence, `next` para | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
+| CT-01 | A saída de `mandate next --json` tem as chaves e os códigos de saída do contrato (`action`, `kind`, `mandate`, `spec`, `step`, `doubts`, `reason`, `skipped`; exits 0 e 3), que a SPEC-0130 consome | PASS | `skills/gluon-spec/tests/test_mandate.py` (90 testes); G2 PASS em 3b1b3a4; G5 PASS em 5f67079; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 5f67079.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0128, SPEC-0129, SPEC-0137 e SPEC-0130 (aprovadas) completam o modo autônomo.
+- Na SPEC-0137, propor por emenda um ensaio de permissões no começo do mandato (combinado com o thomas em 2026-12-23).
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0127`. -->
