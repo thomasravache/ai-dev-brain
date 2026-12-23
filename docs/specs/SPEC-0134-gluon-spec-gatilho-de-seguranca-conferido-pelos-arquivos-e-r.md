@@ -187,8 +187,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
 | ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
 |---|---|---|---|---|---|---|---|---|
-| ACH-01 | 2026-12-23T15:34:29Z | review | minor | nome-de-arquivo-depende-do-idioma | dc56fd6: caminho com acento em paths não casa quando o idioma da máquina não é UTF-8 |  |  |  |
-| ACH-02 | 2026-12-23T15:34:29Z | review | minor | submodulo-escapa-do-gatilho | dc56fd6: pasta sensível que é submódulo ou link simbólico não casa com pasta/** |  |  |  |
+| ACH-01 | 2026-12-23T15:34:29Z | review | minor | nome-de-arquivo-depende-do-idioma | dc56fd6: caminho com acento em paths não casa quando o idioma da máquina não é UTF-8 | teste:skills/gluon-spec/tests/test_security_paths.py::test_language_of_the_machine_does_not_matter | falha em 58b4c94, passa em ba4bc09 (manual) | 2027-06-21 |
+| ACH-02 | 2026-12-23T15:34:29Z | review | minor | submodulo-escapa-do-gatilho | dc56fd6: pasta sensível que é submódulo ou link simbólico não casa com pasta/** | teste:skills/gluon-spec/tests/test_security_paths.py::test_submodule_or_link_in_the_place_of_the_folder | falha em 58b4c94, passa em ba4bc09 (manual) | 2027-06-21 |
 | ACH-03 | 2026-12-23T15:34:30Z | review | minor | regra-sem-teste | dc56fd6: spec proposed sem o campo, falha do git e quebra de linha no nome não têm teste | teste:skills/gluon-spec/tests/test_security_paths.py::test_only_the_approved_spec_is_treated_as_old | guarda em 58b4c94, com test_git_failure_is_never_silent e test_line_break_in_the_file_name_does_not_forge_a_line; quebras propositais pegas pelo Test-writer (manual) | 2027-06-21 |
 | ACH-04 | 2026-12-23T15:34:30Z | review | minor | mensagem-repetida | dc56fd6: pr-check repete o erro de configuração uma vez por spec | spec:SPEC-0140 | — | — |
 | ACH-05 | 2026-12-23T15:34:30Z | review | minor | spec-aberta-afetada | dc56fd6: SPEC-0119 e SPEC-0120 tocam o neutrino-vault e não declaram integracao | spec:SPEC-0119 | — | — |
