@@ -3016,7 +3016,7 @@ def suite_paths(suite) -> list:
     return [p.strip() for p in paths if isinstance(p, str) and p.strip()]
 
 
-FLOW_ITEM = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,"'][^,"']*)"""
+FLOW_ITEM = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,"'](?:[^,"']*[^\s,"'])?)"""
 FLOW_LIST_RE = re.compile(rf"\s*(?:{FLOW_ITEM}\s*(?:,\s*{FLOW_ITEM}\s*)*,?\s*)?")
 QUOTED_VALUE_RE = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?""")
 YAML_EXTRA_RE = re.compile(r"[&|>]|\*[\w-]+(?:\s+#.*)?$")  # âncora, bloco de texto, apelido
