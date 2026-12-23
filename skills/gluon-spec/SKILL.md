@@ -120,6 +120,7 @@ title: Suporte a múltiplos cartões
 tier: full                          # lite | full | epic
 type: feature                       # feature | fix | refactor | migration | foundation
 user_facing: true                   # changes a user journey (UI or public API) → E2E required
+security: [acesso, dinheiro]        # sensitive things it touches, or none → Casos de Abuso
 status: approved                    # proposed | approved | in-progress | implemented | deprecated
 created: 2026-09-28
 parent: SPEC-0040                   # epic it belongs to (optional)
@@ -176,10 +177,11 @@ Start or end every response **to the user** with this panel (subagents don't pri
 
 ### 2. SPEC (G0)
 - `new --tier <tier> --title "..."`. For an epic: the epic, then each child with `--parent`, then `new-adr` for every cross-cutting decision (greenfield: one per stack layer, with options matrix and sources).
-- Fill every section and remove every `{{...}}` marker. Declare `type`, `user_facing`, `depends_on`, `consumes_contract` (pinned `@version`), narrow `touches`, `adrs`, `size`.
+- Fill every section and remove every `{{...}}` marker. Declare `type`, `user_facing`, `security`, `depends_on`, `consumes_contract` (pinned `@version`), narrow `touches`, `adrs`, `size`.
 - Every doubt goes to **Questões em Aberto** and is asked to the user; record each answer in the spec. Never fill a gap with an assumption.
 - Decisão Arquitetural: brownfield cites the reference implementation and declares any deviation; greenfield traces to the foundation ADRs.
 - `full`: every observable behavior (success and **each** error) is a row of the **Mapa de Comportamentos** referencing test IDs. Tests are written as `**UT-01** — Dado…, quando…, então…` (`CH` characterization, `UT` unit, `IT` integration, `CT` contract, `E2E` end-to-end). A category without tests is written "N/A — motivo", without an ID.
+- **Casos de Abuso** (`full` and `lite`): for each trigger declared in `security`, at least one way to abuse this feature, with the test that proves the block; `none` needs a written reason. Questions and ready cases by trigger: `references/security.md`.
 - Plano de Rollout: strategy (direct, flag, canary, blue-green), data migration, compatibility, observability, rollback.
 - Run `validate <id>` until it reports zero errors, do the judgment checklist of G0 in `references/gates.md`, record G0 = PASS with evidence, and run `waves` to show the plan.
 
