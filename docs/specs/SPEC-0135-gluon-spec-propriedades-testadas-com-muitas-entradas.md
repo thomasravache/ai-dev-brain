@@ -1,0 +1,220 @@
+---
+id: SPEC-0135
+title: "gluon-spec: propriedades testadas com muitas entradas"
+tier: full
+type: feature
+user_facing: false
+status: proposed
+created: 2026-12-23
+parent: SPEC-0065
+depends_on: [SPEC-0132]
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, .claude-plugin/plugin.json]
+adrs: [ADR-0001, ADR-0005]
+external: []
+size: M
+approved_by:
+approved_at:
+---
+
+# SPEC-0135 — gluon-spec: propriedades testadas com muitas entradas
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+A spec passa a declarar propriedades: regras que valem para toda entrada, como "o total nunca é negativo" ou "o cupom vale no máximo uma vez". Cada uma aponta os testes que a provam com muitas entradas geradas.
+
+## 2. Motivação & Escopo
+**Motivação:** teste com um exemplo só prova aquele exemplo. Preço, quantidade, saldo e cupom quebram nos casos que ninguém pensou, e são os alvos dos ataques da SPEC-0132.
+
+**Objetivos (dentro do escopo):**
+- Tabela opcional `Propriedades` na spec `full` (seção 6.3) e na `lite`.
+- Cobrança por risco: specs com o gatilho `dinheiro` (configurável) dizem as propriedades, ou por que não há.
+- Chave opcional `test_property`: rodada maior, no G5.
+- Prática no `testing.md`: como escolher a regra, não copiar a implementação, tamanho, semente, contraexemplo que vira teste fixo e uso simultâneo.
+- Opções por linguagem no ADR de base `testes`, com licença e estado de manutenção.
+
+**Não-objetivos (fora do escopo):**
+- Exigir propriedade em toda spec.
+- Instalar biblioteca.
+- Obrigar teste de mutação: recomendado nas áreas com propriedade.
+- Prova formal: só a nota de futuro da SPEC-0065.
+
+## 3. Dependências
+- **Implementações necessárias:** SPEC-0132, que traz os gatilhos.
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** `validate_contract_map` já confere as tabelas com coluna `Testes`; a chave `mutation` já é um sinal opcional de qualidade.
+
+**Decisão:** propriedade é uma técnica, não um nível de teste: fica numa tabela da spec e é provada por testes UT, IT, CT ou E2E comuns.
+
+**Justificativa:** nenhum prefixo novo, então cópias antigas da ferramenta continuam lendo a spec. A biblioteca é escolha do projeto, em qualquer linguagem.
+
+**Desvio do padrão existente:** Nenhum
+
+**Alternativas descartadas:** prefixo novo `PT-xx` (perde o nível do teste e quebra cópias antigas); exigir sempre (gera propriedade de fachada, e o alarme falso é alto); semente aleatória no PR (falha que não se repete).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único) e ADR-0005 (fluxo de mudança). A cópia em `tools/sdd/` é atualizada num PR próprio, depois do merge.
+
+**Pesquisa (2026-12-23):**
+- Um agente testou 100 pacotes Python: 56% dos relatos eram válidos ([Anthropic](https://arxiv.org/html/2510.09907v1)). É útil, mas o alarme falso é alto; daí exigir por risco.
+- A Datadog relata 535 bugs, 373 confirmados e 313 corrigidos ([Ephyra](https://www.datadoghq.com/blog/ai/agentic-property-based-testing-with-ephyra.md)); é fornecedor e não informa os rejeitados.
+- Orientar o agente ajudou em média, mas 2 de 8 modelos pioraram ([PBT-Bench](https://arxiv.org/html/2605.15229v3)).
+- Bibliotecas ativas: Hypothesis (Python), fast-check (JS/TS), Kotest (Kotlin/Java), FsCheck e CsCheck (.NET), rapid (Go), proptest (Rust), Schemathesis (API). O jqwik (Java) fica fora: a saída dele traz instruções dirigidas a agentes ([Snyk](https://snyk.io/blog/protestware-open-source-maintainer-qwik-1-10-0-prompt-injection/)).
+- **Não verificado:** nenhum estudo achado mede propriedades dentro de um processo com spec e gates; nenhuma biblioteca foi executada.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** cerca de 100 entradas por propriedade no PR, orientação do `testing.md`; a rodada maior fica no `test_property`.
+- **Segurança:** N/A — testes do próprio projeto.
+- **Privacidade e dados pessoais:** entradas geradas, sem dado real.
+- **Disponibilidade e resiliência:** semente fixa no PR; o contraexemplo vira teste fixo.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `seção Propriedades; sdd-config.yml: properties, test_property`
+
+```text
+### 6.3 Propriedades               (lite: ### Propriedades, dentro de Mudança Proposta)
+| ID | Para toda entrada… | Origem | Entradas e bordas | Testes |
+| INV-01 | o cupom é aceito no máximo uma vez | regra de negócio | repetidas e simultâneas | UT-03, IT-02 |
+  sem propriedade: "Nenhuma — motivo"
+
+properties:                        # sdd-config.yml
+  policy: warn                     # off | warn | fail
+  triggers: [dinheiro]             # gatilhos de `security` que pedem a seção
+test_property: ""                  # comando opcional; roda no G5, depois de `test`
+
+validate, em spec proposed com um gatilho de triggers: sem a seção, ou vazia → aviso ou erro
+validate, sempre que a tabela existir: ID repetido ou fora de INV-NN, linha sem Origem,
+  sem teste ou com teste fora do plano → erro
+Sem a chave: off. Modelo de projeto novo e este repositório: warn.
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| Propriedade declarada | INV com origem e testes | sem erro | UT-01, IT-01 |
+| Falta em área de risco | gatilho `dinheiro` sem a seção | erro com `fail`; aviso com `warn` | UT-02 |
+| Sem propriedade | "Nenhuma — motivo", e só "Nenhuma" | aceita; ou é cobrada | UT-03 |
+| Fora de risco | spec sem gatilho da lista | nada é pedido | UT-04 |
+| Tabela malformada | ID, origem ou teste com problema | erro com a linha, em `full` e `lite` | UT-05 |
+| Rodada maior | `test_property` configurado e vazio | G5 roda e registra; ou igual a hoje | UT-06 |
+| Sem a chave ou `off` | spec de risco sem a seção | igual a hoje | UT-07 |
+| Configuração inválida | `policy` ou gatilho fora do aceito | `validate` reprova e diz a chave | UT-08 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — Dada uma propriedade com origem e testes do plano, quando `validate` roda, então não há erro.
+- **UT-02** — Dada uma spec com `dinheiro` e sem a seção, quando `validate` roda, então há erro com `fail` e aviso com `warn`.
+- **UT-03** — Dada a seção com "Nenhuma", quando falta o motivo, então é cobrada; com ele, passa.
+- **UT-04** — Dada uma spec sem gatilho da lista, quando `validate` roda, então nada é pedido.
+- **UT-05** — Dada cada tabela malformada, quando `validate` roda, então há erro com a linha, em `full` e em `lite`.
+- **UT-06** — Dado `test_property`, quando o G5 roda, então o comando roda e entra na evidência; vazio, nada muda.
+- **UT-07** — Dado um projeto sem a chave ou com `off`, quando `validate` roda, então a saída é igual à de hoje.
+- **UT-08** — Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave.
+
+### 7.3 Testes de Integração
+- **IT-01** — Num projeto temporário, uma spec de `dinheiro` reprova no G0 com `fail` até declarar a propriedade com teste; o G5 roda `test_property`.
+
+### 7.4 Testes de Contrato
+- N/A — nenhum contrato entre specs é consumido.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** sem a chave, nada muda.
+- **Observabilidade:** mensagens da CLI e a evidência nos gates.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+Nenhuma
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PENDING | | |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0135`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|

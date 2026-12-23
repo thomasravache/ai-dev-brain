@@ -1,0 +1,218 @@
+---
+id: SPEC-0133
+title: "gluon-spec: varreduras de segurança por camada, com ausência visível"
+tier: full
+type: feature
+user_facing: false
+status: proposed
+created: 2026-12-23
+parent: SPEC-0065
+depends_on: [SPEC-0132]
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, .claude-plugin/plugin.json]
+adrs: [ADR-0001, ADR-0005, ADR-0030]
+external: []
+size: S
+approved_by:
+approved_at:
+---
+
+# SPEC-0133 — gluon-spec: varreduras de segurança por camada, com ausência visível
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+O projeto declara um comando de varredura por camada: segredos, dependências, código, infraestrutura e aplicação no ar. Os gates rodam as que existem e escrevem na evidência as que faltam.
+
+## 2. Motivação & Escopo
+**Motivação:** hoje há uma chave só, `security_scan`. Quando ela está vazia e outros comandos existem, o G5 passa sem dizer que nenhuma varredura rodou. Quem lê a evidência acha que está coberto.
+
+**Objetivos (dentro do escopo):**
+- Chave opcional `security.scans` com cinco camadas: `secrets`, `dependencies`, `code`, `iac` e `dynamic`.
+- G5 roda as quatro primeiras; G6 roda a `dynamic`, no ambiente de teste.
+- Camada sem comando aparece na evidência; dispensa com motivo na própria chave.
+- Exemplos de ferramentas gratuitas por camada no `references/security.md`, com licença, cuidados e a regra de fixar a versão.
+
+**Não-objetivos (fora do escopo):**
+- Instalar, baixar ou escolher scanner.
+- Reprovar por camada não configurada: quem quer obrigar declara o comando.
+- Varredura ativa em produção.
+- Trocar `security_scan`, que continua valendo.
+
+## 3. Dependências
+- **Implementações necessárias:** SPEC-0132, que cria a chave `security` e o `references/security.md`.
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** `GATE_COMMANDS` e `gate_run` já rodam os comandos de cada gate e juntam o resultado na evidência.
+
+**Decisão:** as camadas entram como comandos do G5 e do G6, com a ausência escrita na evidência.
+
+**Justificativa:** mesma forma das chaves de comando de hoje. Quem diz o comando é o projeto, então serve para qualquer linguagem e CI.
+
+**Desvio do padrão existente:** Nenhum
+
+**Alternativas descartadas:** embutir um scanner no núcleo (prende a uma ferramenta e exige rede); reprovar quando falta camada (trava projeto sem infraestrutura ou sem servidor).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0030 (casos de abuso com requisito citado por versão). A cópia em `tools/sdd/` é atualizada num PR próprio, depois do merge.
+
+**Pesquisa (2026-12-23):**
+- Exemplos para a referência, nunca padrão do núcleo: Betterleaks ou Gitleaks (segredos), OSV-Scanner (dependências), Opengrep ou Semgrep CE (código), Checkov (infraestrutura) e [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/), que é passivo (aplicação no ar).
+- O [Trivy teve versões maliciosas em 2026](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23): a referência manda fixar a ferramenta por versão ou hash.
+- **Não verificado:** nenhuma ferramenta foi executada na pesquisa.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** N/A — o tempo é o dos comandos do projeto.
+- **Segurança:** a evidência guarda só o código de saída e a última linha, já mascarada como hoje; o exemplo de varredura de segredos usa a opção que oculta o valor.
+- **Privacidade e dados pessoais:** N/A — não lê dados.
+- **Disponibilidade e resiliência:** falha de uma camada reprova o gate e não impede as outras de rodar.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `sdd-config.yml: security.scans`
+
+```text
+security:
+  scans:
+    secrets: "<comando>"
+    dependencies: "<comando>"
+    code: ""                              # não configurada: aparece na evidência
+    iac: "N/A — sem infraestrutura como código"   # dispensada, com motivo
+    dynamic: "<comando>"                  # só no G6, em ambiente que não é produção
+
+gate G5 --run → comandos de hoje, depois secrets, dependencies, code, iac
+gate G6 --run → smoke_test, depois dynamic
+evidência: "secrets exit 0 (...); varredura não configurada: code; dispensada: iac (sem infraestrutura como código)"
+gate G6 --run em spec com deploy de produção: `dynamic` não roda; a evidência diz o motivo
+  (o ambiente vem de --env production; sem a opção, é ambiente de teste)
+validate → ERRO: camada desconhecida em scans, ou "N/A" sem motivo
+Sem `security.scans`: tudo como hoje, mais o aviso "varredura não configurada" quando `security_scan` também está vazio
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| Camadas configuradas | duas camadas passam | G5 passa com as duas na evidência | UT-01, IT-01 |
+| Camada falha | a primeira falha | G5 reprova; as outras rodam | UT-02 |
+| Camada vazia | sem comando | gate não reprova; evidência diz qual falta | UT-03 |
+| Dispensada | "N/A — motivo" | não roda; motivo na evidência | UT-04 |
+| Aplicação no ar | `dynamic` no G5 e no G6 | só roda no G6 | UT-05 |
+| Produção | `gate G6 --run --env production` | `dynamic` não roda; evidência diz | UT-06 |
+| Sem a chave | com e sem `security_scan` | igual a hoje; ou igual mais o aviso | UT-07 |
+| Configuração inválida | camada desconhecida ou "N/A" sem motivo | `validate` reprova e diz a camada | UT-08 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — Dadas duas camadas que passam, quando o G5 roda, então passa e a evidência traz as duas.
+- **UT-02** — Dada uma camada que falha, quando o G5 roda, então reprova e as demais ainda rodam.
+- **UT-03** — Dada uma camada vazia, quando o G5 roda, então a evidência diz que ela não está configurada, sem reprovar.
+- **UT-04** — Dada uma camada dispensada, quando o G5 roda, então não executa e registra o motivo.
+- **UT-05** — Dada a camada `dynamic`, quando rodam o G5 e o G6, então só o G6 a executa.
+- **UT-06** — Dado `--env production`, quando o G6 roda, então `dynamic` não executa e a evidência diz por quê.
+- **UT-07** — Dado um projeto sem `security.scans`, quando o G5 roda, então nada muda, exceto o aviso se `security_scan` estiver vazio.
+- **UT-08** — Dada cada configuração inválida, quando `validate` roda, então reprova e diz a camada.
+
+### 7.3 Testes de Integração
+- **IT-01** — Num repositório temporário com comandos de mentira por camada, o G5 e o G6 gravam na spec o que rodou, o que faltou e o que foi dispensado.
+
+### 7.4 Testes de Contrato
+- N/A — nenhum contrato entre specs é consumido.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** `security_scan` continua valendo; a chave nova é opcional.
+- **Observabilidade:** a ausência de varredura passa a aparecer na evidência.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+Nenhuma
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PENDING | | |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0133`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|
