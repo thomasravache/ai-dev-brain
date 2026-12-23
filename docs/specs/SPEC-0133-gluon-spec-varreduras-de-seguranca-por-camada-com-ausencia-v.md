@@ -178,7 +178,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — aeccc9e | 2026-12-23 |
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=76, skipped=1)) — 93bbc1a | 2026-12-23 |
-| G2 Green | FAIL | test exit 1 (FAILED (failures=3, skipped=1)); lint exit 0 (All checks passed!) — 8d7efeb | 2026-12-23 |
+| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 70981b5 | 2026-12-23 |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 6c4743f, 1 major de texto e 4 minors (ACH-07 a ACH-11) | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
@@ -190,6 +190,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - G2 FAIL 2026-12-23 — test exit 1 (FAILED (failures=3, skipped=1)); lint exit 0 (All checks passed!) — 8d7efeb
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 8d7efeb, 1 major e 5 minors (ACH-01 a ACH-06) — 251bc57
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 6c4743f, 1 major de texto e 4 minors (ACH-07 a ACH-11) — 6c4743f
+- G2 PASS 2026-12-23 — depois de 1 reprovação(ões)
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
