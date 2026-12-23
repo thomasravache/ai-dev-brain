@@ -184,6 +184,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+| IMP-01 | 2026-12-23 | G1 | spec | A seção 5 diz que a última linha da varredura vai para a evidência 'já mascarada como hoje', mas não existe máscara: run_shell só corta em 90 caracteres. Um segredo na última linha da camada secrets seria gravado na spec e visto pelo agente | busca por máscara no spec_graph.py: nenhuma. Proposta de emenda: na camada secrets a evidência e a saída trazem só o código de saída; nas outras, a última linha cortada em 90 caracteres, como hoje | thomas (emenda) |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
