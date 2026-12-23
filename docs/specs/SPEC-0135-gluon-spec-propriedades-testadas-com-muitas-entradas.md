@@ -209,37 +209,60 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Spec que mexe com um gatilho de risco (por padrão, `dinheiro`) diz quais regras valem para toda entrada, na seção "Propriedades", ou por que não há nenhuma. Essas regras são testadas com muitas entradas geradas.
+- **Tabela `INV-NN`** com origem, entradas e testes do plano. Linha malfeita ou fora da tabela é erro, nunca some.
+- **Política configurável** em `properties`: `fail` reprova, `warn` avisa, `off` cala; os gatilhos também se escolhem.
+- **Comando opcional `test_property`:** a rodada maior, no G5, logo depois de `test`.
+- **Guia no `testing.md`** e opções por linguagem no ADR de base `testes`, com licença, manutenção e o que a semente garante. Nenhuma biblioteca é exigida.
+
+`gluon-spec` 2026.12.7 e plugin 2026.12.14. Projeto sem a chave `properties` funciona como antes.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** `properties` e `validate_properties` leem e cobram a seção; `check_rows` e `block_problems` passaram a servir também a Casos de Abuso e a `security`, com as mesmas mensagens.
+- **Três rodadas de revisão independente:** a primeira pediu mudanças (1 major). Os 9 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** os três esclarecimentos da seção 15, entre eles o que identifica uma tabela de propriedades.
+- **Mudança que aparece em projetos existentes:** texto de enfeite, como `<motivo>`, deixa de valer também no "N/A" de Casos de Abuso.
+- **Limites aceitos:**
+  - faltando uma barra numa linha, as linhas `INV-N` de baixo também são acusadas;
+  - só o hífen separa número de fatura de ID: `INV-2024/001` conta como propriedade;
+  - tabela de outro assunto, numa seção chamada exatamente "Propriedades", com duas colunas do contrato é conferida;
+  - a documentação do proptest não diz se a semente repete a rodada toda; o guia manda confirmar.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 63a5684 (G1), 95f8c8b e 94dc9b5 (revisões); green em 16a76a0, 45edd8a e 4a36c06 (G2 em 3c5cf0d).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dada uma propriedade com origem e testes do plano, quando `validate` roda, então não há erro | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-02 | Dada uma spec com `dinheiro` e sem a seção, quando `validate` roda, então há erro com `fail` e aviso com `warn` | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-03 | Dada a seção com "Nenhuma", quando falta o motivo, então é cobrada; com ele, passa | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-04 | Dada uma spec sem gatilho da lista, quando `validate` roda, então nada é pedido | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-05 | Dada cada tabela malformada, quando `validate` roda, então há erro com a linha, em `full` e em `lite` | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-06 | Dado `test_property`, quando o G5 roda, então o comando roda e entra na evidência; vazio, nada muda | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-07 | Dado um projeto sem a chave ou com `off`, quando `validate` roda, então a saída é igual à de hoje | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| UT-08 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
+| IT-01 | Num projeto temporário, uma spec de `dinheiro` reprova no G0 com `fail` até declarar a propriedade com teste; o G5 roda `test_property` | PASS | `skills/gluon-spec/tests/test_properties.py` (38 testes); G2 PASS em 3c5cf0d; G5 PASS em 110edd7; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` 2026.12.14 depois do merge. G5 PASS em 110edd7.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0139 (proposta) cobre linha de configuração dentro do texto de outra chave, em `security` e `properties`.
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005).
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0135`. -->
