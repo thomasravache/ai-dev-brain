@@ -229,3 +229,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0126`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (sem mudança de contrato) | 2026-12-23 | Dois testes de `skills/gluon-spec/tests/test_whats_new.py` (SPEC-0013:IT-01 e SPEC-0013:IT-04) trocam `2026.99.1` por um ano distante como "versão futura" | Quebrariam na primeira versão de 2027; o arquivo já está em `touches` | SPEC-0013 (implemented; a proteção não muda) | thomas (2026-12-23, no chat) |
