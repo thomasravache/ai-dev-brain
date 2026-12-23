@@ -231,6 +231,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-10 | 2026-12-23T12:48:36Z | review | minor | linha-de-tabela-ignorada | 5eb3861: linha colada na tabela sem a barra inicial some em silêncio | teste:skills/gluon-spec/tests/test_abuse_cases.py::test_row_outside_every_table_is_an_error | falha em 342ecd2, passa em 61af2b7 (manual) | 2027-06-21 |
 | ACH-11 | 2026-12-23T12:48:36Z | review | minor | motivo-valido-recusado | 5eb3861: security: none recusa o motivo escrito em item de lista ou em negrito | teste:skills/gluon-spec/tests/test_abuse_cases.py::test_none_needs_a_reason | falha em 342ecd2, passa em 61af2b7 (manual) | 2027-06-21 |
 | ACH-12 | 2026-12-23T12:48:36Z | review | minor | requisito-nao-corresponde | 5eb3861: catálogo: v5.0.0-3.3.1 pede também o prefixo no nome do cookie, que o caso não testava | teste:skills/gluon-spec/tests/test_abuse_cases.py::test_catalog_covers_every_trigger_and_the_source_list | falha em 342ecd2, passa em 61af2b7 (PROOF_WORDS confere palavras; o sentido é conferido no G4) (manual) | 2027-06-21 |
+| ACH-13 | 2026-12-23T13:05:10Z | review | minor | erro-falso-em-texto | 6cc957c: texto com barra vertical colado na tabela é acusado como linha dela; uma linha em branco resolve |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
