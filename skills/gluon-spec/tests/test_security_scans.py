@@ -40,8 +40,9 @@ FAKE = """import os, sys
 trace, name, code, *lines = sys.argv[1:]
 with open(trace, "a", encoding="utf-8") as f:
     f.write(name + "\\t" + os.getcwd() + "\\n")
-sys.stdout.reconfigure(encoding="utf-8")
-print("\\n".join(lines or ["ok " + name]))
+for line in lines or ["ok " + name]:  # "2>texto" vai para o stderr
+    err = line.startswith("2>")
+    os.write(2 if err else 1, (line[2 if err else 0:] + "\\n").encode("utf-8"))
 sys.exit(int(code))
 """
 
@@ -190,7 +191,7 @@ class IntegrationGateTest(ScansTest):
                 self.p.configure(self.cmds("secrets", "dependencies"))
                 evidence = self.passes("G5", tier=tier)
                 self.assertEqual(self.ran(), ["secrets", "dependencies"])
-                self.assertIn("secrets exit 0 (ok secrets)", evidence)
+                self.assertIn("secrets exit 0", evidence)
                 self.assertIn("dependencies exit 0 (ok dependencies)", evidence)
         with self.subTest("ordem do contrato, não a do arquivo; security_scan continua valendo"):
             today = ("build", "test", "test_integration", "test_e2e", "arch_test", "security_scan")
@@ -201,11 +202,12 @@ class IntegrationGateTest(ScansTest):
 
     def test_layer_output_is_reduced_to_the_last_line(self):
         """SPEC-0133:UT-01 — da saída da camada só vai a última linha, cortada: um valor impresso antes não é gravado."""
-        self.p.configure({"secrets": self.cmd("secrets", 1, "achado: chave=VALOR-FALSO-1", "1 achado " + "x" * 200 + "FIM"),
+        self.p.configure({"dependencies": self.cmd("dependencies", 1, "achado: chave=VALOR-FALSO-1",
+                                                   "1 achado " + "x" * 200 + "FIM"),
                           "code": self.cmd("code", 0, "achado: chave=VALOR-FALSO-2", "0 achados")})
         out, status, evidence = self.gate("G5")
         self.assertEqual(status, "FAIL")
-        self.assertIn("secrets exit 1 (1 achado", evidence)
+        self.assertIn("dependencies exit 1 (1 achado", evidence)
         self.assertIn("code exit 0 (0 achados)", evidence)
         for place in (self.p.path(_BASE["full"]).read_text(encoding="utf-8"), out.stdout + out.stderr):
             self.assertNotIn("VALOR-FALSO", place)
@@ -219,11 +221,36 @@ class IntegrationGateTest(ScansTest):
                 evidence = self.fails("G5")
                 self.assertEqual(self.ran(), ["test", *G5_LAYERS])
                 for layer in G5_LAYERS:
-                    self.assertIn(f"{layer} exit {3 if layer == bad else 0} ", evidence)
+                    self.assertRegex(evidence, rf"\b{layer} exit {3 if layer == bad else 0}\b")
         with self.subTest("ferramenta que não está instalada"):
             self.p.configure({"secrets": "sdd-scanner-que-nao-existe", "code": self.cmd("code")}, test=self.cmd("test"))
             self.assertRegex(self.fails("G5"), r"secrets exit [1-9]")
             self.assertEqual(self.ran(), ["test", "code"])
+
+    def test_secrets_layer_never_shows_text_of_the_command(self):
+        """SPEC-0133:UT-09 — da camada `secrets` só aparece o código de saída, passe ou falhe; as outras camadas seguem
+        com a última linha."""
+        path = self.p.path(_BASE["full"])
+        missing_tool = "sdd-scanner-que-nao-existe --token VALOR-FALSO"
+        cases = [(f"{'stderr' if stream else 'stdout'}, exit {code}", str(code), ("VALOR-FALSO", "chave=", "lendo"),
+                  self.cmd("secrets", code, f"{stream}lendo src/a.py", f"{stream}chave=VALOR-FALSO"))
+                 for stream in ("", "2>") for code in (1, 0)]
+        cases.append(("ferramenta que não está instalada", r"[1-9]\d*", ("VALOR-FALSO", "sdd-scanner", "not found"), missing_tool))
+        for label, code, texts, command in cases:
+            with self.subTest(label):
+                self.p.configure({"secrets": command, "dependencies": self.cmd("dependencies", 0, "0 vulnerabilidades")})
+                out, status, evidence = self.gate("G5")
+                self.assertEqual((out.returncode, status), (0, "PASS") if code == "0" else (1, "FAIL"), out.stdout + out.stderr)
+                self.assertRegex(evidence.split(";")[0], rf"^secrets exit {code}$", "só o código de saída, sem texto nenhum")
+                self.assertIn("dependencies exit 0 (0 vulnerabilidades)", evidence)
+                for text in texts:
+                    self.assertFalse(text in path.read_text(encoding="utf-8"), f"a spec guardou {text!r} do comando")
+                    self.assertFalse(text in out.stdout + out.stderr, f"a saída do gate mostrou {text!r} do comando")
+        with self.subTest("histórico de reprovações"):
+            history = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("- G5 FAIL")]
+            self.assertEqual(len(history), 3, "as três reprovações acima ficam no histórico")
+            for line in history:
+                self.assertRegex(line, r"secrets exit [1-9]\d*;")
 
     def test_layer_without_command_is_written_in_the_evidence(self):
         """SPEC-0133:UT-03 — camada vazia, ou que nem está na chave, aparece como não configurada e não reprova."""
@@ -288,6 +315,9 @@ class WithoutTheKeyTest(ScansTest):
                 self.assertTrue(evidence.startswith("test exit 0 (ok test)"), evidence)
                 self.assertTrue(evidence.endswith(f"— {self.sha}"), evidence)
                 self.assertIn(MISSING, evidence)
+        with self.subTest("o aviso é só do G5"):
+            self.p.configure(smoke_test=self.cmd("smoke_test"))
+            self.assertEqual(self.passes("G6"), f"smoke_test exit 0 (ok smoke_test) — {self.sha}")
 
 
 # ---------------------------------------------------------------- G6
@@ -300,7 +330,7 @@ class DeployGateTest(ScansTest):
             evidence = self.passes("G5")
             self.assertEqual(self.ran(), ["test", "secrets"])
             self.assertNotIn("dynamic", evidence, "o G5 só fala das camadas dele")
-        for env in ((), ("--env", "staging")):
+        for env in ((), ("--env", "staging"), ("--env", "preprod")):
             with self.subTest("G6", env=env):
                 evidence = self.passes("G6", *env)
                 self.assertEqual(self.ran(), ["smoke_test", "dynamic"])
@@ -327,10 +357,11 @@ class DeployGateTest(ScansTest):
 
     def test_dynamic_never_runs_in_production(self):
         """SPEC-0133:UT-06 — com `--env production`, só o smoke_test roda, e a evidência diz por que `dynamic` não rodou."""
-        for tier in TIERS:
-            with self.subTest(tier=tier):
+        names = ("production", "Production", "prod", "PRD", "prd", "producao", "produção", "PRODUÇÃO")
+        for tier, name in (("lite", "production"), *(("full", name) for name in names)):
+            with self.subTest(tier=tier, env=name):
                 self.p.configure(self.cmds("dynamic"), smoke_test=self.cmd("smoke_test"))
-                evidence = self.passes("G6", "--env", "production", tier=tier)
+                evidence = self.passes("G6", "--env", name, tier=tier)
                 self.assertEqual(self.ran(), ["smoke_test"])
                 self.assertIn("smoke_test exit 0", evidence)
                 self.assertNotIn("dynamic exit", evidence)
@@ -339,8 +370,10 @@ class DeployGateTest(ScansTest):
                                 f"a evidência deveria dizer que `dynamic` não roda em produção: {evidence}")
         with self.subTest("sem smoke_test"):
             self.p.configure(self.cmds("dynamic"))
-            self.gate("G6", "--env", "production")
+            out, status, _ = self.gate("G6", "--env", "production")
             self.assertEqual(self.ran(), [], "nem sem outro comando a varredura ativa roda em produção")
+            self.assertEqual((out.returncode, status), (2, "PENDING"), "nada rodou: vale o erro de hoje, não um PASS vazio")
+            self.assertIn("nenhum comando configurado para G6", out.stderr)
 
     def test_env_is_refused_outside_the_deploy_gate(self):
         """SPEC-0133:UT-06 — `--env` em outro gate é recusado, dizendo que vale no G6, sem rodar nem gravar nada."""
