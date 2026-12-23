@@ -118,6 +118,11 @@ def props(*rows) -> str:
     return "\n".join([f"| {' | '.join(COLUMNS)} |", "|" + "---|" * len(COLUMNS), *rows])
 
 
+def bare(*rows) -> str:
+    """Linhas de tabela sem a barra do fim, como `| Nome | Tipo`."""
+    return "\n".join(row.rstrip(" |") for row in rows)
+
+
 def says(msg: str, words) -> bool:
     """A mensagem tem todas as palavras, sem diferenciar maiúsculas; uma tupla vale por qualquer uma das dela."""
     msg = msg.lower()
@@ -182,10 +187,10 @@ class PropertyTest(unittest.TestCase):
             self.configure(block)
             self.assertEqual(self.issues(sid), [], f"{label} ({policy}): nada deveria ser cobrado")
 
-    def assert_table_error(self, label, tier, body, *words, never=()):
+    def assert_table_error(self, label, tier, body, *words, never=(), security="[dinheiro]"):
         """Defeito da tabela: ERROR numa mensagem com as palavras, em qualquer política (`off` e sem a chave) e status."""
         for status in ("proposed", "in-progress"):
-            sid = self.put(tier, body, status=status)
+            sid = self.put(tier, body, security, status)
             for policy, block in (("fail", FAIL), ("warn", WARN), *SILENT.items()):
                 with self.subTest(label, tier=tier, status=status, policy=policy):
                     self.configure(block)
@@ -257,6 +262,10 @@ class DeclarationTest(PropertyTest):
         for word in ("licença", "manuten"):
             with self.subTest(word=word):
                 self.assertTrue(word in adr.lower(), f"testes.md não informa '{word}'")
+        with self.subTest("limite da semente no CsCheck"):  # ACH-03: ela só repete a primeira entrada
+            pieces = [*adr.splitlines(), *re.split(r"(?<=[.;])\s+", adr)]
+            self.assertTrue([piece for piece in pieces if says(piece, ("CsCheck", "semente", "primeira"))],
+                            "uma linha ou frase deveria avisar que, no CsCheck, a semente só repete a primeira entrada")
         with self.subTest("jqwik só para dizer que fica fora"):
             for line in adr.splitlines():
                 if "jqwik" in line.lower():
@@ -322,6 +331,51 @@ class DeclarationTest(PropertyTest):
                                         ("motivo fora da seção", None, f"Nenhuma — {REASON}")):
                 with self.subTest(label, tier=tier):
                     self.assert_charged(self.put(tier, body, before=before), label)
+
+    def test_placeholder_is_not_a_reason(self):
+        """SPEC-0135:UT-03 — (ACH-04) texto de modelo não é motivo, em "Nenhuma — …" nem no "N/A — …" de Casos de Abuso; um
+        motivo de verdade entre parênteses, ou com aspas e crases, continua aceito."""
+        placeholders = ("<motivo>", "(motivo)", "`motivo`", "\"motivo\"", "'motivo'", "…", "...", "N/A")
+        real = (f"({REASON})", f"\"Ajuda\": {REASON}", f"`ajuda.md`: {REASON}", f"o motivo é que {REASON}")
+
+        def copied(word, sid):
+            """O exemplo que a própria mensagem de erro mostra entre aspas, sem o começo."""
+            example = re.search(rf"\"{word} — ([^\"]+)\"", " ".join(msg for _, msg in self.issues(sid)))
+            self.assertIsNotNone(example, f"a mensagem deveria mostrar como escrever \"{word} — …\"")
+            return example.group(1)
+
+        def abuse_reason(reason):
+            sid = self.put(tier, security="none")
+            path = self.p.path(sid)
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count(f"N/A — {REASON}"), 1, "preparo do teste: motivo em Casos de Abuso")
+            path.write_text(text.replace(f"N/A — {REASON}", f"N/A — {reason}"), encoding="utf-8")
+            return sid
+
+        policies = {policy: (f"security:\n  cases: {policy}\n", level) for policy, level in (("fail", "ERROR"), ("warn", "WARN"))}
+        for tier in TIERS:
+            self.configure(FAIL)
+            example = copied("Nenhuma", self.put(tier))
+            for reason in (*placeholders, example):
+                for text in (f"Nenhuma — {reason}", f"- **Nenhuma**: {reason}", f"**Nenhuma — {reason}**"):
+                    with self.subTest("Nenhuma, texto de modelo", tier=tier, text=text):
+                        self.assert_charged(self.put(tier, text), text, "dinheiro")
+            for reason in real:
+                with self.subTest("Nenhuma, motivo de verdade", tier=tier, reason=reason):
+                    self.assert_clean(self.put(tier, f"Nenhuma — {reason}"), reason)
+            self.configure(policies["fail"][0])
+            example = copied("N/A", abuse_reason("motivo"))
+            for reason in (*placeholders, example):
+                with self.subTest("N/A, texto de modelo", tier=tier, reason=reason):
+                    sid = abuse_reason(reason)
+                    for block, level in policies.values():
+                        self.configure(block)
+                        found = self.issues(sid)
+                        self.assertEqual([lv for lv, _ in found], [level], f"deveria cobrar o motivo; saída: {found}")
+                        self.assertIn("casos de abuso", found[0][1].lower())
+            for reason in real:
+                with self.subTest("N/A, motivo de verdade", tier=tier, reason=reason):
+                    self.assert_clean(abuse_reason(reason), reason, {k: v[0] for k, v in policies.items()})
 
     def test_none_beside_a_filled_table_is_an_error(self):
         """SPEC-0135:UT-03 — "Nenhuma" junto de uma propriedade declarada se contradiz: erro."""
@@ -442,6 +496,71 @@ class TableTest(PropertyTest):
                 self.configure(FAIL)
                 self.assertTrue([m for lv, m in self.issues(sid) if lv == "ERROR" and says(m, ("INV-01", "IT-09"))],
                                 "a tabela verdadeira continua conferida")
+
+    def test_section_of_another_subject_is_not_checked(self):
+        """SPEC-0135:UT-07 — (ACH-01) seção com o título exato, mas de outro assunto: a spec aprovada continua sem erro, com
+        ou sem a chave; na `proposed` com o gatilho, a seção conta como ausente."""
+        rule = "|---|---|---|"
+        for tier in TIERS:
+            for label, body in (("coluna Origem", f"| Nome | Tipo | Origem |\n{rule}\n| total | decimal | API |"),
+                                ("coluna Testes", f"| Nome | Tipo | Testes |\n{rule}\n| total | decimal | UT-01 |"),
+                                ("sem barra final", bare("| Nome | Tipo |", "|---|---|", "| total | decimal |")),
+                                ("uma linha sem barra final", "| Nome | Tipo |\n|---|---|\n| total | decimal"),
+                                ("sem linha separadora", "| Nome | Tipo |\n| total | decimal |")):
+                for status in ("approved", "in-progress", "implemented"):
+                    with self.subTest(label, tier=tier, status=status):
+                        self.assert_clean(self.put(tier, body, status=status), label, {**SILENT, "fail": FAIL, "warn": WARN})
+                with self.subTest(label, tier=tier, status="proposed"):
+                    self.assert_charged(self.put(tier, body), label, "dinheiro")
+                    self.assert_clean(self.put(tier, body, security="[acesso]"), "fora de risco")
+
+    def test_property_row_never_disappears(self):
+        """SPEC-0135:UT-05 — (ACH-02) linha INV-NN em segunda tabela, sem barras, em segunda seção ou numa tabela com outras
+        colunas é lida ou acusada; nunca some."""
+        good = props(inv("INV-01"))
+        for tier in TIERS:
+            again = HEADING[tier].replace("6.3", "6.4")
+            second = f"{good}\n\n| ID | Regra |\n|---|---|\n| INV-01 | outra |\n| INV-02 | mais uma |"
+            for label, body, words in (
+                    ("segunda tabela, ID repetido", second, ["INV-01"]), ("segunda tabela, sem teste", second, ["INV-02"]),
+                    ("segunda tabela sem a barra inicial", f"{good}\n\nID | Regra |\n---|---|\nINV-02 | outra |", ["INV-02"]),
+                    ("segunda tabela sem nenhuma barra de fora", f"{good}\n\nID | Regra\n---|---\nINV-02 | outra", ["INV-02"]),
+                    ("segunda seção, sem teste", f"{good}\n\n{again}\n{props(inv('INV-02', ''))}", ["INV-02"]),
+                    ("segunda seção, ID repetido", f"{good}\n\n{again}\n{good}", ["INV-01"]),
+                    ("segunda seção, depois de uma de outro assunto",
+                     f"| Nome | Tipo |\n|---|---|\n| total | decimal |\n\n{again}\n{props(inv('INV-02', ''))}", ["INV-02"])):
+                self.assert_table_error(label, tier, body, *words)
+            for pid in ("INV-01", "INV-1"):
+                self.assert_table_error("tabela única com outras colunas, fora de risco", tier,
+                                        f"| ID | Regra | Fonte |\n|---|---|---|\n| {pid} | uma | contrato |", pid,
+                                        security="[acesso]")
+
+    def test_text_that_cites_a_property_is_not_a_row(self):
+        """SPEC-0135:UT-05 — (guarda) frase que cita INV-01, sem `|`, não é linha de tabela."""
+        text = "A regra INV-01 também vale para o frete.\n\n- INV-02 saiu desta entrega."
+        for tier in TIERS:
+            for label, body in (("com a tabela", f"{text}\n\n{props(inv('INV-01'))}\n\n{text}"), ("aprovada", text)):
+                with self.subTest(label, tier=tier):
+                    sid = self.put(tier, body, status="in-progress" if body == text else "proposed")
+                    self.assert_clean(sid, label, {**SILENT, "fail": FAIL, "warn": WARN})
+            with self.subTest("só a frase não declara a propriedade", tier=tier):
+                self.assert_charged(self.put(tier, text), "só a frase", "dinheiro")
+
+    def test_unread_row_is_not_also_a_missing_section(self):
+        """SPEC-0135:UT-05 — (guarda, ACH-05) seção só com linhas não lidas: aparece o erro da linha, e não também a cobrança
+        da seção ausente ou vazia."""
+        header, row = props().split("\n")[0], inv("INV-02")
+        for tier in TIERS:
+            for label, body in (("só a linha, sem a barra final", bare(row)), ("tabela sem a linha separadora", f"{header}\n{row}"),
+                                ("tabela toda sem a barra final", bare(*props(row).split("\n")))):
+                sid = self.put(tier, body)
+                for policy, block in (("fail", FAIL), ("warn", WARN)):
+                    with self.subTest(label, tier=tier, policy=policy):
+                        self.configure(block)
+                        found = self.issues(sid)
+                        self.assertTrue([m for lv, m in found if lv == "ERROR" and "INV-02" in m], f"falta o erro da linha: {found}")
+                        self.assertEqual([m for _, m in found if "ausente" in m or "dinheiro" in m], [],
+                                         "a seção existe: falta corrigir a linha, não criar a seção")
 
     def test_the_table_is_not_another_table(self):
         """SPEC-0135:UT-05 — a tabela tem a coluna Testes, mas não vale como Mapa de Comportamentos nem como Casos
