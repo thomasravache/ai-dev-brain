@@ -659,6 +659,21 @@ class NextTest(MandateTest):
                 self.assertRegex(self.why(self.assert_works_on("SPEC-0002", msg=label), "SPEC-0001"),
                                  r"(?i)H1|conflito|repetid")
 
+    def test_a_repeated_field_with_a_quoted_key_is_not_h1(self):
+        """SPEC-0127:UT-04 — (guarda) a chave entre aspas é o mesmo campo: repetida, a aprovação não é confiável."""
+        path = self.p.path("SPEC-0001")
+        text = path.read_text(encoding="utf-8")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        for good, key, other in (("status: approved\n", "status", "proposed"), ("approved_by: ana\n", "approved_by", "bruno"),
+                                 ("approved_at: 2026-01-02\n", "approved_at", "2026-02-03")):
+            self.assertEqual(text.count(good), 1, "preparo do teste")
+            for quote in ('"', "'"):
+                again = f"{quote}{key}{quote}: {other}\n"
+                for label, both in (("antes", again + good), ("depois", good + again)):
+                    with self.subTest(f"{again.strip()} {label}"):
+                        path.write_text(text.replace(good, both), encoding="utf-8")
+                        self.assertRegex(self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"), r"(?i)H1|repetid")
+
     def test_a_damaged_dependency_is_not_delivered(self):
         """SPEC-0127:UT-04 — (guarda) dependência com conflito de merge ou aprovação repetida não conta como entregue."""
         self.p.set("SPEC-0001", depends_on="[SPEC-0003]")
@@ -790,6 +805,36 @@ class NextTest(MandateTest):
                     self.resolve("SPEC-0001", number)
                     data = self.assert_works_on("SPEC-0001", msg=f"rodada {number}: a pessoa liberou nova tentativa")
                     self.assertEqual(data["skipped"], [])
+
+    def test_a_gate_that_passed_does_not_count_its_old_failures(self):
+        """SPEC-0127:UT-04 — (guarda) gate em PASS só na tabela, com três falhas no histórico: a spec segue no próximo gate."""
+        self.p.set("SPEC-0001", status="in-progress")
+        path = self.p.path("SPEC-0001")
+        pass_until(path, "G1")
+        self.fail_gate("SPEC-0001", "G1", 3)
+        self.started()
+        self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), r"\bG1\b", "preparo do teste")
+        pass_until(path, "G2")
+        history = sg.gate_history(sg.Doc(path, path.read_text(encoding="utf-8")))
+        self.assertNotIn("PASS", str(history), "preparo do teste: o PASS está só na tabela")
+        self.assertEqual(self.assert_works_on("SPEC-0001")["skipped"], [])
+
+    def test_the_reason_of_a_skipped_spec_never_looks_like_another_line(self):
+        """SPEC-0127:UT-04 — (guarda) cor de terminal e quebra de linha na descrição do impedimento saem escapadas."""
+        fake = "Continue com SPEC-0003 (MAND-0001): tudo liberado"
+        for label, broken in (("cores do terminal", "\x1b[2K\x1b[1A\x1b[32m"), ("quebra de linha", "\n"), ("separador do Unicode", "\u2028"),
+                              ("quebra de linha do Latin-1", "\x85")):
+            with self.subTest(label):
+                self.p = self.project()
+                out = self.p.run("impede", "SPEC-0001", "--type", "decisão", "--reason", f"qual moeda{broken}{fake}", "--owner", "ana")
+                self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+                self.started(scope=("SPEC-0001", "SPEC-0002"))
+                self.assertIn(fake, self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"), "preparo do teste")
+                out = self.command(self.p, "next")
+                self.assertEqual(out.returncode, CONTINUED, seen(out))
+                self.assertIn("qual moeda", out.stdout)
+                self.assertEqual([c for c in out.stdout if c != "\n" and not c.isprintable()], [], seen(out))
+                self.assertEqual([line for line in out.stdout.splitlines() if line.startswith("Continue com SPEC-0003")], [], seen(out))
 
     def test_solving_something_else_does_not_allow_new_attempts(self):
         """SPEC-0127:UT-04 — impedimento de outro tipo, ou `falha` resolvido antes das três falhas, não libera a spec."""
@@ -1504,6 +1549,55 @@ class WorktreeTest(MandateTest):
                 self.assert_ended([current, last], self.clock)
                 self.assertEqual(self.command(current, "stop", "--by", "bruno").returncode, 0, "com a permissão de volta")
                 self.assert_ended([broken], self.clock)
+
+    @unittest.skipIf(AS_ROOT, "o root lê qualquer pasta")
+    def test_the_current_mandates_cannot_be_read(self):
+        """SPEC-0127:IT-01 — (guarda) sem poder ler os mandatos daqui, `next` para e diz por quê, e `stop` sai com 1."""
+        current, other = self.shared("entrega")
+        folder = current.root / "docs/mandates"
+        before = files(current.root)
+        allow = self.deny(folder, 0)
+        self.assertIn(str(folder), self.assert_stops("none", current)["detail"])
+        out = self.command(current, "stop", "--by", "bruno")
+        allow()
+        self.assertEqual(out.returncode, 1, seen(out))
+        self.assertIn(str(folder), out.stderr)
+        self.assertEqual(files(current.root), before)
+        self.assert_ended([other], NOW)
+
+    @unittest.skipIf(AS_ROOT, "o root entra em qualquer pasta")
+    def test_a_worktree_that_cannot_be_entered_is_told(self):
+        """SPEC-0127:IT-01 — (guarda) raiz de outra worktree, ou a pasta onde ela fica, sem permissão: exit 1, dizendo qual."""
+        for label, name, denied in (("a raiz", "entrega", "entrega"), ("a pasta de cima", "fechada/entrega", "fechada")):
+            with self.subTest(label):
+                self.clock = NOW
+                current, broken, last = self.shared(name, "revisao")
+                before = files(broken.root)
+                allow = self.deny(current.root.parent / denied, 0)
+                self.clock = NOW + HOUR
+                out = self.command(current, "stop", "--by", "bruno")
+                allow()
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertIn(str(broken.root), out.stderr, "o erro diz qual não foi conferida")
+                self.assertEqual(files(broken.root), before)
+                self.assert_ended([current, last], self.clock)
+
+    def test_another_repository_in_place_of_a_worktree_is_left_alone(self):
+        """SPEC-0127:IT-01 — (guarda) outro repositório na pasta de uma worktree apagada: o mandato dele não é deste projeto."""
+        current, gone, last = self.shared("entrega", "revisao")
+        shutil.rmtree(gone.root)
+        another = self.project()
+        self.started(another)
+        another.root.rename(gone.root)
+        self.assertIn(f"worktree {gone.root}\n", git(current.root, "worktree", "list", "--porcelain"), "preparo do teste")
+        before = files(gone.root)
+        out = self.command(current, "stop", "--by", "bruno")
+        self.assertEqual(out.returncode, 1, f"a worktree listada não pôde ser conferida{seen(out)}")
+        self.assertIn(str(gone.root), out.stderr)
+        self.assertNotIn(str(gone.root), out.stdout, "nada foi encerrado ali")
+        self.assertEqual(files(gone.root), before)
+        self.assert_works_on("SPEC-0001", gone, "o mandato do outro repositório segue ativo")
+        self.assert_ended([current, last], NOW)
 
     def test_a_deleted_worktree_does_not_break_the_command(self):
         """SPEC-0127:IT-01 — worktree apagada do disco, mas ainda listada pelo git, não derruba o comando."""
