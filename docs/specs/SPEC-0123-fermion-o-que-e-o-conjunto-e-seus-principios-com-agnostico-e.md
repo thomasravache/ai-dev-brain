@@ -146,7 +146,7 @@ N/A — `type: feature`. Red em 5dfe651 (G1, 11 falhas), green em 8d4a995 (G2).
 
 ### Definição de Pronto
 - [x] Teste de regressão falhou antes e passa depois da correção
-- [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
+- [x] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão existente mantido
 - [x] Disponível no ambiente-alvo via pipeline (G6)
@@ -154,7 +154,7 @@ N/A — `type: feature`. Red em 5dfe651 (G1, 11 falhas), green em 8d4a995 (G2).
 - [x] Outras ocorrências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` 2026.12.8 depois do merge. G5 PASS em cde96a4.
+Sem deploy: chega pelo plugin `fermion` 2026.12.8 depois do merge. G5 PASS em cde96a4; CI verde no PR #100 em 8ea7267 (`ci (3.9)`, `ci (3.15)` e `sdd`, execução 51268458986).
 
 ### Pendências
 - PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005).
