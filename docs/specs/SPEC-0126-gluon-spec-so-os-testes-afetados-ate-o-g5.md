@@ -4,7 +4,7 @@ title: "gluon-spec: só os testes afetados até o G5"
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -15,8 +15,8 @@ touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, s
 adrs: [ADR-0001, ADR-0005]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0126 — gluon-spec: só os testes afetados até o G5
@@ -159,7 +159,16 @@ validate → ERRO: suíte sem paths ou sem a chave run, affected_gates com outro
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: seleção das suítes**
+- [ ] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_affected_suites.py`, UT-09 em `tests/plugin/test_ci_suites.py`, com a tag `SPEC-0126:<ID>`
+- [ ] Green: `test_suites`, `affected_gates` e `gate --full` no `spec_graph.py`; `validate`; modelo do `sdd-config`, `SKILL.md`, `gates.md` e CHANGELOG
+- [ ] Green: `sdd-config.yml` e `ci.yml` deste repositório
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega, com o tempo do G2 antes e depois (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
