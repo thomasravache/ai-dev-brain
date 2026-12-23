@@ -1,6 +1,7 @@
 # Configuração SDD do projeto — copiada para docs/specs/sdd-config.yml no primeiro DISCOVER.
 # Lida pelos agentes (comandos dos gates) e por spec_graph.py (base_branch, max_parallel, test_paths,
 # scope_exempt, dependency_manifests). Comandos rodam na raiz do repositório: valide cada um executando-o.
+# Exceção: security.scans.secrets é validado pela pessoa, no terminal dela; a saída pode mostrar o segredo ao agente.
 # Deixe "" quando ainda não existir — e registre o gate como N/A apontando a spec que vai criá-lo.
 
 base_branch: main
