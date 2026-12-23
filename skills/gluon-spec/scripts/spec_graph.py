@@ -22,7 +22,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.12.4"
+SDD_TOOL_VERSION = "2026.12.5"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -80,7 +80,11 @@ GUARDRAIL_DEFAULTS = {"policy": "warn", "severities": ["blocker", "major"], "rep
 ABUSE_SECTION = "Casos de Abuso"
 SECURITY_TRIGGERS = ("acesso", "dinheiro", "dados-usuario", "upload", "integracao", "ia", "recurso-caro")
 SECURITY_POLICIES = ("off", "warn", "fail")
-SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}}
+SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "scans": {}}
+SCAN_LAYERS = {"G5": ("secrets", "dependencies", "code", "iac"), "G6": ("dynamic",)}  # gate → camadas de security.scans
+SCAN_WAIVER_RE = re.compile(r"N/A\b(.*)", re.IGNORECASE | re.DOTALL)
+SCAN_MISSING = "varredura não configurada"
+PRODUCTION_ENVS = ("production", "prod", "prd", "producao")  # comparados depois do norm()
 ABUSE_ID_RE = re.compile(r"AB-\d{2,}")
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
@@ -2098,7 +2102,32 @@ def security_settings(project: Project):
     problems += [f"security.waived.{t}: gatilho desconhecido (use {', '.join(known)})"
                  for t in settings["waived"] if t not in known]
     settings["waived"] = {t: reason for t, reason in settings["waived"].items() if t not in unexplained}
+    scans = config.get("scans", "")
+    if isinstance(scans, dict) and scans:
+        settings["scans"] = scans
+        problems += scan_problems(scans)
+    elif scans not in ("", "{}"):  # {} aqui é um mapa em que nenhuma linha foi lida; o vazio escrito chega como texto
+        problems.append("security.scans precisa ser um mapa, com uma camada por linha (camada: \"comando\")")
     return settings, problems
+
+
+def scan_problems(scans: dict) -> list:
+    known, problems = [layer for layers in SCAN_LAYERS.values() for layer in layers], []
+    for layer, value in scans.items():
+        where = f"security.scans.{layer}"
+        if layer not in known:
+            problems.append(f"{where}: camada desconhecida (use {', '.join(known)})")
+        elif not isinstance(value, str):
+            problems.append(f"{where} precisa ser um comando em texto, numa linha")
+        elif scan_waiver(value) == "":
+            problems.append(f"{where}: dispensa sem motivo (escreva \"N/A — motivo\")")
+    return problems
+
+
+def scan_waiver(value: str):
+    """Motivo da dispensa ("" quando falta), ou None se o valor não é uma dispensa."""
+    match = SCAN_WAIVER_RE.match(value.strip())
+    return match.group(1).strip(" \t.:;*—–-") if match else None
 
 
 def abuse_cases(doc: Doc):
@@ -3278,6 +3307,37 @@ def run_shell(command: str, cwd: Path, own_group=False):
     return process.returncode, summary[:90]
 
 
+def plan_scans(project: Project, gate: str, env):
+    """(comandos das camadas que rodam no gate, na ordem do contrato; trechos da evidência sobre as que não rodam)."""
+    scans = security_settings(project)[0]["scans"]
+    if not scans:
+        uncovered = gate == "G5" and not project.cfg("security_scan")
+        return {}, [f"{SCAN_MISSING} (security.scans e security_scan vazios)"] if uncovered else []
+    commands, missing, waived, notes = {}, [], [], []
+    for layer in SCAN_LAYERS.get(gate, ()):
+        command = scans.get(layer, "").strip()
+        reason = scan_waiver(command)
+        if not command:
+            missing.append(layer)
+        elif reason is not None:
+            waived.append(f"{layer} ({reason})")
+        elif layer == "dynamic" and norm((env or "").strip()) in PRODUCTION_ENVS:
+            notes.append(f"{layer} não roda em produção (--env {env})")
+        else:
+            commands[layer] = command
+    if missing:
+        notes.append(f"{SCAN_MISSING}: {', '.join(missing)}")
+    if waived:
+        notes.append(f"dispensada: {', '.join(waived)}")
+    return commands, notes
+
+
+def scan_text(layer: str, code: int, summary: str) -> str:
+    """Único ponto que monta o texto de uma camada que rodou: vai para a evidência, o histórico e a saída do gate.
+    `secrets` leva só o código: a saída dela pode ter o próprio segredo, passe ou falhe."""
+    return f"{layer} exit {code}" + ("" if layer == "secrets" else f" ({summary})")
+
+
 STOP_GRACE_SECONDS = 5
 
 
@@ -3660,13 +3720,15 @@ def pillar_waivers(project: Project) -> dict:
 
 
 def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, manual, allow_dirty, expect_green=False,
-             at=None, full=False):
+             at=None, full=False, env=None):
     doc = project.specs.get(spec_id)
     if doc is None or doc.tier == "epic":
         die(f"{spec_id} não encontrada ou é épico (gates são por spec executável)")
     gate = gate.upper()
     if gate not in GATE_ROWS:
         die(f"gate inválido {gate} ({' | '.join(GATE_ROWS)})")
+    if env is not None and (gate != "G6" or not run or not env.strip()):
+        die("--env diz o ambiente do deploy: vale só no G6, com --run e um nome (ex: --env production)")
     gates = gate_table(doc) or {}
     order = list(GATE_ROWS)
     workdir = Path(cwd).resolve() if cwd else project.root
@@ -3730,7 +3792,8 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
             die(f"--at {at}: commit não encontrado")
         with temp_worktree(project, workdir, at, "sdd-g1-") as folder:
             return gate_run(project, doc, spec_id, gate, folder, workdir, by, allow_dirty, expect_green, True, evidence, full)
-    return gate_run(project, doc, spec_id, gate, workdir, workdir, by, allow_dirty, expect_green, bool(at), evidence, full)
+    return gate_run(project, doc, spec_id, gate, workdir, workdir, by, allow_dirty, expect_green, bool(at), evidence, full,
+                    env)
 
 
 @contextmanager
@@ -3760,7 +3823,7 @@ def temp_worktree(project: Project, repo: Path, commit: str, prefix: str, hooks=
 
 
 def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_dir: Path, by, allow_dirty, expect_green,
-             at_red: bool, note=None, full=False):
+             at_red: bool, note=None, full=False, env=None):
     sha, dirty = head_ref(workdir)
     if dirty and not allow_dirty and gate != "G0":
         die(f"há alterações não commitadas em {workdir}: a evidência precisa apontar um commit (commite ou use --allow-dirty)")
@@ -3820,7 +3883,11 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
     else:
         keys = GATE_COMMANDS[gate] + (("ci",) if gate == "G5" and project.private else ())
         configured = [key for key in keys if project.cfg(key)]
-        if not configured:
+        problems = security_settings(project)[1] if gate in SCAN_LAYERS else []
+        if problems:
+            die(f"{gate} não roda com a configuração inválida no sdd-config: {'; '.join(problems)}")
+        scans, scan_notes = plan_scans(project, gate, env)
+        if not configured and not scans:
             die(f"nenhum comando configurado para {gate} ({', '.join(GATE_COMMANDS[gate])}) — configure no sdd-config "
                 f"ou registre N/A com --na apontando a spec que vai criá-lo")
         for key in configured:
@@ -3829,6 +3896,11 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
             parts.append((f"{reason}: " if reason else "")
                          + "; ".join(f"{name} exit {code} ({summary})" for name, code, summary in runs))
             ok = ok and all(code == 0 for _, code, _ in runs)
+        for layer, command in scans.items():  # todas até o fim, mesmo depois de uma falha
+            code, summary = run_shell(command, workdir)
+            parts.append(scan_text(layer, code, summary))
+            ok = ok and code == 0
+        parts += scan_notes
     if project.private and gate in ("G4", "G5"):
         code, merge_base, _ = run_git(workdir, "merge-base", project.cfg("base_branch", "main"), "HEAD")
         branch = run_git(workdir, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
@@ -5897,6 +5969,7 @@ def main(argv=None):
     p.add_argument("--at", help="G1: roda no commit red indicado, numa worktree temporária")
     p.add_argument("--full", action="store_true",
                    help="G1/G2: roda a suíte completa, sem escolher pelas suítes afetadas (test_suites)")
+    p.add_argument("--env", help="G6 com --run: ambiente do deploy; em production a camada dynamic de security.scans não roda")
     p = sub.add_parser("impede", help="registra impedimento (spec | decisão | trabalho | externo | falha)")
     p.add_argument("id")
     p.add_argument("--type", required=True)
@@ -6044,7 +6117,7 @@ def dispatch(args, project: Project):
         return cmd_report(project, args.id, args.changelog)
     if args.command == "gate":
         return cmd_gate(project, args.id, args.gate, args.run, args.cwd, args.na, args.fail, args.by, args.evidence,
-                        args.manual, args.allow_dirty, args.expect_green, args.at, args.full)
+                        args.manual, args.allow_dirty, args.expect_green, args.at, args.full, args.env)
     if args.command == "impede":
         return cmd_impede(project, args.id, args.type, args.reason, args.owner, args.phase, args.tried)
     if args.command == "resolve":
