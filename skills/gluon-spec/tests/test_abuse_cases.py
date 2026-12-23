@@ -47,6 +47,8 @@ PROOF_WORDS = {
     "segredo-no-repositorio": ("history", "planted"),
     # Recusar a ação proibida não cobre a ação grave que a pessoa PODE fazer: sem confirmação, nada acontece.
     "instrucao-injetada": ("confirm",),
+    # O v5.0.0-3.3.1, citado no caso, pede também o prefixo no nome do cookie, que os atributos sozinhos não mostram.
+    "cookie-de-sessao-exposto": ("__host-",),
 }
 
 BASE_CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n"
@@ -254,9 +256,14 @@ class DeclarationTest(AbuseTest):
 
     def test_none_needs_a_reason(self):
         """SPEC-0132:UT-04 — `security: none` passa com "N/A — motivo" na seção; sem o motivo, é cobrado."""
+        formats = ("- N/A", "* N/A", "> N/A", "**N/A**", "- **N/A**")  # o mesmo texto em lista, citação e negrito
         for tier in TIERS:
-            with self.subTest(tier=tier):
-                self.assert_clean(self.put(tier, "none", "N/A — só muda o texto da página de ajuda"), "none com motivo")
+            for text in ("N/A", *formats):
+                with self.subTest("com motivo", tier=tier, text=text):
+                    self.assert_clean(self.put(tier, "none", f"{text} — só muda o texto da página de ajuda"), text)
+            for text in (f"{start}{end}" for start in formats for end in ("", " —", " — motivo")):
+                with self.subTest("sem motivo", tier=tier, text=text):
+                    self.assert_charged(self.put(tier, "none", text), text, one_of=SECTION_WORDS)
             for label, body in (("sem a seção", None), ("só N/A", "N/A"), ("N/A com traço e nada depois", "N/A — "),
                                 ("motivo só no comentário do modelo", "<!-- N/A — motivo por extenso -->"),
                                 ("texto literal do modelo", "N/A — motivo"),
@@ -289,11 +296,15 @@ class TableTest(AbuseTest):
                 self.assert_table_error(label, tier, table(good, row), *words)
 
     def test_row_outside_every_table_is_an_error(self):
-        """SPEC-0132:UT-06 — linha com `|` que não entra em nenhuma tabela lida não some: erro que diz a linha."""
+        """SPEC-0132:UT-06 — linha de tabela que não entra em nenhuma tabela lida não some: erro que diz a linha."""
         good, lost = case("AB-01", "acesso"), case("AB-02", "acesso")
         without_separator = "\n".join([f"| {' | '.join(COLUMNS)} |", lost])
         for tier in TIERS:
             for label, body in (("última linha sem a barra final", table(good, lost.rstrip(" |"))),
+                                ("última linha sem a barra inicial", table(good, lost.lstrip("| "))),
+                                ("linha do meio sem a barra inicial",
+                                 table(good, lost.lstrip("| "), case("AB-03", "acesso"))),
+                                ("sem a barra inicial nem a final", table(good, lost.strip("| "))),
                                 ("depois de uma linha em branco", table(good, "", lost)),
                                 ("tabela sem a linha separadora", without_separator)):
                 self.assert_table_error(label, tier, body, "AB-02")
@@ -310,12 +321,14 @@ class TableTest(AbuseTest):
             self.assert_table_error("sem a coluna Caso", tier, "| Gatilho | Testes |\n|---|---|\n| acesso | UT-01 |")
 
     def test_blank_rows_and_examples_are_ignored(self):
-        """SPEC-0132:UT-06 — (guarda) linha toda vazia, comentário e bloco de código dentro da seção não são casos."""
+        """SPEC-0132:UT-06 — (guarda) linha toda vazia, comentário, bloco de código e texto comum não são casos."""
         good, bad = case("AB-01", "acesso"), case("AB-1", "dinhero", "")
+        prose = "O filtro aceita aberto | fechado, e o resto é recusado."
         for tier in TIERS:
             for label, body in (("linha vazia", table(good, "|" + "  |" * len(COLUMNS))),
                                 ("comentário", f"<!--\n{bad}\n-->\n{table(good)}"),
-                                ("bloco de código", f"{table(good)}\n\n```text\n{bad}\n```")):
+                                ("bloco de código", f"{table(good)}\n\n```text\n{bad}\n```"),
+                                ("texto com barra no meio", f"{prose}\n\n{table(good)}\n\n{prose}")):
                 with self.subTest(label, tier=tier):
                     self.assert_clean(self.put(tier, "[acesso]", body), label)
 
@@ -439,7 +452,6 @@ class ConfigTest(AbuseTest):
                 self.configure(f"security:\n  cases: {policy}\n  extra: {{}}\n  waived: {{}}\n")
                 out = self.p.validate()
                 self.assertEqual((out.returncode, "security" in out.stdout), (0, False), out.stdout + out.stderr)
-
 
     def test_invalid_settings_block_the_spec_and_the_pr(self):
         """SPEC-0132:UT-10 — configuração inválida não vira aviso em silêncio: `validate SPEC`, o gate G0 e o pr-check
