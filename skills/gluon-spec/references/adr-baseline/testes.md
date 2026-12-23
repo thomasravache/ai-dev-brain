@@ -50,7 +50,7 @@ Sem estratégia explícita, os testes ficam desbalanceados (muitos E2E instávei
 | Acessibilidade | {{ferramenta | N/A — sem interface}} | {{motivo}} | {{CI}} |
 
 **Propriedades (muitas entradas geradas; técnica usada nos níveis acima):** {{biblioteca, versão e como uma falha no PR se repete: semente fixa ou a semente impressa na falha | N/A — motivo}}
-<!-- Opções por linguagem, conferidas nas páginas oficiais em 2026-12-23; confira de novo a licença, a versão e a manutenção antes de escolher. A semente fixa repete a rodada, menos no CsCheck.
+<!-- Opções por linguagem, conferidas nas páginas oficiais em 2026-12-23; confira de novo a licença, a versão e a manutenção antes de escolher. A semente fixa repete a rodada, menos no CsCheck; no proptest, a documentação não diz: confirme antes de contar com isso.
 - Python: Hypothesis — licença MPL-2.0; manutenção ativa (6.177.3, 2026-12; pede Python 3.11+).
 - JavaScript/TypeScript: fast-check — licença MIT; manutenção ativa (5.0.1, 2026-12; pede Node 22.12+).
 - Kotlin e Java: Kotest — licença Apache-2.0; manutenção ativa (6.3.0, 2026-12).
