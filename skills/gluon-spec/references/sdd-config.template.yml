@@ -198,8 +198,8 @@ index_policy: commit
 # implemented também entra. O `release` exige esta chave. Exemplo: "VERSION"
 release_marker: ""
 # Opcional: comando que sobe a versão, rodado pelo `release` com SDD_RELEASE_SPECS="SPEC-0001 SPEC-0002". Não pode
-# fazer commit nem trocar de branch. Se falhar, os arquivos versionados voltam, e o estado de antes disso fica guardado
-# num objeto do git, com o SHA na saída.
+# fazer commit nem trocar de branch. Se falhar, só o INDEX.md e o CHANGELOG que o `release` escreveu voltam; o que o comando
+# mudou fica no lugar e é listado, com o comando do git para desfazer.
 release_prepare: ""
 # Documentos vivos (SPEC-0011): guia de jornadas e mapa do sistema, escritos para pessoas e atualizados no G7.
 # `living-docs --init` cria os ausentes a partir dos templates; validate avisa (WARN) quando ficam para trás das

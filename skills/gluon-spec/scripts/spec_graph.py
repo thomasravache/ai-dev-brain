@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import statistics
@@ -3559,8 +3560,11 @@ def run_shell(command: str, cwd: Path, own_group=False, env=None, show=False):
                           encoding="utf-8", errors="replace", start_new_session=own_group, env=full_env) as process:
         try:
             out, err = process.communicate(timeout=1800)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as expired:
             stop_process(process, own_group)
+            if show:
+                for text, stream in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
+                    print((text or b"").decode("utf-8", "replace"), end="", file=stream)
             return 124, "timeout (30 min)"
         except BaseException:  # inclusive SystemExit (exit_on_signals) e Ctrl-C
             stop_process(process, own_group)
@@ -4975,101 +4979,88 @@ def cmd_release(project: Project, dry_run: bool):
 
 
 def run_release(project: Project, changes: dict, command: str, ids: str) -> int:
-    """Grava `changes` ({arquivo: bytes}) e roda o `release_prepare`. Se ele falha ou é interrompido, desfaz; se mexe no
-    HEAD, só avisa: desfazer commit ou troca de branch é da pessoa."""
-    before = {path: path.read_bytes() if path.exists() else None for path in changes}
-    head, code = head_state(project.root), None
-    moved = False
+    """Grava `changes` ({arquivo: bytes}) e roda o `release_prepare`. Se ele falha, estoura o tempo ou é interrompido, desfaz só
+    essa gravação; se mexe no HEAD, só avisa."""
+    before = {path: file_bytes(path) for path in changes}
+    head, code, moved = head_state(project.root), None, False
     try:
         with exit_on_signals():
             for path, content in changes.items():
                 path.write_bytes(content)
-                print(f"escrito: {project.rel(path)}")
-            code = run_shell(command, project.root, own_group=True, env={"SDD_RELEASE_SPECS": ids}, show=True)[0] if command else 0
+            code, summary = (run_shell(command, project.root, own_group=True, env={"SDD_RELEASE_SPECS": ids}, show=True) if command
+                             else (0, ""))
     finally:
         with hold_signals():
             moved = head_state(project.root) != head
-            if code != 0:
-                print("erro: o `release` foi interrompido" if code is None else f"erro: release_prepare falhou: exit {code}",
-                      file=sys.stderr)
+            if code is None:
+                print("erro: o `release` foi interrompido", file=sys.stderr)
+            elif code != 0:
+                print(f"erro: release_prepare falhou: exit {code}{f', {summary}' if code == 124 else ''}", file=sys.stderr)
             if moved:
                 warn_moved_head(project.root, head)
             elif code != 0:
                 undo_release(project, before, changes)
     if code != 0 or moved:
         return 1
+    for path, content in before.items():
+        if file_bytes(path) != content:  # o release_prepare pode ter mudado o que o `release` gravou
+            print(f"escrito: {project.rel(path)}")
     print("Nada foi commitado: confira o diff e abra o PR de versão.")
     return 0
 
 
+def file_bytes(path: Path):
+    return path.read_bytes() if path.is_file() else None
+
+
 def head_state(root: Path) -> tuple:
-    """(SHA do HEAD, branch); a branch é "" com o HEAD solto."""
-    return tuple(run_git(root, *args)[1].strip() for args in (("rev-parse", "HEAD"), ("symbolic-ref", "-q", "--short", "HEAD")))
+    """(SHA do HEAD, ref da branch); a ref é "" com o HEAD solto."""
+    return tuple(run_git(root, *args)[1].strip() for args in (("rev-parse", "HEAD"), ("symbolic-ref", "-q", "HEAD")))
 
 
 def warn_moved_head(root: Path, before: tuple):
-    (old, old_branch), (new, new_branch) = before, head_state(root)
-    back = [] if new_branch == old_branch else [f"git switch {old_branch}" if old_branch else f"git switch --detach {old}"]
-    print(f"erro: o commit ou a branch mudou durante o release_prepare: era {old[:12]} ({old_branch or 'HEAD solto'}), agora é "
-          f"{new[:12]} ({new_branch or 'HEAD solto'}). Nada foi restaurado.\nPara desfazer, mantendo os arquivos como estão: "
-          f"{' && '.join([*back, f'git reset {old}'])}", file=sys.stderr)
+    """O conselho muda só o HEAD, a branch e o stage: nenhum arquivo no disco."""
+    (old, old_ref), (new, new_ref) = before, head_state(root)
+    back = f"git symbolic-ref HEAD {shlex.quote(old_ref)}" if old_ref else "git checkout --detach"
+    print(f"erro: o commit ou a branch mudou durante o release_prepare: era {old[:12]} ({old_ref or 'HEAD solto'}), agora é "
+          f"{new[:12]} ({new_ref or 'HEAD solto'}). Os arquivos ficam como estão.\n"
+          f"Para desfazer sem mexer nos arquivos: `{back} && git reset {old}`", file=sys.stderr)
 
 
 def undo_release(project: Project, before: dict, changes: dict):
-    """Desfaz o `release` sem perder trabalho da pessoa. `before`: {arquivo: bytes de antes, ou None se não existia}, para o
-    que o git não acompanha. Arquivo novo do comando não é apagado, é listado."""
-    done = restore_tracked(project.root)
+    """Volta os arquivos de `changes` que ainda estão como o `release` deixou e lista o resto: pode ser trabalho da pessoa."""
+    names = {path: project.rel(path) for path in before}
+    back, touched = [], []
     for path, content in before.items():
-        now = path.read_bytes() if path.exists() else None
+        now = file_bytes(path)
         if now == content:
             continue
-        if now not in (None, changes[path]):  # alguém mexeu nele depois do `release`, e o git não o restaurou
-            code, blob, _ = run_git(project.root, "hash-object", "-w", "--no-filters", "--", str(path))
-            if code != 0:
-                print(f"aviso: {project.rel(path)} não voltou: não foi possível guardar o conteúdo de agora", file=sys.stderr)
-                done = False
-                continue
-            print(f"{project.rel(path)}: o conteúdo de agora ficou guardado; veja com `git cat-file blob {blob.strip()}`",
-                  file=sys.stderr)
+        if now != changes[path]:
+            touched.append(names[path])
+            continue
         if content is None:
             path.unlink()
         else:
             path.write_bytes(content)
-    created = run_git(project.root, "ls-files", "-z", "--others", "--exclude-standard", encoding="utf-8", errors="replace")[1]
-    if created:
-        print("arquivos novos do release_prepare, que não foram apagados: " + ", ".join(created.rstrip("\0").split("\0")),
-              file=sys.stderr)
-    print("arquivos restaurados: o git não vê mais diferença nos arquivos versionados do projeto" if done
-          else "confira com `git status`: há arquivo que não voltou ao que era", file=sys.stderr)
-
-
-def restore_tracked(root: Path) -> bool:
-    """Volta ao HEAD só os arquivos do projeto que o git vê como mudados, depois de guardar o estado de agora num commit solto.
-    True se, no fim, o git não vê mais diferença. Os nomes vão por stdin e valem como nomes, não como padrões."""
-    def git(*args, names=None):
-        return run_git(root, *args, input=names, env={"GIT_LITERAL_PATHSPECS": "1"}, encoding="utf-8", errors="surrogateescape")
-
-    diff = ("diff", "HEAD", "--name-only", "--no-renames", "--relative", "-z")
-    code, changed, err = git(*diff)
-    if code == 0 and not changed:
-        return True
-    if code == 0:
-        code, saved, err = git("stash", "create")
-        if code == 0 and not saved.strip():
-            code, err = 1, "o `git stash create` não guardou o estado de agora"
-    if code == 0:
-        print(f"o estado de antes da restauração ficou guardado no commit {saved.strip()}; para trazer um arquivo de lá: "
-              f"`git checkout {saved.strip()[:12]} -- <arquivo>`", file=sys.stderr)
-    for command in ("reset", "checkout"):  # o reset tira do stage o arquivo novo do comando, e o checkout não o apaga
-        if code == 0 and changed:
-            code, _, err = git(command, "-q", "--pathspec-from-file=-", "--pathspec-file-nul", names=changed)
-        if code == 0:
-            code, changed, err = git(*diff)
-    if code == 0 and not changed:
-        return True
-    reason = (err.strip().splitlines() or ["ainda há diferença em " + ", ".join(changed.rstrip("\0").split("\0"))])[0]
-    print(f"aviso: o git não conseguiu voltar os arquivos versionados (precisa do git 2.25 ou mais novo): {reason}", file=sys.stderr)
-    return False
+        back.append(names[path])
+    code, out, err = run_git(project.root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+                             "--ignore-submodules=none", "--", ".", encoding="utf-8", errors="replace")
+    prefix = run_git(project.root, "rev-parse", "--show-prefix")[1].rstrip("\n")
+    status = {item[3 + len(prefix):]: item[:2] for item in out.split("\0") if item}
+    touched += [name for name in names.values() if name in status and name not in touched]  # o comando pôs no stage
+    left = {name: state for name, state in status.items() if name not in touched}
+    new = [name for name, state in left.items() if "?" in state or "A" in state]
+    edited = [name for name in left if name not in new]
+    for title, found in (("voltaram ao que eram", back),
+                         ("mexidos depois do `release` ou no stage, ficam como estão", touched),
+                         ("mudados no projeto, ficam como estão", edited), ("novos no projeto, ficam como estão", new)):
+        if found:
+            print(f"{title}: {', '.join(found)}", file=sys.stderr)
+    if code != 0:
+        print(f"o `git status` falhou, e a lista do que mudou pode estar incompleta: {err.strip()}", file=sys.stderr)
+    if touched or edited:
+        print("Para desfazer a mudança num arquivo que já existia, depois de conferir com `git diff HEAD`: "
+              "`git restore --no-recurse-submodules --source=HEAD --staged --worktree -- <arquivo>`", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- retro (retrospectiva entre projetos, SPEC-0074)
