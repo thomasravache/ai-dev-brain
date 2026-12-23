@@ -919,7 +919,8 @@ class PrivateJourneyTest(PrivateTestCase):
         config.write_text(config.read_text(encoding="utf-8")
                           .replace('test: ""', 'test: "grep -q \'return a + b$\' src/soma.py"')
                           .replace('arch_test: ""', 'arch_test: "true"').replace('ci: ""', 'ci: "true"')
-                          .replace("  waived: {}", '  waived:\n    entrega: "deploy é do time"\n  #'),
+                          .replace('  profile: ""\n  waived: {}',  # o de pillars; security também tem waived
+                                   '  profile: ""\n  waived:\n    entrega: "deploy é do time"\n  #'),
                           encoding="utf-8")
         e.run("new", "--tier", "lite", "--title", "Corrige soma")
         spec = next((e.spec_root / "specs").glob("SPEC-0001-*.md"))
