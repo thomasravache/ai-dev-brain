@@ -24,6 +24,7 @@ O modo muda **quando** a pessoa aprova, nunca **se** aprova.
 ## 2. Escopo
 **Objetivos (dentro do escopo):**
 - **Tirar o que faz o trabalho parar ou se repetir**, com ou sem modo autônomo: conflito entre PRs (SPEC-0125) e suíte completa em todo gate (SPEC-0126).
+- **Falha que não se repete:** todo achado grave ou repetido vira proteção automática ou motivo registrado (SPEC-0131).
 - **Mandato e laço:** objetivo, prazo, escopo e limites num arquivo, e um comando que diz o que fazer agora ou por que parar (SPEC-0127).
 - **Aprovação que não trava:** em lote antes de sair e por comentário no PR quando a pessoa está fora (SPEC-0128).
 - **Volta rápida:** relatório gerado e decisões a confirmar (SPEC-0129).
@@ -61,14 +62,15 @@ Fora do núcleo, opcionais: keep_awake, hook de parada, /fermion:autopilot, laç
 ## 4. Decomposição
 | Spec | Título | Tier | Tipo | Tamanho | Depende de | Consome contrato de |
 |---|---|---|---|---|---|---|
+| SPEC-0126 | Só os testes afetados até o G5 | full | feature | M | — | — |
+| SPEC-0131 | Achado grave ou repetido vira proteção | full | feature | M | — | — |
 | SPEC-0125 | PRs sem conflito de índice e versão | full | feature | M | — | — |
-| SPEC-0126 | Só os testes afetados até o G5 | full | feature | S | — | — |
-| SPEC-0127 | Mandato e laço | full | feature | M | — | — |
+| SPEC-0127 | Mandato e laço | full | feature | M | SPEC-0131 | — |
 | SPEC-0128 | Fila, aprovação em lote e pelo celular | full | feature | M | SPEC-0127 | — |
 | SPEC-0129 | Relatório de volta e decisões a confirmar | full | feature | S | SPEC-0127 | — |
 | SPEC-0130 | Adaptadores (máquina ligada, memória e Claude Code) | full | feature | M | SPEC-0127 | SPEC-0127@1 |
 
-Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência**, na ordem da tabela, mesmo quando não dependem uma da outra.
+Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência**, na ordem da tabela, mesmo quando não dependem uma da outra. As proteções vêm antes da autonomia (thomas, 2026-12-23): o épico de segurança, SPEC-0065, entra entre a SPEC-0131 e a SPEC-0125.
 
 ## 5. Estratégia de Entrega
 - **Ambientes:** não há servidor. Cada filha entra por PR e chega pelo plugin ou pela cópia da pasta da skill.
@@ -91,6 +93,7 @@ Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência*
 ## 7. Critérios de Aceite do Épico
 - [ ] Dois PRs de specs diferentes entram na base, em sequência, sem conflito de índice ou versão — SPEC-0125:IT-02
 - [ ] Uma mudança em um módulo roda só a suíte dele no G2 e todas no G5 — SPEC-0126:IT-01
+- [ ] Um achado grave reprova o G4 até ter proteção provada — SPEC-0131:IT-01
 - [ ] Um mandato anda de spec em spec, pula a que travou e para no prazo — SPEC-0127:IT-01
 - [ ] Specs são aprovadas em lote, e contrato mudado depois do H1 é acusado — SPEC-0128:IT-01
 - [ ] O relatório mostra o que está pronto, o que travou e o que precisa da pessoa — SPEC-0129:IT-01
@@ -98,7 +101,7 @@ Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência*
 
 ## 8. Questões em Aberto
 - [x] H1 provisório para specs criadas na ausência? — Não; aprovação em lote e por comentário (thomas, 2026-12-23)
-- [ ] As duas abordagens novas que o thomas vai trazer mudam este épico, ou viram épicos próprios? (thomas)
+- [x] As abordagens novas mudam este épico, ou viram épicos próprios? — Regra por falha entra aqui (SPEC-0131), antes do mandato; casos de abuso e testes de propriedade vão para a SPEC-0065; prova formal e reescrita ficam anotadas para o futuro (thomas, 2026-12-23)
 
 ## 9. Aprovação (H1)
 Uma aprovação humana cobre o épico e as specs filhas apresentadas junto com ele. Registrada no frontmatter (`approved_by`, `approved_at`) do épico e de cada filha.

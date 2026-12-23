@@ -1,0 +1,250 @@
+---
+id: SPEC-0131
+title: "gluon-spec: achado grave ou repetido vira proteção automática"
+tier: full
+type: feature
+user_facing: false
+status: proposed
+created: 2026-12-23
+parent: SPEC-0124
+depends_on: []
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, .claude-plugin/plugin.json]
+adrs: [ADR-0001, ADR-0005, ADR-0019]
+external: []
+size: M
+approved_by:
+approved_at:
+---
+
+# SPEC-0131 — gluon-spec: achado grave ou repetido vira proteção automática
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+Cada achado grave ou repetido (revisão, CI ou produção) fica registrado na spec e precisa terminar num destino: uma proteção automática, com prova de que ela pega o erro, ou um motivo aceito por uma pessoa. Sem destino, a spec não passa do G4. A ferramenta que faz a proteção rodar é sempre a do projeto.
+
+## 2. Motivação & Escopo
+**Motivação:** hoje o G4 guarda só o veredito, em texto livre. O achado é corrigido naquela spec e o mesmo erro pode voltar na seguinte, sem ninguém notar que se repetiu. Com mais trabalho feito por agentes, e depois sem a pessoa por perto (SPEC-0127), isso se multiplica.
+
+**Objetivos (dentro do escopo):**
+- Seção `Registro de Achados` na spec, escrita só pela ferramenta, como a de impedimentos.
+- Comandos `finding` (registra), `guard` (dá o destino) e `guardrails` (lista tudo, com repetições e revisões vencidas).
+- Repetição contada pela `Classe` do achado, somando todas as specs do projeto.
+- Cobrança no G4, no `validate` e no `pr-check`, conforme a chave `guardrails.policy`.
+- Prova da proteção gerada pela ferramenta: o comando do projeto falha no commit que tem a regra e ainda não tem a correção, e passa no atual.
+- Referência nova `references/guardrails.md`: ordem de preferência dos destinos, como escrever a mensagem de erro, quando não criar regra, como aposentar uma, legado com baseline e exemplos de ferramentas por linguagem.
+- Tabela de testes de arquitetura do `gates.md` com ArchUnitNET antes do NetArchTest, que não tem release no GitHub desde 2021.
+
+**Não-objetivos (fora do escopo):**
+- Escolher, instalar ou configurar linter: o projeto declara os comandos dele.
+- Criar regra sozinho a partir do texto do achado.
+- Diminuir a revisão independente do G4.
+- Preencher achados de specs já entregues.
+- Contagem de achados no `retro`: spec própria, depois que houver dados.
+
+## 3. Dependências
+- **Implementações necessárias:** N/A
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** `cmd_impede` e `cmd_resolve` já escrevem uma tabela na spec, com ID, validação e cobrança no `pr-check` (`impediments`, `validate_impediments`). O `gate G1 --at` já roda um comando num commit antigo, numa worktree temporária.
+
+**Decisão:** o núcleo cobra o destino do achado, não a ferramenta. A proteção roda nos comandos que o projeto já declara (`lint`, `arch_test`, `test`, `security_scan`).
+
+**Justificativa:** segue o padrão do Registro de Impedimentos e serve para qualquer linguagem, agente e CI. Sem nenhum linter, ainda valem API mais segura, tipo, teste, spec nova ou motivo. A prova é obrigatória porque agentes erram bastante ao escrever verificadores: 32% de acerto médio num benchmark ([CheckerBench](https://arxiv.org/abs/2610.07557), só o resumo lido).
+
+**Desvio do padrão existente:** Nenhum
+
+**Alternativas descartadas:** ast-grep como motor padrão (boa regra com teste embutido, mas prende a skill a uma ferramenta e não cobre API nem comportamento; fica como exemplo na referência); arquivo único de achados do projeto (conflito entre worktrees); só orientar no `SKILL.md`, sem cobrança (é o que já não funciona hoje).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0019 (a ferramenta avisa que uma regra venceu, mas nunca apaga). A cópia em `tools/sdd/` é atualizada num PR próprio, depois do merge.
+
+**Pesquisa (2026-12-23):**
+- A ordem dos destinos, a contagem a partir da 2ª vez e a prova num erro real vêm da skill [`/correct`](https://github.com/cursor/plugins/blob/main/pstack/skills/correct/SKILL.md), ligada ao método da Lauren Tan ([palestra](https://ai.engineer/talks/O_zcc6Xl12g-all-code-is-slop-except-mine)).
+- A mensagem que já ensina a correção é prática relatada pela [OpenAI](https://openai.com/index/harness-engineering/).
+- Regra ruim precisa sair: o [Google](https://6826.csail.mit.edu/2020/papers/google-analysis-cacm.pdf) desliga o analisador que passa de 10% de avisos "não úteis" até melhorar.
+- **Não verificado:** não foi achado estudo controlado que prove que "falha vira regra" reduz a repetição. Os 180 dias são proposta nossa.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** `guardrails` e `validate` leem só os arquivos de spec já carregados.
+- **Segurança:** `guard --run` só aceita chaves de comando do `sdd-config.yml`, nunca um comando livre.
+- **Privacidade e dados pessoais:** o achado descreve o erro, sem dado de cliente nem segredo; no modo privado o registro fica no `spec_root`.
+- **Disponibilidade e resiliência:** a worktree temporária da prova é removida mesmo com falha.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `spec_graph.py finding | guard | guardrails; sdd-config.yml: guardrails`
+
+```text
+Seção na spec (criada pelo `finding` quando não existe, antes do Relatório de Entrega):
+## Registro de Achados
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+
+finding SPEC-X --from review|ci|production --severity blocker|major|minor --class <slug> --what "..."
+  → ACH-01; avisa quantas vezes a classe já apareceu, em quais specs e com qual proteção
+guard SPEC-X ACH-01 --with <tipo>:<referência> (--run <chave> --red <commit> | --proof "...")
+  tipo: api | tipo | lint | arquitetura | teste | spec
+  --run     roda o comando da chave no commit --red (precisa falhar) e no HEAD (precisa passar)
+            e grava: "lint: abc1234 exit 1 → def5678 exit 0"
+  --proof   texto livre, gravado com a marca "(manual)"
+  spec:SPEC-NNNN dispensa prova; a spec citada precisa existir
+guard SPEC-X ACH-01 --none "motivo" --accepted-by <pessoa>
+guardrails [--due] [--json]   classes, repetições, destinos e revisões vencidas
+
+guardrails:                        # sdd-config.yml
+  policy: fail                     # off | warn | fail
+  severities: [blocker, major]     # sempre pedem destino
+  repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade
+  review_days: 180                 # 0 desliga a data de revisão
+
+Sem a chave: policy warn, os outros valores como acima. Modelo de projeto novo e este repositório: fail.
+Achado pendente = pede destino e não tem.
+  warn → aviso no gate G4, no validate e no pr-check
+  fail → G4 = FAIL; validate dá ERRO em spec implemented; pr-check reprova
+  off  → nada é cobrado; a tabela continua sendo validada
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| Achado novo | dados válidos | linha ACH-NN; cria a seção se faltar | UT-01 |
+| Dado inválido | origem, severidade ou classe fora do formato | erro que diz o campo; nada é escrito | UT-02 |
+| Classe repetida | mesma classe em outra spec, com severidade `minor` | avisa onde e com qual proteção; passa a pedir destino | UT-03 |
+| Prova pela ferramenta | comando falha no `--red` e passa no HEAD | destino e prova gravados, com data de revisão | UT-04, IT-01 |
+| Proteção que não protege | comando passa no `--red`, ou falha no HEAD | erro que diz qual lado; nada é escrito | UT-05 |
+| Chave ou commit inválido | chave sem comando ou commit que não existe | erro; nada é escrito | UT-06 |
+| Prova manual | `--proof` | gravada com "(manual)" | UT-07 |
+| Sem regra | `--none` com e sem `--accepted-by` | grava com o nome; sem o nome, erro | UT-08 |
+| Vira spec | `spec:SPEC-NNNN` que existe e que não existe | grava; ou erro | UT-09 |
+| Pendente com `fail` | achado `major` sem destino | G4 reprova citando o ACH; `pr-check` reprova; `validate` dá erro se `implemented` | UT-10, IT-01 |
+| Pendente com `warn`, `off` ou sem a chave | mesmo achado | aviso; nada; aviso | UT-11 |
+| Achado leve e único | `minor`, primeira vez | não pede destino | UT-12 |
+| Lista | `guardrails`, `--due` e `--json` | classes com contagem, destinos e revisões vencidas | UT-13 |
+| Reprovação sem registro | G4 com FAIL no histórico e nenhum achado | aviso no `validate` | UT-14 |
+| Specs antigas | spec sem a seção | nenhum aviso ou erro novo | UT-15 |
+| Configuração inválida | `policy`, severidade ou número fora do aceito | `validate` reprova e diz a chave | UT-16 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — Dada uma spec com e sem a seção, quando `finding` roda, então a linha ACH-NN aparece na seção certa e o resto do arquivo não muda.
+- **UT-02** — Dada cada entrada inválida, quando `finding` roda, então sai com erro que cita o campo e o arquivo não muda.
+- **UT-03** — Dada uma classe já registrada em outra spec, quando chega de novo como `minor`, então avisa a spec e a proteção anteriores, e o achado fica pendente.
+- **UT-04** — Dado um comando que falha no commit `--red` e passa no HEAD, quando `guard --run` roda, então grava destino, prova com os dois commits e a data de revisão.
+- **UT-05** — Dado um comando que passa no `--red` ou falha no HEAD, quando `guard --run` roda, então recusa, diz o lado e não grava.
+- **UT-06** — Dada uma chave sem comando ou um commit que não existe, quando `guard --run` roda, então recusa e não grava.
+- **UT-07** — Dado `--proof`, quando `guard` roda, então a prova é gravada com "(manual)".
+- **UT-08** — Dado `--none`, quando falta `--accepted-by`, então recusa; com ele, grava o motivo e o nome.
+- **UT-09** — Dado `spec:SPEC-NNNN`, quando a spec não existe, então recusa; quando existe, grava sem pedir prova.
+- **UT-10** — Dado `policy: fail` e um achado pendente, quando rodam o G4, o `pr-check` e o `validate` com a spec `implemented`, então os três reprovam e citam o achado.
+- **UT-11** — Dado o mesmo achado, quando a política é `warn`, `off` ou não existe, então há aviso, nada e aviso.
+- **UT-12** — Dado um achado `minor` de classe inédita, quando o G4 roda com `fail`, então ele não é cobrado.
+- **UT-13** — Dados achados em três specs, quando `guardrails` roda, então mostra contagem por classe, destinos e, com `--due`, só as revisões vencidas; `--json` traz os mesmos dados.
+- **UT-14** — Dada uma spec com G4 reprovado no histórico e sem achados, quando `validate` roda, então avisa.
+- **UT-15** — Dada uma spec sem a seção e sem reprovação no G4, quando `validate` roda com `fail`, então a saída é igual à de hoje.
+- **UT-16** — Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave.
+
+### 7.3 Testes de Integração
+- **IT-01** — Num repositório git temporário: um achado `major` reprova o G4; o commit da regra falha, o da correção passa, `guard --run` grava a prova, e o G4 e o `pr-check` passam.
+
+### 7.4 Testes de Contrato
+- N/A — nenhum contrato entre specs é consumido.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** sem a chave, só avisos e só nas specs que têm achados; specs antigas não mudam.
+- **Observabilidade:** `guardrails` mostra o que se repete e o que venceu.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+Nenhuma
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PENDING | | |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0131`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|
