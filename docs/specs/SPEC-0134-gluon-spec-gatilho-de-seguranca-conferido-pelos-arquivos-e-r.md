@@ -223,3 +223,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0134`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | Gatilho atingido por `paths` e declarado sem caso de abuso segue a política, como diz o IT-01. `security: none` conta como gatilho não declarado. `off` cala também a spec sem o campo. Configuração `security` inválida reprova no `verify`. Arquivos de `scope_exempt` não são comparados. Nome com acento ou espaço também casa. Uma mensagem por gatilho | Pontos que o contrato deixava em aberto, achados no G1 | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
