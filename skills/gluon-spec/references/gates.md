@@ -14,7 +14,7 @@ Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same c
 | G2 Green | Implementer | after implementation | `build`, `test`, `lint`, `coverage` |
 | G3 Architecture | Implementer, confirmed by Reviewer | after implementation | `arch_test` |
 | G4 Review | Reviewer (independent) | before integration | `spec_graph.py verify SPEC-X` (G4 lines) |
-| G5 Integration & CI | Integrator | after merging the wave | `build`, `test`, `test_integration`, `test_e2e`, `arch_test`, `security_scan` and the `security.scans` layers on the merged result + `ci` |
+| G5 Integration & CI | Integrator | after merging the wave | `build`, `test`, `test_integration`, `test_e2e`, `arch_test`, `security_scan` and the `security.scans` layers (`secrets` only through `gate --run`) on the merged result + `ci` |
 | H2 Integration approval | **Human** | after G5 | H2 row |
 | G6 Deploy | Release | after H2 | pipeline run, `smoke_test`, `security.scans.dynamic` (never in production), `test_e2e` against the environment |
 | G7 Done & Docs | Architect | closing | `validate` (Relatório de Entrega + DoD) and `index` |
@@ -156,7 +156,7 @@ Verdict `APPROVED` or `CHANGES_REQUESTED`, findings with severity `blocker | maj
 After every spec branch of the wave is merged into the integration branch, in dependency order:
 
 - On the **merged result**: build, full suite, integration, E2E (local environment), architecture and security scan pass.
-- **Scan layers** (`security.scans`, see `references/security.md`): `secrets`, `dependencies`, `code` and `iac` run after the commands above, all of them even when one fails, and any failure fails the gate. A layer without a command doesn't fail it, but the evidence says `varredura não configurada: <layers>`; a waived one appears with its reason. Tell the person about the missing layers when asking for H2.
+- **Scan layers** (`security.scans`, see `references/security.md`): `secrets`, `dependencies`, `code` and `iac` run after the commands above, all of them even when one fails, and any failure fails the gate. A layer without a command doesn't fail it, but the evidence says `varredura não configurada: <layers>`; a waived one appears with its reason. No agent runs the `secrets` command directly, because its output may show the secret: only `gate SPEC-X G5 --run` runs it, and keeps just the exit code. Tell the person about the missing layers when asking for H2.
 - Contract tests run against the real provider when provider and consumer both exist in the merged code.
 - **CI pipeline green** for the integration branch/PR (`ci`), including the SDD job (`validate --exclude-drafts` + `pr-check`). The PR title/body come from `spec_graph.py pr`. Pushing the branch or opening the PR to trigger CI happens only with the user's confirmation — a standing authorization written in the project's root docs counts.
 - The wave enters the base branch through a change request with required checks and human review, merged with a **merge commit** (not squash: squash erases the commits the gate evidence cites; if the platform forces squash, record the final commit in G5).
