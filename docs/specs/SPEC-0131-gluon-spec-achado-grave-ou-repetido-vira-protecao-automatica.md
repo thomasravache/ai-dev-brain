@@ -236,7 +236,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — 6611b96 | 2026-12-23 |
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=35, skipped=1)) — edc7e29 | 2026-12-23 |
-| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 34898fe | 2026-12-23 |
+| G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — c451179 | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 6ae275e | 2026-12-23 |
 | G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 34898fe — 2 major (ID de outra spec no plano de testes; prova roda na raiz do git quando o projeto fica em subpasta) e 4 minor | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
