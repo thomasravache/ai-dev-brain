@@ -8,7 +8,7 @@ status: approved
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0137]
-consumes_contract: [SPEC-0127@1]
+consumes_contract: [SPEC-0127@2]
 contract_version: 1
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, hooks/**, commands/**, tests/plugin/**, README.md, .claude-plugin/plugin.json]
@@ -41,7 +41,7 @@ No Claude Code, o comando `/fermion:autopilot` cria o mandato, confere a máquin
 
 ## 3. Dependências
 - **Implementações necessárias:** SPEC-0137 (conferência e retomada); por ela, a SPEC-0127.
-- **Contratos consumidos:** [SPEC-0127@1]
+- **Contratos consumidos:** [SPEC-0127@2] (a v2 só acrescenta `doubts` à resposta; nada muda aqui)
 - **Pré-requisitos externos:** N/A
 
 ## 4. Decisão Arquitetural

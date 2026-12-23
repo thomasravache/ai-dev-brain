@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0127]
 consumes_contract: []
-contract_version: 1
+contract_version: 2
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, .claude-plugin/plugin.json]
 adrs: [ADR-0029]
@@ -30,7 +30,7 @@ Na volta, a pessoa lê um relatório curto: o que ficou pronto, o que travou, o 
 **Motivação:** decisões tomadas durante a ausência hoje se perdem na conversa, e retomar o trabalho exige reler tudo.
 
 **Objetivos (dentro do escopo):**
-- `mandate decide`: registra cada decisão com a regra aplicada e o jeito de desfazer; recusa o que não dá para desfazer.
+- `mandate decide`: registra cada decisão com a base, a fonte, a regra aplicada e o jeito de desfazer; recusa o que não dá para desfazer.
 - `mandate report`: relatório gerado dos arquivos, na ordem do que a pessoa precisa fazer.
 - `mandate confirm` e `mandate revert`: a pessoa fecha cada decisão.
 
@@ -68,11 +68,17 @@ Na volta, a pessoa lê um relatório curto: o que ficou pronto, o que travou, o 
 **Interface:** `spec_graph.py mandate decide | confirm | revert | report`
 
 ```text
-mandate decide --spec SPEC-X --question "..." --choice "..." --why "..." --undo "..."    → DEC-NN
-  exit 2: sem --undo (use impede --type decisão), sem mandato ativo, spec fora do escopo
+mandate decide --spec SPEC-X --question "..." --choice "..." --why "..." --undo "..."
+               --based-on adr|padrao|pesquisa|recomendada [--source "..." ...] [--option "..." ...]    → DEC-NN
+  adr          --source ADR-NNNN aceito ou SPEC-NNNN aprovada
+  padrao       --source com um caminho que existe no projeto ou atlas:<convenção>
+  pesquisa     ao menos um --source com link e dois --option; a data da consulta é gravada pelo comando
+  recomendada  sem --source; o --why diz por que as outras fontes não responderam
+  exit 2: sem --undo (use impede --type decisão), sem mandato ativo, spec fora do escopo, base ausente,
+          fonte que não atende a base, ou `pesquisa` fora das doubt_sources do mandato
 mandate confirm DEC-NN --by <nome> [--via "<link>"]  |  mandate revert DEC-NN --by <nome> --reason "..."
 mandate report [MAND-NNNN]
-  1. Precisa de você: specs esperando H1, decisões a confirmar, impedimentos
+  1. Precisa de você: specs esperando H1, decisões a confirmar (com a base e a fonte), impedimentos
   2. Pronto: specs fechadas ou com G5, com o PR
   3. Andamento e o que foi pulado, com o motivo
   4. Tempo parado por falta de H1
@@ -90,6 +96,8 @@ merge feito pela pessoa: confirma as decisões listadas no PR; o agente registra
 |---|---|---|---|
 | Decidir | mandato ativo e `--undo` | DEC-NN gravada | UT-01, IT-01 |
 | Irreversível | sem `--undo` | exit 2 e orientação para `impede` | UT-02 |
+| Base e fonte | cada base com a fonte que ela pede | DEC-NN gravada com base, fonte, opções e data da consulta | UT-07 |
+| Sem prova | base ausente, fonte que não atende ou pesquisa desligada | exit 2, nada gravado, diz o que falta | UT-08 |
 | Confirmar ou reverter | DEC existente | estado, quem e quando | UT-03 |
 | Relatório | mandato com pronto, travado e pendente | quatro blocos, o que precisa da pessoa primeiro | UT-04, IT-01 |
 | PR | decisão não confirmada | aparece no corpo do PR | UT-05 |
@@ -107,6 +115,8 @@ merge feito pela pessoa: confirma as decisões listadas no PR; o agente registra
 - **UT-04** — O relatório traz os blocos na ordem, e bloco vazio diz "nada".
 - **UT-05** — O corpo do `pr` lista as decisões pendentes da spec.
 - **UT-06** — Com decisão pendente, `mandate next` não devolve o merge; depois do `confirm`, devolve.
+- **UT-07** — Cada base com a sua fonte é gravada, e o relatório e o corpo do PR mostram a base e a fonte.
+- **UT-08** — Sem base, com ADR não aceito, caminho inexistente, pesquisa sem link ou com uma opção só, ou pesquisa fora do mandato, sai com 2 e não grava.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Mandato completo num repositório temporário: duas specs, uma decisão, um impedimento, e o relatório mostra os três.
@@ -140,7 +150,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-06 e IT-01, com a tag `SPEC-0129:<ID>`, falhando pelo motivo certo
+- [ ] Red: UT-01 a UT-08 e IT-01, com a tag `SPEC-0129:<ID>`, falhando pelo motivo certo
 - [ ] Green: `mandate decide`, `confirm`, `revert` e `report`, e as decisões no corpo do PR
 - [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
 
@@ -209,3 +219,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0129`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 2 | 2026-12-23 | `mandate decide` exige a base da decisão (`--based-on`) e a fonte que a comprova; relatório e PR mostram as duas. UT-07 e UT-08 novos | Acompanha a Emenda v2 da SPEC-0127: a pessoa confere mais rápido quando vê de onde veio a decisão. Pedido do thomas | nenhuma | thomas, 2026-12-23 |

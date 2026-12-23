@@ -146,7 +146,7 @@ flowchart LR
   S0127 --> S0128
   S0127 --> S0129
   S0137 --> S0130
-  S0127 -. contrato v1 .-> S0130
+  S0127 -. contrato v2 .-> S0130
   S0131 --> S0132
   S0132 --> S0133
   S0131 --> S0134
@@ -296,7 +296,7 @@ flowchart LR
 | [SPEC-0127](SPEC-0127-gluon-spec-mandato-e-laco-o-que-fazer-agora-ou-por-que-parar.md) | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0131 | — |
 | [SPEC-0128](SPEC-0128-gluon-spec-fila-de-specs-aprovacao-em-lote-e-pelo-celular.md) | gluon-spec: fila de specs, aprovação em lote e pelo celular | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
 | [SPEC-0129](SPEC-0129-gluon-spec-relatorio-de-volta-e-decisoes-a-confirmar.md) | gluon-spec: relatório de volta e decisões a confirmar | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
-| [SPEC-0130](SPEC-0130-fermion-autopilot-e-continuacao-automatica-no-claude-code.md) | fermion: autopilot e continuação automática no Claude Code | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0137 | SPEC-0127@1 |
+| [SPEC-0130](SPEC-0130-fermion-autopilot-e-continuacao-automatica-no-claude-code.md) | fermion: autopilot e continuação automática no Claude Code | full | feature | approved | 2026-12-23 | SPEC-0124 | SPEC-0137 | SPEC-0127@2 |
 | [SPEC-0131](SPEC-0131-gluon-spec-achado-grave-ou-repetido-vira-protecao-automatica.md) | gluon-spec: achado grave ou repetido vira proteção automática | full | feature | implemented | 2026-12-23 | SPEC-0124 | — | — |
 | [SPEC-0132](SPEC-0132-gluon-spec-casos-de-abuso-na-spec-por-tipo-de-mudanca.md) | gluon-spec: casos de abuso na spec, por tipo de mudança | full | feature | implemented | 2026-12-23 | SPEC-0065 | SPEC-0131 | — |
 | [SPEC-0133](SPEC-0133-gluon-spec-varreduras-de-seguranca-por-camada-com-ausencia-v.md) | gluon-spec: varreduras de segurança por camada, com ausência visível | full | feature | implemented | 2026-12-23 | SPEC-0065 | SPEC-0132 | — |
