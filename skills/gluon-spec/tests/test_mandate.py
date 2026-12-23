@@ -242,7 +242,7 @@ class MandateTest(unittest.TestCase):
     def command(self, p, *args):
         try:
             out = p.run("mandate", *args)
-        except Exception as error:  # qualquer uma: a pessoa veria um traceback
+        except (LookupError, OSError, RuntimeError, TypeError, ValueError) as error:  # a pessoa veria um traceback
             self.fail(f"`mandate {args[0]}` terminou com traceback, e não com uma mensagem: {error!r}")
         if "invalid choice: 'mandate'" in out.stderr:
             self.fail("o comando `mandate` ainda não existe em spec_graph.py")
@@ -731,6 +731,15 @@ class NextTest(MandateTest):
         self.assert_skill_says("resolve, só, causa que sumiu, e a resposta da pessoa", r"`?resolve\b", r"\bonly\b", r"\bcause\b",
                                r"\b(gone|cleared|no longer|went away|disappeared)\b", r"\bperson\b",
                                r"\b(answer|reply|response)")
+
+    def test_the_skill_says_what_to_do_with_a_refused_action(self):
+        """SPEC-0127:UT-04 — ação recusada pela ferramenta: não tentar por outro caminho, registrar e seguir, sem parar."""
+        self.assert_skill_says("ação recusada (ferramenta, plataforma ou permissão), não por outro caminho, impede, mandate next, "
+                               "sem parar para perguntar",
+                               r"\b(refus|den(y|ied|ies)\b)", r"\b(tool|platform|permission)",
+                               r"\b(not|never|don't|without)\b[^.]*\b(another|other|different)\s+(way|path|route|means|tool|command)",
+                               r"`?impede\b", r"mandate next",
+                               r"\b(not|never|don't|without|instead of|rather than)\b[^.]*\b(stop|ask|wait)")
 
     def assert_skill_says(self, what: str, *words):
         """Todas as palavras num mesmo trecho da seção: um parágrafo e o seguinte, como uma introdução e a sua lista."""
