@@ -190,8 +190,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -285,7 +285,7 @@ N/A — `type: feature`. Red em 9cc5c38 (G1), ea8f973 e 342ecd2 (revisões); gre
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -296,7 +296,7 @@ N/A — `type: feature`. Red em 9cc5c38 (G1), ea8f973 e 342ecd2 (revisões); gre
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` 2026.12.11 depois do merge. G5 PASS em 5284e12.
+Sem deploy: chega pelo plugin `fermion` 2026.12.11 depois do merge. G5 PASS em 5284e12; CI verde no PR #103 em 5284e12 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51345238408 e 51345238413).
 
 ### Pendências
 - PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório cobram os casos de abuso.
