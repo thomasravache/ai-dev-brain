@@ -166,8 +166,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-11, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
-- [ ] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
+- [x] Red: UT-01 a UT-11, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
+- [x] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
 - [x] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
@@ -224,8 +224,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-19 | 2026-12-23T19:21:28Z | review | minor | erro-sem-tratamento | fbb72e0: CHANGELOG sem permissão de escrita dá traceback em vez de mensagem | teste:skills/gluon-spec/tests/test_release.py::test_read_only_index_or_changelog_is_refused | falhou em 7397ddb, antes da correção; passa em 3b399bd (manual) | 2027-06-21 |
 | ACH-20 | 2026-12-23T19:21:28Z | review | minor | mensagem-enganosa | fbb72e0: o mesmo arquivo pode sair em 'voltaram ao que eram' e em 'mexidos, ficam como estão' | teste:skills/gluon-spec/tests/test_release.py::test_each_file_is_in_one_list | falhou em 7397ddb, antes da correção; passa em 3b399bd (manual) | 2027-06-21 |
 | ACH-21 | 2026-12-23T19:21:28Z | review | minor | regra-sem-teste | fbb72e0: cinco quebras propositais passam: sinal repetido, git status que falha depois, submódulo na lista, saída no tempo esgotado e log.showSignature | teste:skills/gluon-spec/tests/test_release.py::test_status_that_fails_after_the_command_is_told | falha com a regra quebrada de propósito numa cópia; passa em 3b399bd (manual) | 2027-06-21 |
-| ACH-22 | 2026-12-23T19:44:13Z | review | minor | teste-depende-do-ambiente | 15b5edf: dois testes de sinal falham quando a suíte roda com o SIGINT ignorado, como em segundo plano |  |  |  |
-| ACH-23 | 2026-12-23T19:44:13Z | review | minor | regra-sem-teste | 15b5edf: tirar o except OSError do desfazer ou a conferência da pasta sem escrita passa nos testes |  |  |  |
+| ACH-22 | 2026-12-23T19:44:13Z | review | minor | teste-depende-do-ambiente | 15b5edf: dois testes de sinal falham quando a suíte roda com o SIGINT ignorado, como em segundo plano | teste:skills/gluon-spec/tests/test_release.py::test_second_signal_does_not_stop_the_cleanup | com o SIGINT ignorado, falhou em 15b5edf e passa em b48f6be (manual) | 2027-06-21 |
+| ACH-23 | 2026-12-23T19:44:13Z | review | minor | regra-sem-teste | 15b5edf: tirar o except OSError do desfazer ou a conferência da pasta sem escrita passa nos testes | teste:skills/gluon-spec/tests/test_release.py::test_permission_taken_by_the_command_is_told | falha sem o except OSError numa cópia, e test_folder_without_write_permission_is_refused falha sem a conferência da pasta; passam em 12858d1 (manual) | 2027-06-21 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
