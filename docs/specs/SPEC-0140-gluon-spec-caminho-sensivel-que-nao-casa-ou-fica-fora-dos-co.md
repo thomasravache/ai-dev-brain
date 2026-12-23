@@ -36,8 +36,9 @@ O `validate` confere só o formato dos padrões, sem olhar os arquivos do reposi
 
 ## 3. Mudança Proposta
 - `validate` avisa (WARN), por gatilho, o padrão de `security.paths` que não casa com nenhum arquivo versionado. Não reprova, porque a pasta pode ser criada pela própria mudança.
-- `pr-check` compara todos os arquivos do PR com `security.paths`: gatilho atingido que nenhuma spec citada declarou, com caso de abuso, segue a política de `security.cases`. PR `[no-spec]` recebe aviso.
+- `pr-check` compara todos os arquivos do PR com `security.paths`: gatilho atingido que nenhuma spec citada declarou, com caso de abuso, segue a política de `security.cases`. Se todas as specs citadas foram aprovadas sem o campo `security`, só avisa, como na SPEC-0134. O gatilho que o `verify` de uma spec já acusou não é repetido. PR `[no-spec]` recebe aviso.
 - `pr-check` mostra uma vez só o erro de configuração de `security`, e não uma vez por spec.
+- `references/security.md` diz que um padrão com curinga no último nome de pasta (`src/*/**`) também conta um arquivo solto ali.
 - Não muda: o `verify` por spec, os gatilhos em `waived` e o projeto sem `security.paths`.
 
 **Padrão seguido:** a comparação de `touches` que o `pr-check` já faz.
@@ -53,7 +54,7 @@ N/A — a mudança só amplia uma conferência que já existe; não trata acesso
 <!-- Mínimo: um teste de regressão que reproduz o problema e FALHA antes da correção, no nível em que o defeito aparece (IT para fronteiras de I/O, E2E para jornadas de usuário). Código sem cobertura: primeiro CH-xx fixando o comportamento atual. Tag no código: `SPEC-0140:<ID>`. Modo privado: sem tag no código; aponte o teste no fim da linha com `→ caminho::nome` (ex.: `→ tests/test_soma.py::test_soma`). Categoria sem teste: "N/A — motivo" SEM ID. -->
 - Caracterização: N/A — os testes da SPEC-0134 já fixam a comparação por spec.
 - **UT-01** — Dado um padrão que não casa com nenhum arquivo versionado, quando `validate` roda, então há aviso com o gatilho e o padrão, sem reprovar; padrão que casa não gera aviso.
-- **UT-02** — Dado um arquivo sensível alterado em commit de merge, sem `Refs` ou de spec não citada, quando `pr-check` roda, então segue a política e diz o arquivo e o gatilho; declarado com caso por uma spec citada, não há mensagem.
+- **UT-02** — Dado um arquivo sensível alterado em commit de merge, sem `Refs` ou de spec não citada, quando `pr-check` roda, então segue a política e diz o arquivo e o gatilho; declarado com caso por uma spec citada, não há mensagem; com specs aprovadas sem o campo, só há aviso; e o que o `verify` já acusou aparece uma vez.
 - **UT-03** — Dado um PR com duas specs e `security` inválida, quando `pr-check` roda, então o erro aparece uma vez.
 - Integração e E2E: N/A — os testes acima já usam a CLI num repositório git temporário.
 
