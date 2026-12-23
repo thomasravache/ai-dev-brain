@@ -62,7 +62,8 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `guardrails [--due] [--json]` | Classes of findings, repetitions, destinations and overdue reviews; read-only |
 | `set ID [ID ...] key=value ...` | Update frontmatter (`today` = current date; lists as `[A, B]`) |
 | `impacted SPEC-X` | Specs affected by a change in SPEC-X |
-| `index` | Regenerate `docs/specs/INDEX.md` (status, waves, Mermaid graph, ADRs) |
+| `index [--stdout]` | Regenerate `docs/specs/INDEX.md` (status, waves, Mermaid graph, ADRs); with `index_policy: release` it writes nothing, and `--stdout` shows the current index |
+| `release [--dry-run]` | Builds the version PR from the specs closed since the last commit that changed `release_marker`: writes `INDEX.md`, adds the entries to `[Unreleased]` in `changelog` and runs `release_prepare` with `SDD_RELEASE_SPECS`. Commits nothing. Exit 1: `release_prepare` failed and tracked files were restored; 2: dirty tree or invalid config; 3: nothing to release |
 | `pillars` | Coverage of the delivery pillars required by `pillars.profile` (covered, proposed, waived, **without decision**) and recurring N/A — see `references/pillars.md` |
 | `living-docs [--init]` | Coverage of the living docs in `living_docs` (journey guide, system map): critical journeys and accepted ADRs cited or missing; `--init` creates the missing ones from the templates (never overwrites) |
 | `new-adr --baseline <pillar>` | Creates a pillar's ADR with verifiable rules already written and blanks for the project's tool choices (always `proposed`) |
@@ -246,6 +247,7 @@ Then go back to step 5 with `next`, or to step 8 when the specs are ready to clo
 - Update the root docs (delivered features out of the backlog, architecture, new conventions or instructions) and the `CHANGELOG.md` in Keep a Changelog format with Semantic Versioning (`report SPEC-X --changelog` gives the entry).
 - Record G7, `set <ids> status=implemented`. Close the epic when all children are `implemented`/`deprecated`, its acceptance criteria are checked (each proven by its test) and its Relatório de Entrega is written.
 - `validate` must be clean for the closed specs; run `index`.
+- With `index_policy: release`, a spec's PR doesn't touch `INDEX.md`, the changelog or version numbers, so parallel PRs don't conflict on them. At the end of the batch, run `release` on a branch cut from the updated `base_branch` and open the version PR with only that diff (`[no-spec]` in the title). Merging it follows the same rule as any other PR.
 - Pushing, opening a PR or merging into `base_branch` only with the user's explicit confirmation, following the project's PR conventions (`pr` generates the title and body).
 
 ## Gaps and impediments
