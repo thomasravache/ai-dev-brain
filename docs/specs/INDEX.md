@@ -6,7 +6,7 @@
 
 - Validação (G0): **9 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
 - Specs: proposed 7, approved 12, in-progress 2, implemented 101
-- Impedimentos: **3 aberto(s)**, 34 resolvido(s)
+- Impedimentos: **2 aberto(s)**, 35 resolvido(s)
 
 ## Impedimentos Abertos
 
@@ -14,7 +14,6 @@
 |---|---|---|---|---|---|---|---|
 | SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 36d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
 | SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 22d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
-| SPEC-0133 | IMP-01 | spec | G1 | thomas (emenda) | 2026-12-23 | 0d | A seção 5 diz que a última linha da varredura vai para a evidência 'já mascarada como hoje', mas não existe máscara: run_shell só corta em 90 caracteres. Um segredo na última linha da camada secrets seria gravado na spec e visto pelo agente |
 
 ## Cobertura de Pilares
 
@@ -31,15 +30,15 @@ Perfil: **minimo**
 
 ## Plano de Execução
 
-**Em andamento:** SPEC-0132  
-**Paradas por impedimento:** SPEC-0133  
+**Em andamento:** SPEC-0132, SPEC-0133  
+**Paradas por impedimento:** —  
 **Próximo lote:** —
 
 | Onda | Spec | Título | Tier/Tam. | Status | Prontidão | Observação |
 |---|---|---|---|---|---|---|
 | 1 | SPEC-0132 | gluon-spec: casos de abuso na spec, por tipo de mudança | full/M | in-progress | 🔄 em andamento |  |
 | 1 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) |  |
-| 2 | SPEC-0133 | gluon-spec: varreduras de segurança por camada, com ausência visível | full/S | in-progress | 🚧 parada por impedimento: IMP-01 (spec → thomas (emenda), 0d) |  |
+| 2 | SPEC-0133 | gluon-spec: varreduras de segurança por camada, com ausência visível | full/S | in-progress | 🔄 em andamento |  |
 | 3 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 36d) | saiu da onda 1: arquivos em comum com SPEC-0132; saiu da onda 2: arquivos em comum com SPEC-0133 |
 | 4 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0132; saiu da onda 2: arquivos em comum com SPEC-0133; saiu da onda 3: arquivos em comum com SPEC-0073 |
 | 5 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |

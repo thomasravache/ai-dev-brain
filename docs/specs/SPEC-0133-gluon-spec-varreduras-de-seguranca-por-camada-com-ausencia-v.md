@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0065
 depends_on: [SPEC-0132]
 consumes_contract: []
-contract_version: 1
+contract_version: 2
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, .claude-plugin/plugin.json]
 adrs: [ADR-0001, ADR-0005, ADR-0030]
@@ -66,7 +66,7 @@ O projeto declara um comando de varredura por camada: segredos, dependências, c
 
 ## 5. Requisitos Não-Funcionais
 - **Desempenho e escala:** N/A — o tempo é o dos comandos do projeto.
-- **Segurança:** a evidência guarda só o código de saída e a última linha, já mascarada como hoje; o exemplo de varredura de segredos usa a opção que oculta o valor.
+- **Segurança:** a camada `secrets` grava e mostra só o código de saída, sem nenhum texto do comando; as outras, o código e a última linha, cortada em 90 caracteres como hoje. O exemplo de varredura de segredos usa a opção que oculta o valor.
 - **Privacidade e dados pessoais:** N/A — não lê dados.
 - **Disponibilidade e resiliência:** falha de uma camada reprova o gate e não impede as outras de rodar.
 - **Acessibilidade (UI):** N/A — sem interface gráfica.
@@ -86,9 +86,12 @@ security:
 
 gate G5 --run → comandos de hoje, depois secrets, dependencies, code, iac
 gate G6 --run → smoke_test, depois dynamic
-evidência: "secrets exit 0 (...); varredura não configurada: code; dispensada: iac (sem infraestrutura como código)"
+evidência: "secrets exit 0; dependencies exit 0 (<última linha>); varredura não configurada: code; dispensada: iac (sem infraestrutura como código)"
 gate G6 --run em spec com deploy de produção: `dynamic` não roda; a evidência diz o motivo
-  (o ambiente vem de --env production; sem a opção, é ambiente de teste)
+  (o ambiente vem de --env production; sem a opção, é ambiente de teste. Maiúsculas não importam, e prod, prd,
+  producao e produção valem production. --env fora do G6 é recusado)
+gate G5/G6 --run com `security` inválida → não passa; a mensagem diz a chave ou a camada
+camada secrets: nenhum texto do comando vai para a spec nem para a saída do gate, passe ou falhe
 validate → ERRO: camada desconhecida em scans, ou "N/A" sem motivo
 Sem `security.scans`: tudo como hoje, mais o aviso "varredura não configurada" quando `security_scan` também está vazio
 ```
@@ -106,6 +109,7 @@ Sem `security.scans`: tudo como hoje, mais o aviso "varredura não configurada" 
 | Dispensada | "N/A — motivo" | não roda; motivo na evidência | UT-04 |
 | Aplicação no ar | `dynamic` no G5 e no G6 | só roda no G6 | UT-05 |
 | Produção | `gate G6 --run --env production` | `dynamic` não roda; evidência diz | UT-06 |
+| Segredo na saída | `secrets` imprime um valor, passando ou falhando | só o código de saída na spec e na saída | UT-09 |
 | Sem a chave | com e sem `security_scan` | igual a hoje; ou igual mais o aviso | UT-07 |
 | Configuração inválida | camada desconhecida ou "N/A" sem motivo | `validate` reprova e diz a camada | UT-08 |
 
@@ -123,6 +127,7 @@ Sem `security.scans`: tudo como hoje, mais o aviso "varredura não configurada" 
 - **UT-06** — Dado `--env production`, quando o G6 roda, então `dynamic` não executa e a evidência diz por quê.
 - **UT-07** — Dado um projeto sem `security.scans`, quando o G5 roda, então nada muda, exceto o aviso se `security_scan` estiver vazio.
 - **UT-08** — Dada cada configuração inválida, quando `validate` roda, então reprova e diz a camada.
+- **UT-09** — Dada a camada `secrets` que imprime um valor, passando ou falhando, quando o G5 roda, então nem a spec nem a saída trazem texto do comando, e as outras camadas continuam com a última linha.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Num repositório temporário com comandos de mentira por camada, o G5 e o G6 gravam na spec o que rodou, o que faltou e o que foi dispensado.
@@ -157,6 +162,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_security_scans.py`, com a tag `SPEC-0133:<ID>`, falhando pelo motivo certo
+- [ ] Red: UT-09 no mesmo arquivo (Emenda v2)
 - [ ] Green: `security.scans` no G5 e no G6, `gate --env` e exemplos por camada
 - [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
@@ -184,7 +190,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
-| IMP-01 | 2026-12-23 | G1 | spec | A seção 5 diz que a última linha da varredura vai para a evidência 'já mascarada como hoje', mas não existe máscara: run_shell só corta em 90 caracteres. Um segredo na última linha da camada secrets seria gravado na spec e visto pelo agente | busca por máscara no spec_graph.py: nenhuma. Proposta de emenda: na camada secrets a evidência e a saída trazem só o código de saída; nas outras, a última linha cortada em 90 caracteres, como hoje | thomas (emenda) |  |  |
+| IMP-01 | 2026-12-23 | G1 | spec | A seção 5 diz que a última linha da varredura vai para a evidência 'já mascarada como hoje', mas não existe máscara: run_shell só corta em 90 caracteres. Um segredo na última linha da camada secrets seria gravado na spec e visto pelo agente | busca por máscara no spec_graph.py: nenhuma. Proposta de emenda: na camada secrets a evidência e a saída trazem só o código de saída; nas outras, a última linha cortada em 90 caracteres, como hoje | thomas (emenda) | Emenda v2 — a camada secrets grava e mostra só o código de saída; aprovada por thomas em 2026-12-23 | 2026-12-23 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
@@ -226,3 +232,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0133`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 2 | 2026-12-23 | A camada `secrets` grava e mostra só o código de saída (UT-09). Ficam escritos também: nomes equivalentes a production, `--env` recusado fora do G6 e gate que não passa com `security` inválida | IMP-01: a seção 5 citava uma máscara que não existe, e um segredo na última linha iria para a spec e para o chat | nenhuma | thomas (2026-12-23) |
