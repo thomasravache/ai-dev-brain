@@ -300,7 +300,7 @@ A mandate counts only in the worktree where its file is: run `start` and `next` 
 - repeats with no progress since the last `mandate next`;
 - was refused by the tool, the platform or its permission mode: never try the same thing another way, and don't stop to ask in the middle of the work. The request goes in the final report.
 
-Use `resolve` only when the cause is really gone: CI finished, the access is back, something changed since the step repeated. What waits for the person (merge, answer, decision, `falha`) closes only with their answer.
+Use `resolve` only when the cause is really gone: CI finished, the access is back, something changed since the step repeated. What waits for the person (merge, answer, decision, refused action, `falha`) closes only with their answer.
 
 **Doubts:** look for the answer in the order of `doubts.sources`, then apply `doubts.rule`, the person's own rule, which never overrides an accepted ADR:
 
