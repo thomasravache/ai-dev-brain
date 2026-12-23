@@ -178,7 +178,8 @@ The change reaches its users through the pipeline — never through manual steps
 - **Production:** only after the user's **explicit confirmation in chat** for that release. Deploy with the strategy of the Plano de Rollout (direct, feature flag, canary, blue-green); `smoke_test` passes in production; key metrics and alerts stay healthy during the observation window; the rollback path is confirmed.
 - Libraries/CLIs/mobile: "deploy" means the release channel (package registry, store track) — same rules.
 - Evidence: pipeline run, deployed version/tag, environment(s), smoke/E2E results, flag state, who authorized production.
-- **Scan of the running application** (`security.scans.dynamic`): runs after `smoke_test`, only outside production. Record the production deploy with `gate SPEC-X G6 --run --env production`: without `--env` the tool takes it as a test environment and runs the scan.
+- **Scan of the running application** (`security.scans.dynamic`): runs after `smoke_test`, only outside production. Record the production deploy with `gate SPEC-X G6 --run --env production`: without `--env` the tool takes it as a test environment and runs the scan. Don't go to production while `dynamic` fails in the test environment.
+- **The production record replaces the staging one** in the G6 row. Repeat the staging result in it: `gate SPEC-X G6 --run --env production --evidence "staging: dynamic exit 0 — <sha>"`. With `--run`, the text of `--evidence` goes at the end of the generated evidence, as `nota: …`.
 - N/A only with a pointer: no environment exists yet (→ foundation or pipeline spec), or the spec ships with a later wave behind a flag (→ that wave). An epic can't close while user-facing children have G6 = N/A.
 
 ### Verification route from the atlas (SPEC-0086)

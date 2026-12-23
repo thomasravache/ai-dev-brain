@@ -135,7 +135,7 @@ What costs money or capacity per use: AI, SMS and e-mail, report, export, heavy 
 ```yaml
 security:
   scans:
-    secrets: "gitleaks git --redact ."
+    secrets: "gitleaks git --redact=100 ."
     dependencies: "osv-scanner scan -r ."
     code: ""                                       # not configured: shown in the evidence
     iac: "N/A — sem infraestrutura como código"    # waived, with the reason
@@ -144,7 +144,7 @@ security:
 
 | Gate | Layer | Looks for | Free example | License | Care |
 |---|---|---|---|---|---|
-| G5 | `secrets` | keys and passwords in the repository | [Gitleaks](https://github.com/gitleaks/gitleaks): `gitleaks git --redact .` | MIT | keep `--redact`, which hides the value; `git` reads the history, so a shallow clone hides old leaks; it now receives only security patches |
+| G5 | `secrets` | keys and passwords in the repository | [Gitleaks](https://github.com/gitleaks/gitleaks): `gitleaks git --redact=100 .` | MIT | keep `--redact=100`, which hides the whole value; `git` reads the history, so a shallow clone hides old leaks; it now receives only security patches |
 | G5 | `dependencies` | packages with known vulnerabilities | [OSV-Scanner](https://google.github.io/osv-scanner/): `osv-scanner scan -r .` | Apache-2.0 | asks the OSV.dev API about the packages (there is an offline mode); exit 128 means that no package was found |
 | G5 | `code` | dangerous patterns in the code | [Semgrep CE](https://docs.semgrep.dev/cli-reference): `semgrep scan --config rules/ --error --metrics=off` | LGPL-2.1 | without `--error` it exits 0 even with findings; `--config auto` contacts the Semgrep registry |
 | G5 | `iac` | insecure infrastructure settings | [Checkov](https://www.checkov.io/2.Basics/CLI%20Command%20Reference.html): `checkov -d . --quiet --compact --skip-download` | Apache-2.0 | `--soft-fail` always exits 0: don't use it here |
@@ -158,7 +158,7 @@ The options and licenses were read in the official pages on 2026-12-23, without 
 - **What is recorded:** the exit code and the last output line, cut at 90 characters. For `secrets`, **only the exit code**, whether it passes or fails: no text from the command reaches the spec or the gate output. To see what it found, the person runs the command in their own terminal, not through the agent.
 - **A missing layer doesn't fail the gate,** but the evidence says `varredura não configurada: code`. Without `security.scans` and with `security_scan` empty, G5 gives the same warning.
 - **Waive** with `"N/A — reason"`; the reason goes to the evidence and **a person decides it**.
-- **`dynamic` never runs in production.** The environment comes from `gate SPEC-X G6 --run --env production`. Case doesn't matter, and `prod`, `prd`, `producao` and `produção` count as production. Any other name, or no `--env`, is a test environment: always pass it in a production deploy. `--env` is refused in the other gates.
+- **`dynamic` never runs in production.** The environment comes from `gate SPEC-X G6 --run --env production`. Case doesn't matter, and `prod`, `prd`, `producao` and `produção` count as production. **Any other name, such as `live` or `prod-eu`, or no `--env`, counts as a test environment and the scan runs.** If your production has another name, pass `--env production`. `--env` is refused in the other gates.
 
 ## Configuration
 
@@ -170,7 +170,7 @@ security:
   waived:                          # not required in the whole project: "reason"
     dinheiro: "o produto não recebe pagamento"
   scans:                           # one command per layer: see "Scans by layer"
-    secrets: "gitleaks git --redact ."
+    secrets: "gitleaks git --redact=100 ."
 ```
 
 - `cases`: what `validate` does with a `proposed` spec without `security`, with `none` without a reason, or with a trigger without a case: error (`fail`), warning (`warn`, the default without the key) or nothing (`off`).
@@ -178,6 +178,7 @@ security:
 - `waived`: a default trigger or one from `extra` that is still accepted, but no longer needs a case. The reason is required and **a person decides it**.
 - When the table exists, its errors always count, in any status and with any `cases`: ID repeated or outside `AB-NN`, unknown trigger, case without a test or with a test that isn't in the plan, and a table row that is outside the table (no first or final bar, blank line in the middle).
 - An invalid `security` configuration fails `validate`, G0 and `pr-check`, and G5 and G6 refuse to run; the message says the key or the layer.
+- The same happens with a line of `security` that the reader doesn't understand, and the message says its number: key in quotes or repeated, tab, indentation different from its siblings, no space after the colon, value in more than one line (`>-`, `|`). Write each command in one line; with `: `, ` #` or a `[` at the start, put it in quotes.
 - With `none`, the reason goes on its own line, starting with "N/A" (a list item, quote or bold is fine), and the section has no cases.
 - Specs already approved are not charged for what is missing.
 - `extra` and `waived` take one trigger per line, and `scans` one layer per line. The one-line form `{upload: "x"}` is refused by `validate`; `{}` means empty.

@@ -224,7 +224,7 @@ For each spec in the batch from `next`, follow `references/multi-agent.md`: Test
 **Findings (G4):** record each one with `finding`, reusing the class names listed by `guardrails`. A serious or repeated finding needs a destination before G4 passes: a protection with proof (`guard`), a new spec, or a reason accepted by a person — never by the agent. `guardrails.policy` in `sdd-config.yml` decides whether a missing one fails or only warns. How to choose, prove and retire a protection: `references/guardrails.md`.
 
 ### 6. INTEGRATE (G5 + H2)
-When every spec in the wave has G4 = PASS, the Integrator merges the branches into the integration branch in dependency order and runs build, full suite, E2E, contract, architecture and security checks on the merged result, and — with the user's authorization to push — opens the PR with the standard body (`pr <ids> --out pr.md`) and confirms CI, including `pr-check`, is green (G5). Then ask exactly:
+When every spec in the wave has G4 = PASS, the Integrator merges the branches into the integration branch in dependency order and runs build, full suite, E2E, contract, architecture and security checks (`security_scan` and the `security.scans` layers) on the merged result, and — with the user's authorization to push — opens the PR with the standard body (`pr <ids> --out pr.md`) and confirms CI, including `pr-check`, is green (G5). Then ask exactly:
 
 > "Onda N integrada: build, testes (unitários, integração, contrato, E2E), arquitetura e CI passando (G5). Deseja revisar antes de prosseguir? Digite 'Aprovado' para seguir ou solicite ajustes."
 
@@ -232,6 +232,8 @@ After "Aprovado", record H2 (`gate SPEC-X H2 --by <user>`). If the user grants a
 
 ### 7. DEPLOY (G6)
 Release deploys through the pipeline to staging, runs smoke + E2E against it, and records G6 (staging). For production, ask the user to confirm that specific release (version, strategy, rollback) and deploy only after an explicit yes; run smoke tests, watch the metrics listed in the Plano de Rollout and, if they degrade, suggest the rollback while the person decides.
+
+Record production with `gate SPEC-X G6 --run --env production`: the `dynamic` scan layer (`security.scans`) runs only against the test environment. Don't go to production with it failing; the production record replaces the staging one, so repeat the result with `--evidence` (`references/gates.md`, G6).
 
 After the merge, with `delivery_check` enabled and the atlas available (same `org_context` rules as DISCOVER), run `atlas.py context --json [--atlas <org_context>] "<serviços e termos da spec>"` and build the read-only verification route from the `delivery` of the spec's services; the steps and rules are in `references/gates.md` (G6). With `delivery_check.verify` set, the active verification with `atlas.py verify` (snapshot before the merge, compare after the deploy) also follows `references/gates.md` (G6). With `verify@2` (SPEC-0105), G6 also follows the delivery of the merge commit with `atlas.py verify track`, checks the service's dependencies and, with `delivery_check.functional` set, runs the functional validation only in test environments, all as described in `references/gates.md` (G6).
 
