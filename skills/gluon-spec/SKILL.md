@@ -285,12 +285,21 @@ mandate start --by <person> --until <ISO 8601 with offset> --objective "<their w
               [--rule "<their rule for doubts>"] [--allow merge]
 ```
 
-Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`. Commit the file with the other SDD records.
+Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`, which covers every worktree of the repository. Commit the file with the other SDD records, after `start` and after `stop`.
+
+A mandate counts only in the worktree where its file is: run `start` and `next` where the specs are updated (the main checkout or the integration branch), not in the worktree of a spec.
 
 **Before each step, run `mandate next`** and follow only its answer:
 
 - `continue` (exit 0): do `step` for `spec`, with every gate as usual, then ask again. Follow the text of `step`, not `kind`. `skipped` tells which specs wait, and why.
 - `stop` (exit 3), or anything else, an error included: stop. Report what was done, the decisions taken and what waits for the person (`reason`, `detail`, `skipped`).
+
+**A step you can't finish** must not hold the rest of the scope. Record it with `impede`, then run `mandate next` again, which moves on to another spec, when the step:
+
+- depends on a merge the mandate doesn't allow, on CI, on an access or on an answer from the person;
+- repeats with no progress since the last answer.
+
+When the cause is gone, close it with `resolve` and the spec comes back.
 
 **Doubts:** look for the answer in the order of `doubts.sources`, then apply `doubts.rule`, the person's own rule, which never overrides an accepted ADR:
 

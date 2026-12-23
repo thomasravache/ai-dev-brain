@@ -140,6 +140,7 @@ H1_QUESTION = ("Os contratos e os cenários de teste estão adequados e seguem o
                "Digite 'Aprovado' para prosseguir ou solicite ajustes.")
 H2_QUESTION = ("Onda N integrada: build, testes (unitários, integração, contrato, E2E), arquitetura e CI passando (G5). "
                "Deseja revisar antes de prosseguir? Digite 'Aprovado' para seguir ou solicite ajustes.")
+H2_STEP = f"H2: pergunte exatamente: \"{H2_QUESTION}\""
 GATE_STATUSES = ("N/A", "FAIL", "PENDING", "PASS")
 LEGACY_DIRS = ("proposed", "approved", "implemented", "deprecated")
 RED_TYPES = {"test"}
@@ -2563,15 +2564,19 @@ def impediment_label(item) -> str:
     return f"{item['ID']} ({kind} → {item['Responsável'] or '?'}, {age_days(item['Aberto em'])})"
 
 
+def question_lines(doc: Doc) -> list:
+    return COMMENT_RE.sub("", doc.section("Questões em Aberto") or "").split("\n")
+
+
+def open_questions(doc: Doc) -> list:
+    return [line for line in question_lines(doc) if re.match(r"^\s*[-*] \[ \]", line)]
+
+
 def validate_questions(doc: Doc, add):
-    content = doc.section("Questões em Aberto")
-    if content is None:
-        return
-    lines = COMMENT_RE.sub("", content).split("\n")
-    pending = [l for l in lines if re.match(r"^\s*[-*] \[ \]", l)]
+    pending = open_questions(doc)
     if pending:
         add("ERROR", doc.id, f"{len(pending)} questão(ões) em aberto sem resposta — responda e registre antes do H1")
-    for line in lines:
+    for line in question_lines(doc):
         if re.match(r"^\s*[-*] \[[xX]\]", line) and not re.search(r"\s[—–-]\s", line.split("]", 1)[1]):
             add("WARN", doc.id, f"questão marcada sem resposta registrada ('pergunta — resposta'): '{line.strip()[6:60]}'")
 
@@ -4654,7 +4659,7 @@ def spec_state(project: Project, doc: Doc):
             "G3": "G3: rode arch_test → registre G3",
             "G4": f"G4: Reviewer independente (`verify {doc.id}` + veredito) → registre G4",
             "G5": "G5: aguarde a onda; Integrator faz merge, roda todas as suítes e o CI (`pr-check`) → registre G5",
-            "H2": f"H2: pergunte exatamente: \"{H2_QUESTION}\"",
+            "H2": H2_STEP,
             "G6": "G6: Release publica em staging pelo pipeline (smoke + E2E); produção só após confirmação explícita do usuário",
             "G7": "CLOSE (G7): Relatório de Entrega com Verificação por teste, docs raiz, CHANGELOG, `set status=implemented`",
         }
@@ -4773,12 +4778,17 @@ Para encerrar antes do prazo: `mandate stop --by <nome>`.
 NO_MANDATE = "nenhum mandato: só uma pessoa autoriza, com `mandate start`"
 MANDATE_STOP_EXIT = 3
 CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})", re.MULTILINE)
-LINE_BREAK_RE = re.compile(r"[\x7f-\x9f\u2028\u2029]")  # os que o json.dumps deixa passar e o splitlines separa
+APPROVAL_FIELD_RE = re.compile(r"^\s*[\"']?(status|approved_by|approved_at)[\"']?\s*:")
+
+
+def printable(text: str) -> str:
+    """Quebra de linha, cor de terminal e caractere invisível viram escapes, como no JSON."""
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in text)
 
 
 def quoted(text: str) -> str:
-    """Texto da pessoa entre aspas e numa linha só, para não virar outro campo do frontmatter (o fmt_value não garante isso)."""
-    return LINE_BREAK_RE.sub(lambda m: f"\\u{ord(m.group()):04x}", json.dumps(text, ensure_ascii=False))
+    """Texto da pessoa entre aspas e numa linha só, no arquivo e na tela: não vira outro campo nem imita outra linha."""
+    return printable(json.dumps(text, ensure_ascii=False))
 
 
 def parse_instant(value):
@@ -4807,7 +4817,7 @@ def read_mandate(path: Path, clock: dt.datetime) -> dict:
     keys = [YAML_KEY_RE.match(line) for line in lines]
     unread = next((line for line, key in zip(lines, keys) if not key or unread_block_lines([line], 0)), None)
     if unread is not None:
-        raise ValueError(f"linha não reconhecida: {unread[:60]}")
+        raise ValueError(f"linha não reconhecida: {quoted(unread[:60])}")
     names = [key.group(1) for key in keys]
     fields = parse_yaml_subset(front)
     known = MANDATE_FIELDS + (MANDATE_END_FIELDS if fields.get("status") == "stopped" else ())
@@ -4818,7 +4828,7 @@ def read_mandate(path: Path, clock: dt.datetime) -> dict:
     problem = mandate_problem(path, fields, clock)
     if problem:
         raise ValueError(problem)
-    return fields
+    return {**fields, "path": path}
 
 
 def mandate_problem(path: Path, fields: dict, clock: dt.datetime) -> str:
@@ -4845,41 +4855,84 @@ def mandate_problem(path: Path, fields: dict, clock: dt.datetime) -> str:
     return "" if fields["status"] in ("active", "stopped") else f"status '{fields['status']}' desconhecido"
 
 
-def mandate_files(project: Project) -> list:
-    """Os arquivos da pasta de mandatos, do mais antigo para o mais novo."""
-    def number(path):
-        match = MANDATE_ID_RE.match(path.name)
-        return int(match.group(1)) if match else 0
-    paths = project.mandates_dir.glob("*.md") if project.mandates_dir.is_dir() else []
-    return sorted((p for p in paths if p.name not in ("INDEX.md", "README.md")), key=lambda p: (number(p), p.name))
+def mandate_number(name: str) -> int:
+    match = MANDATE_ID_RE.match(name)
+    return int(match.group(1)) if match else 0
 
 
-def load_mandates(project: Project, clock: dt.datetime):
-    """(mandatos lidos, os ativos entre eles, problemas). Com qualquer problema, nenhum mandato vale."""
-    mandates, problems = [], []
-    for path in mandate_files(project):
+def mandate_files(folder: Path) -> list:
+    """Os arquivos da pasta de mandatos, do mais antigo para o mais novo. OSError se ela existe e não pode ser lida."""
+    try:
+        names = os.listdir(folder)  # o glob esconderia a falta de permissão
+    except FileNotFoundError:
+        return []
+    names = [name for name in names if name.endswith(".md") and name not in ("INDEX.md", "README.md")]
+    return [folder / name for name in sorted(names, key=lambda name: (mandate_number(name), name))]
+
+
+def load_mandates(folder: Path, clock: dt.datetime) -> dict:
+    """mandates: os lidos; active: os ativos entre eles; problems: com qualquer um, nenhum mandato da pasta vale;
+    unread: os problemas de acesso, em que não dá para saber se há mandato ativo."""
+    found = {"mandates": [], "problems": [], "unread": []}
+    try:
+        paths = mandate_files(folder)
+    except OSError as error:
+        paths = []
+        found["unread"].append(f"pasta de mandatos ilegível, {folder}: {error.strerror}")
+    for path in paths:
         try:
-            mandates.append(read_mandate(path, clock))
-        except (OSError, ValueError) as error:
-            problems.append(f"mandato ilegível, {project.rel(path)}: {error}")
-    active = [m for m in mandates if m["status"] == "active" and clock < m["until"]]
+            found["mandates"].append(read_mandate(path, clock))
+        except OSError as error:
+            found["unread"].append(f"mandato ilegível, {path}: {error.strerror}")
+        except ValueError as error:
+            found["problems"].append(printable(f"mandato ilegível, {path}: {error}"))
+    active = found["active"] = [m for m in found["mandates"] if m["status"] == "active" and clock < m["until"]]
     if len(active) > 1:
-        problems.append(f"mais de um mandato ativo: {', '.join(m['id'] for m in active)}")
-    return mandates, active, problems
+        found["problems"].append(f"mais de um mandato ativo: {', '.join(m['id'] for m in active)}")
+    found["problems"] += found["unread"]
+    return found
+
+
+def in_repository(folder: Path, repository: Path) -> bool:
+    """A pasta é uma worktree deste repositório? A que foi apagada do disco, não. Sem permissão, sim: a leitura é que falha."""
+    try:
+        return common_git_dir(folder) == repository
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except PermissionError:
+        return True
+
+
+def mandate_folders(project: Project) -> list:
+    """As pastas de mandatos deste projeto em todas as worktrees do repositório, a atual primeiro. No modo privado, só há uma."""
+    if project.private:
+        return [project.mandates_dir]
+    repository = common_git_dir(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix")[1].rstrip("\n")
+    roots = [main_checkout(project.root), *(Path(entry["path"]) / subfolder for entry in list_worktrees(project))]
+    folders = [project.mandates_dir] + [root / "docs" / "mandates" for root in roots if in_repository(root, repository)]
+    return list(dict.fromkeys(folder.resolve() for folder in folders))
+
+
+def load_everywhere(project: Project, clock: dt.datetime) -> dict:
+    """O load_mandates somado de todas as worktrees."""
+    found = [load_mandates(folder, clock) for folder in mandate_folders(project)]
+    return {key: [item for one in found for item in one[key]] for key in found[0]}
 
 
 def current_mandate(project: Project, clock: dt.datetime):
-    """(mandato ativo, "", "") ou (None, motivo, explicação)."""
-    mandates, active, problems = load_mandates(project, clock)
-    if problems:
-        return None, "none", "; ".join(problems)
-    if active:
-        return active[0], "", ""
-    if not mandates:
+    """(mandato ativo, "", "") ou (None, motivo, explicação). Só a worktree atual conta."""
+    found = load_mandates(project.mandates_dir, clock)
+    if found["problems"]:
+        return None, "none", "; ".join(found["problems"])
+    if found["active"]:
+        return found["active"][0], "", ""
+    if not found["mandates"]:
         return None, "none", NO_MANDATE
-    last = mandates[-1]
+    last = found["mandates"][-1]
     if last["status"] == "stopped":
-        return None, "stopped", f"mandato {last['id']} encerrado" + (f" por {last['stopped_by']}" if last.get("stopped_by") else "")
+        by = f" por {quoted(last['stopped_by'])}" if last.get("stopped_by") else ""
+        return None, "stopped", f"mandato {last['id']} encerrado{by}"
     return None, "expired", f"mandato {last['id']} venceu em {instant_text(last['until'])}"
 
 
@@ -4899,7 +4952,17 @@ def mandate_reminder(project: Project) -> str:
 
 
 def has_h1(doc: Doc) -> bool:
-    return doc.status in APPROVED_PLUS and bool(doc.scalar("approved_by")) and valid_date(doc.scalar("approved_at"))
+    by = doc.scalar("approved_by").lower()
+    return doc.status in APPROVED_PLUS and by not in ("", "null", "~") and valid_date(doc.scalar("approved_at"))
+
+
+def damaged_approval(doc: Doc) -> str:
+    """Por que não dá para confiar no status e no H1 da spec; "" = dá. O leitor ficaria com o último valor, sem aviso."""
+    if CONFLICT_RE.search(doc.text):
+        return f"conflito de merge em {doc.path.name}"
+    fields = [m.group(1) for m in map(APPROVAL_FIELD_RE.match, (split_frontmatter(doc.text)[0] or "").splitlines()) if m]
+    repeated = [name for name, count in Counter(fields).items() if count > 1]
+    return f"campo repetido em {doc.path.name}: {', '.join(repeated)}" if repeated else ""
 
 
 def sharing_files(project: Project, doc: Doc, scope) -> list:
@@ -4910,7 +4973,10 @@ def sharing_files(project: Project, doc: Doc, scope) -> list:
 
 
 def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
-    """Por que uma spec aberta do escopo não pode andar sem a pessoa; "" = pode. Na dúvida, não pode."""
+    """Por que uma spec do escopo não pode andar sem a pessoa; "" = pode, ou já foi entregue. Na dúvida, não pode."""
+    damage = damaged_approval(doc)
+    if damage or doc.status in DONE:
+        return damage
     epic = project.specs.get(doc.scalar("parent"))
     stops = [(item, "") for item in open_impediments(doc)]
     stops += [(item, f" no épico {epic.id}") for item in (open_impediments(epic) if epic else [])]
@@ -4918,6 +4984,8 @@ def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
         return "; ".join(f"{i['ID']} aberto{where} ({i['Tipo']} → {i['Responsável'] or '?'}): {i['Descrição']}" for i, where in stops)
     if not has_h1(doc):
         return "sem H1: falta a aprovação de uma pessoa"
+    if open_questions(doc):
+        return f"{len(open_questions(doc))} questão(ões) em aberto: a resposta é de uma pessoa"
     if doc.tier == "epic":
         return ""
     history, gates = gate_history(doc), gate_table(doc) or {}
@@ -4926,6 +4994,9 @@ def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
         if fails >= FAIL_STREAK_LIMIT and not gate_ok(gates, gate):
             return f"{fails} reprovações seguidas em {gate}: registre `impede {doc.id} --type falha` e aguarde a resolução"
     if doc.status == "approved":
+        damaged = [dep for dep in doc.list("depends_on") if dep in project.specs and damaged_approval(project.specs[dep])]
+        if damaged:
+            return f"depende de spec com conflito de merge ou campo repetido: {', '.join(damaged)}"
         state, label = readiness(project, doc)
         if state != "ready":
             return label
@@ -4946,19 +5017,19 @@ def mandate_answer(project: Project, clock: dt.datetime) -> dict:
     ready, skipped = [], []
     for sid in scope:
         doc = project.specs.get(sid)
-        if doc is not None and doc.status in DONE:
-            continue
         why = skip_reason(project, doc, scope, plan) if doc is not None else "spec não encontrada"
         if why:
             skipped.append({"spec": sid, "why": why})
-        elif doc.tier != "epic":  # o trabalho do épico são as filhas; fechar o épico fica com a pessoa
+        elif doc.tier != "epic" and doc.status not in DONE:  # o trabalho do épico são as filhas; fechar o épico fica com a pessoa
             ready.append(doc)
     if not ready:
         return {"action": "stop", "reason": "no_work", "skipped": skipped,
                 "detail": f"{mandate['id']}: nenhuma spec do escopo pode andar sem a pessoa"}
     # Primeiro a que já está em andamento; depois a ordem do `next` geral (onda e ID).
     doc = min(ready, key=lambda d: (0 if d.status == "in-progress" else plan[0].get(d.id, 0), d.id))
-    return {"action": "continue", "kind": "spec", "mandate": mandate["id"], "spec": doc.id, "step": spec_state(project, doc)[1],
+    # O skip_reason só deixa passar o H2 automático: em vez da pergunta, o comando que o registra.
+    step = spec_state(project, doc)[1].replace(H2_STEP, f"H2: política auto-on-green, com G5 PASS → rode `gate {doc.id} H2 --run`")
+    return {"action": "continue", "kind": "spec", "mandate": mandate["id"], "spec": doc.id, "step": step,
             "doubts": {"sources": mandate["doubt_sources"], "rule": mandate["rule"]}, "skipped": skipped}
 
 
@@ -4974,12 +5045,12 @@ def cmd_mandate_next(project: Project, as_json: bool) -> int:
         else:
             print(f"Pare ({answer['reason']}): {answer['detail']}")
         for item in answer["skipped"]:
-            print(f"  pulada {item['spec']}: {item['why']}")
+            print(f"  pulada {item['spec']}: {printable(item['why'])}")
     return 0 if going else MANDATE_STOP_EXIT
 
 
 def doubts_text(sources: list, rule: str) -> str:
-    return " → ".join(sources) + (f"; regra da pessoa: {rule}" if rule else "")
+    return " → ".join(sources) + (f"; regra da pessoa: {quoted(rule)}" if rule else "")
 
 
 def person_name(by: str) -> str:
@@ -5007,27 +5078,31 @@ def cmd_mandate_start(project: Project, by: str, until: str, objective: str, ids
         die("--objective e --rule precisam ser texto em UTF-8")
     deadline = parse_instant(until)
     if deadline is None:
-        die(f"--until '{until}' precisa ser data e hora ISO 8601 com fuso (ex: 2026-01-31T18:00:00-03:00)")
+        die(f"--until {quoted(until)} precisa ser data e hora ISO 8601 com fuso (ex: 2026-01-31T18:00:00-03:00)")
     if not dt.timedelta(0) < deadline - clock <= MANDATE_LIMIT:
         die(f"--until precisa ficar no futuro, a no máximo 24 h de agora ({instant_text(clock)})")
     scope = mandate_scope(project, ids)
     sources, problems = autonomy_settings(project)
     if problems:
         die("configuração inválida: " + "; ".join(problems))
-    _, active, problems = load_mandates(project, clock)
-    if problems:
-        die("; ".join(problems) + " — corrija ou apague o arquivo antes de criar outro")
-    if active:
-        die(f"{active[0]['id']} está ativo até {instant_text(active[0]['until'])}: encerre com `mandate stop --by <nome>`")
-    numbers = [int(m.group(1)) for path in mandate_files(project) for m in [MANDATE_ID_RE.match(path.name)] if m]
-    mid = f"MAND-{max(numbers, default=0) + 1:04d}"
+    found = load_everywhere(project, clock)
+    if found["problems"]:
+        die("; ".join(found["problems"]) + " — corrija antes de criar outro")
+    if found["active"]:
+        other = found["active"][0]
+        die(f"{other['id']} está ativo até {instant_text(other['until'])} em {other['path'].parent}: encerre com "
+            "`mandate stop --by <nome>`")
+    mid = f"MAND-{max((mandate_number(m['id']) for m in found['mandates']), default=0) + 1:04d}"
     values = (mid, quoted(name), clock.isoformat(), deadline.isoformat(), fmt_value(scope), quoted(objective), quoted(rule),
               fmt_value(list(dict.fromkeys(allow))), fmt_value(sources), "active")
     front = "\n".join(f"{key}: {value}" for key, value in zip(MANDATE_FIELDS, values))
     path = project.mandates_dir / f"{mid}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as file:  # "x": nunca grava por cima de outro mandato
-        file.write(f"---\n{front}\n---\n\n# {mid}\n{MANDATE_BODY}")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as file:  # "x": nunca grava por cima de outro mandato
+            file.write(f"---\n{front}\n---\n\n# {mid}\n{MANDATE_BODY}")
+    except OSError as error:
+        die(f"não foi possível gravar {path}: {error.strerror}")
     print(f"{mid} criado em {project.rel(path)}: vale até {instant_text(deadline)}, para {', '.join(scope)}")
     return 0
 
@@ -5039,9 +5114,9 @@ def cmd_mandate_status(project: Project) -> int:
         print(f"Sem mandato ativo — {detail}")
         return 0
     merge = "liberado, com H1, G5 e CI verdes" if "merge" in mandate["allow"] else "não liberado"
-    print(f"{mandate['id']} — ativo, autorizado por {mandate['granted_by']} em {instant_text(mandate['granted_at'])}")
+    print(f"{mandate['id']} — ativo, autorizado por {quoted(mandate['granted_by'])} em {instant_text(mandate['granted_at'])}")
     print(f"  Prazo: {instant_text(mandate['until'])} ({time_left(mandate, clock)})")
-    print(f"  Objetivo: {mandate['objective']}")
+    print(f"  Objetivo: {quoted(mandate['objective'])}")
     print(f"  Escopo: {', '.join(mandate['scope'])}")
     print(f"  Merge: {merge}")
     print(f"  Nunca liberado: {MANDATE_NEVER}")
@@ -5049,19 +5124,30 @@ def cmd_mandate_status(project: Project) -> int:
     return 0
 
 
+def end_mandate(mandate: dict, name: str, clock: dt.datetime):
+    text = mandate["path"].read_text(encoding="utf-8")
+    for key, value in (("status", "stopped"), ("stopped_by", name), ("stopped_at", clock.isoformat())):
+        text = set_meta(text, key, value)
+    mandate["path"].write_text(text, encoding="utf-8")
+
+
 def cmd_mandate_stop(project: Project, by: str) -> int:
+    """Encerra os ativos de todas as worktrees, com o mesmo horário: as cópias seguem iguais e não conflitam no merge."""
     clock, name = now(), person_name(by)
-    active = load_mandates(project, clock)[1]  # parar é sempre seguro: encerra mesmo com outro arquivo ilegível
-    if not active:
-        die(f"nada a encerrar: {current_mandate(project, clock)[2]}")
-    for mandate in active:
-        path = project.mandates_dir / f"{mandate['id']}.md"
-        text = path.read_text(encoding="utf-8")
-        for key, value in (("status", "stopped"), ("stopped_by", name), ("stopped_at", clock.isoformat())):
-            text = set_meta(text, key, value)
-        path.write_text(text, encoding="utf-8")
-        print(f"{mandate['id']} encerrado por {name} em {instant_text(clock)}")
-    return 0
+    found = load_everywhere(project, clock)
+    if not found["active"] and not found["unread"]:
+        die("nada a encerrar: " + ("; ".join(found["problems"]) or current_mandate(project, clock)[2]))
+    failures = found["unread"]
+    for mandate in found["active"]:
+        folder = mandate["path"].parent
+        try:
+            end_mandate(mandate, name, clock)
+            print(f"{mandate['id']} encerrado por {name} em {instant_text(clock)} — {folder}")
+        except OSError as error:
+            failures.append(f"{mandate['id']} segue ativo em {folder}: {error.strerror}")
+    for failure in failures:
+        print(f"erro: {failure}", file=sys.stderr)
+    return 1 if failures else 0
 
 
 def cmd_mandate(project: Project, args) -> int:
@@ -6881,7 +6967,7 @@ def main(argv=None):
     p = actions.add_parser("next", help="o que fazer agora (exit 0) ou por que parar (exit 3); só leitura")
     p.add_argument("--json", action="store_true")
     actions.add_parser("status", help="mandato ativo, tempo restante, limites e regra para dúvidas")
-    p = actions.add_parser("stop", help="encerra o mandato antes do prazo")
+    p = actions.add_parser("stop", help="encerra os mandatos ativos de todas as worktrees; exit 1 se algum ficar ativo")
     p.add_argument("--by", required=True, help="quem encerra")
     p = sub.add_parser("index", help="gera docs/specs/INDEX.md")
     p.add_argument("--stdout", action="store_true")
