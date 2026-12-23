@@ -399,10 +399,10 @@ class WhatsNewEdgeTest(TempProjectTest):
     def test_project_newer_than_skill_is_not_up_to_date(self):
         """SPEC-0013:IT-01 (revisão: projeto mais novo que a skill)"""
         p = self.current()
-        vendor_tool(p.root, "2026.99.1")
+        vendor_tool(p.root, "2999.1.1")
         res = p.run("whats-new")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("Projeto: 2026.99.1", res.stdout)
+        self.assertIn("Projeto: 2999.1.1", res.stdout)
         self.assertIn("mais antiga", res.stdout)
         self.assertNotIn("Projeto em dia com a skill", res.stdout)
 
@@ -410,10 +410,10 @@ class WhatsNewEdgeTest(TempProjectTest):
         """SPEC-0013:IT-04 (revisão: --ack com sdd_version mais nova faria downgrade)"""
         p = Project(self.tmp / "sdd-version-nova")
         config = p.root / "docs/specs/sdd-config.yml"
-        config.write_text(config.read_text(encoding="utf-8") + 'sdd_version: "2026.99.1"\n', encoding="utf-8")
+        config.write_text(config.read_text(encoding="utf-8") + 'sdd_version: "2999.1.1"\n', encoding="utf-8")
         res = p.run("whats-new")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertIn("Projeto: 2026.99.1", res.stdout)
+        self.assertIn("Projeto: 2999.1.1", res.stdout)
         self.assertNotIn("whats-new --ack", res.stdout)
 
     def test_unreadable_vendored_version_suggests_vendor_not_ack(self):
