@@ -180,7 +180,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=76, skipped=1)) — 93bbc1a | 2026-12-23 |
 | G2 Green | FAIL | test exit 1 (FAILED (failures=3, skipped=1)); lint exit 0 (All checks passed!) — 8d7efeb | 2026-12-23 |
 | G3 Arquitetura | PENDING | | |
-| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 8d7efeb, 1 major e 5 minors (ACH-01 a ACH-06) | 2026-12-23 |
+| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 6c4743f, 1 major de texto e 4 minors (ACH-07 a ACH-11) | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -189,6 +189,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ### Histórico de reprovações
 - G2 FAIL 2026-12-23 — test exit 1 (FAILED (failures=3, skipped=1)); lint exit 0 (All checks passed!) — 8d7efeb
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 8d7efeb, 1 major e 5 minors (ACH-01 a ACH-06) — 251bc57
+- G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 6c4743f, 1 major de texto e 4 minors (ACH-07 a ACH-11) — 6c4743f
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
@@ -206,6 +207,11 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-04 | 2026-12-23T13:52:33Z | review | minor | regra-sem-teste | 8d7efeb: espaços em volta do --env e --env vazio não têm teste | teste:skills/gluon-spec/tests/test_security_scans.py::test_empty_env_is_refused | em 4be91bf, tirar a recusa de --env vazio faz este teste falhar, e tirar o strip() faz falhar test_dynamic_never_runs_in_production (manual) | 2027-06-21 |
 | ACH-05 | 2026-12-23T13:52:33Z | review | minor | evidencia-de-etapa-perdida | 8d7efeb: o G6 de produção sobrescreve o resultado da varredura feita em teste |  |  |  |
 | ACH-06 | 2026-12-23T13:52:33Z | review | minor | ambiente-desconhecido-roda-varredura | 8d7efeb: --env live e --env prod-eu contam como teste e rodam dynamic |  |  |  |
+| ACH-07 | 2026-12-23T14:18:44Z | review | major | segredo-visto-pelo-agente | 6c4743f: multi-agent.md manda o Integrator rodar a camada secrets no próprio shell, onde veria a saída inteira |  |  |  |
+| ACH-08 | 2026-12-23T14:18:44Z | review | minor | configuracao-invalida-falha-aberta | 6c4743f: restos raros: scans na raiz do arquivo, 'Security:' com maiúscula e chave com ?, & ou !! ainda somem sem erro |  |  |  |
+| ACH-09 | 2026-12-23T14:18:45Z | review | minor | configuracao-valida-recusada | 6c4743f: linha 'security: ...' dentro do texto de outra chave é acusada como chave não lida |  |  |  |
+| ACH-10 | 2026-12-23T14:18:45Z | review | minor | erro-sem-mensagem | 6c4743f: barra invertida entre aspas duplas (grep \\d) derruba a CLI com traceback, sem dizer a linha; anterior a esta spec |  |  |  |
+| ACH-11 | 2026-12-23T14:18:45Z | review | minor | regra-sem-teste | 6c4743f: lista sem aspas no início do comando e BOM colado em security não têm teste |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
