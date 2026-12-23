@@ -10,6 +10,7 @@ Projetos: repositório git temporário por teste. A spec aprovada já está na `
 que o teste altera; assim o diff desde o merge-base é exatamente o que o teste escreveu.
 """
 import json
+import os
 import re
 import shlex
 import shutil
@@ -21,7 +22,7 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
-from test_spec_graph import Project, git
+from test_spec_graph import SCRIPT, Project, git
 
 GATE_PENDING_RE = r"\| ({gate} [^|]*)\| PENDING \| \| \|"
 SID = "SPEC-0001"
@@ -329,6 +330,8 @@ class UnreadableSuiteTest(SuitesTest):
             f'  modulo-b:\n    paths: [\n      "shared/x/**",\n      "src/b/**"\n    ]\n{run}', "modulo-b", "paths: [")
         forms["vírgula dentro das aspas"] = (
             f'  modulo-b:\n    paths: ["shared/{{x,y}}/**"]\n{run}', "modulo-b", "{x,y}")
+        forms["recuo de 3 espaços"] = (f"   modulo-b:\n{body}", "modulo-b", "modulo-b:")
+        forms["campo repetido"] = (f'  modulo-b:\n{body}    paths: ["src/c/**"]\n', "modulo-b", "src/c/**")
         return forms
 
     def config(self, block) -> str:
@@ -351,6 +354,27 @@ class UnreadableSuiteTest(SuitesTest):
                 errors = [line for line in out.stdout.splitlines() if line.startswith("ERROR")]
                 self.assertTrue(any("test_suites" in e and any(re.search(x, e) for x in places) for e in errors),
                                 f"{label}: falta um ERROR com test_suites e o nome ({name}) ou a linha; erros: {errors}")
+
+    def test_long_unquoted_list_is_checked_quickly(self):
+        """SPEC-0126:UT-08 — 40 caminhos sem aspas, com espaço antes da vírgula: resposta em segundos, válida ou não."""
+        limit = 20  # segundos; o normal é bem menos de 1, a folga é para máquina lenta
+        items = [f"src/m{n:02}/**" for n in range(40)]
+        for label, last, code in (("lista válida", "src/fim/**", 0), ("item inválido no fim", '"src/fim/**', 1)):
+            with self.subTest(label):
+                self.count += 1
+                root = self.tmp / f"repo{self.count}"
+                root.mkdir()
+                Project(root, self.config(f"  modulo-b:\n    paths: [{' , '.join([*items, last])}]\n    run: \"true\"\n"))
+                try:
+                    out = subprocess.run([sys.executable, str(SCRIPT), "validate"], cwd=root, capture_output=True,
+                                         text=True, check=False, timeout=limit, env=dict(os.environ, **self.env))
+                except subprocess.TimeoutExpired:
+                    self.fail(f"{label}: o validate passou de {limit} s com {len(items) + 1} caminhos em paths; "
+                              "o tempo não pode crescer de forma exponencial com o tamanho da lista")
+                self.assertEqual(out.returncode, code, f"{label}: código de saída errado\n{out.stdout}{out.stderr}")
+                if code:
+                    errors = [e for e in out.stdout.splitlines() if e.startswith("ERROR") and "test_suites" in e]
+                    self.assertTrue(any("modulo-b" in e for e in errors), f"{label}: falta o ERROR do modulo-b: {errors}")
 
     def test_gate_never_passes_without_the_unreadable_suite(self):
         """SPEC-0126:UT-08 — configuração inválida roda o `test` completo, que inclui a suíte que falha."""
