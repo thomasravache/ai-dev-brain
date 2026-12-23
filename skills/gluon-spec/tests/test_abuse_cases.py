@@ -39,10 +39,21 @@ NAMED_CASES = {
     "recurso-caro": {"abuso-de-recurso"},
 }
 
+# O teste que o catálogo descreve precisa provar o bloqueio de verdade (achados da revisão da SPEC-0132). O catálogo é em
+# inglês; as palavras são procuradas na coluna do teste, sem diferenciar maiúsculas.
+PROOF_WORDS = {
+    # Subir o app sem a variável passa mesmo com uma chave real commitada: o teste procura nos arquivos e no histórico, e
+    # uma chave falsa plantada mostra que ele falharia.
+    "segredo-no-repositorio": ("history", "planted"),
+    # Recusar a ação proibida não cobre a ação grave que a pessoa PODE fazer: sem confirmação, nada acontece.
+    "instrucao-injetada": ("confirm",),
+}
+
 BASE_CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n"
 POLICIES = {"fail": "security:\n  cases: fail\n", "warn": "security:\n  cases: warn\n", "sem a chave": ""}
 CHARGE_LEVEL = {"fail": "ERROR", "warn": "WARN", "sem a chave": "WARN"}
 OFF = "security:\n  cases: off\n"
+TABLE_POLICIES = {**POLICIES, "off": OFF}  # `off` desliga só a cobrança do que falta: erro de tabela vale sempre
 TIERS = ("full", "lite")
 PARENT_SECTION = {"full": "Contrato", "lite": "Mudança Proposta"}
 SECTION_WORDS = ("security", "casos de abuso")
@@ -186,16 +197,16 @@ class AbuseTest(unittest.TestCase):
         self.configure(OFF)
         self.assertEqual(self.issues(sid), [], f"{label} (off): nada deveria ser cobrado")
 
-    def assert_table_error(self, label, tier, security, rows, *words):
-        """Defeito da tabela: ERROR numa mensagem com todas as palavras, em qualquer política ligada e status."""
+    def assert_table_error(self, label, tier, body, *words):
+        """Defeito da tabela: ERROR numa mensagem com todas as palavras, em qualquer política (até `off`) e status."""
         for status in ("proposed", "in-progress"):
-            sid = self.put(tier, security, table(*rows), status)
-            for policy, block in POLICIES.items():
+            sid = self.put(tier, "[acesso]", body, status)
+            for policy, block in TABLE_POLICIES.items():
                 with self.subTest(label, tier=tier, status=status, policy=policy):
                     self.configure(block)
                     found = self.issues(sid)
                     self.assertTrue(any(level == "ERROR" and all(w in msg for w in words) for level, msg in found),
-                                    f"deveria haver um ERROR que cita {' e '.join(words)}; saída: {found}")
+                                    f"deveria haver um ERROR que cita {' e '.join(words) or 'a tabela'}; saída: {found}")
 
 
 # ---------------------------------------------------------------- UT
@@ -247,7 +258,11 @@ class DeclarationTest(AbuseTest):
             with self.subTest(tier=tier):
                 self.assert_clean(self.put(tier, "none", "N/A — só muda o texto da página de ajuda"), "none com motivo")
             for label, body in (("sem a seção", None), ("só N/A", "N/A"), ("N/A com traço e nada depois", "N/A — "),
-                                ("motivo só no comentário do modelo", "<!-- N/A — motivo por extenso -->")):
+                                ("motivo só no comentário do modelo", "<!-- N/A — motivo por extenso -->"),
+                                ("texto literal do modelo", "N/A — motivo"),
+                                ("N/A numa célula", "| Item | Situação |\n|---|---|\n| sessão | N/A — sem login |"),
+                                ("none junto de casos", "N/A — só muda o texto da página de ajuda\n\n"
+                                                        + table(case("AB-01", "acesso")))):
                 with self.subTest(label, tier=tier):
                     self.assert_charged(self.put(tier, "none", body), label, one_of=SECTION_WORDS)
 
@@ -260,7 +275,7 @@ class TableTest(AbuseTest):
             for label, tests, words in (("coluna vazia", "", ["AB-02"]), ("traço", "—", ["AB-02"]),
                                         ("fora do plano", "IT-09", ["AB-02", "IT-09"]),
                                         ("um dos dois fora do plano", "UT-01, IT-09", ["AB-02", "IT-09"])):
-                self.assert_table_error(label, tier, "[acesso]", [good, case("AB-02", "acesso", tests)], *words)
+                self.assert_table_error(label, tier, table(good, case("AB-02", "acesso", tests)), *words)
 
     def test_malformed_row_is_an_error(self):
         """SPEC-0132:UT-06 — ID repetido, fora de AB-NN ou gatilho desconhecido: erro que diz a linha."""
@@ -268,9 +283,54 @@ class TableTest(AbuseTest):
         for tier in TIERS:
             for label, row, words in (("ID repetido", case("AB-01", "acesso"), ["AB-01"]),
                                       ("ID com um dígito", case("AB-2", "acesso"), ["AB-2"]),
+                                      ("ID com letra no fim", case("AB-02x", "acesso"), ["AB-02x"]),
                                       ("ID com outro prefixo", case("CASO-02", "acesso"), ["CASO-02"]),
                                       ("gatilho desconhecido", case("AB-02", "dinhero"), ["AB-02", "dinhero"])):
-                self.assert_table_error(label, tier, "[acesso]", [good, row], *words)
+                self.assert_table_error(label, tier, table(good, row), *words)
+
+    def test_row_outside_every_table_is_an_error(self):
+        """SPEC-0132:UT-06 — linha com `|` que não entra em nenhuma tabela lida não some: erro que diz a linha."""
+        good, lost = case("AB-01", "acesso"), case("AB-02", "acesso")
+        without_separator = "\n".join([f"| {' | '.join(COLUMNS)} |", lost])
+        for tier in TIERS:
+            for label, body in (("última linha sem a barra final", table(good, lost.rstrip(" |"))),
+                                ("depois de uma linha em branco", table(good, "", lost)),
+                                ("tabela sem a linha separadora", without_separator)):
+                self.assert_table_error(label, tier, body, "AB-02")
+
+    def test_columns_are_read_by_name(self):
+        """SPEC-0132:UT-06 — a ordem das colunas não importa; sem a coluna Caso, a tabela continua sendo conferida."""
+        def moved(tests):
+            return ("| Testes | Requisito | Gatilho | Caso | Tentativa | Resultado que bloqueia |\n"
+                    f"|---|---|---|---|---|---|\n| {tests} | — | acesso | AB-01 | tentativa | bloqueio |")
+        for tier in TIERS:
+            with self.subTest("fora de ordem", tier=tier):
+                self.assert_clean(self.put(tier, "[acesso]", moved("UT-01")), "colunas fora de ordem")
+            self.assert_table_error("fora de ordem, com teste fora do plano", tier, moved("IT-09"), "AB-01", "IT-09")
+            self.assert_table_error("sem a coluna Caso", tier, "| Gatilho | Testes |\n|---|---|\n| acesso | UT-01 |")
+
+    def test_blank_rows_and_examples_are_ignored(self):
+        """SPEC-0132:UT-06 — (guarda) linha toda vazia, comentário e bloco de código dentro da seção não são casos."""
+        good, bad = case("AB-01", "acesso"), case("AB-1", "dinhero", "")
+        for tier in TIERS:
+            for label, body in (("linha vazia", table(good, "|" + "  |" * len(COLUMNS))),
+                                ("comentário", f"<!--\n{bad}\n-->\n{table(good)}"),
+                                ("bloco de código", f"{table(good)}\n\n```text\n{bad}\n```")):
+                with self.subTest(label, tier=tier):
+                    self.assert_clean(self.put(tier, "[acesso]", body), label)
+
+    def test_abuse_table_is_not_the_behavior_map(self):
+        """SPEC-0132:UT-05 — (guarda) a tabela de abuso tem a coluna Testes, mas não vale como Mapa de Comportamentos."""
+        sid = self.put("full", "[acesso]", table(case("AB-01", "acesso")))
+        path = self.p.path(sid)
+        text, n = re.subn(r"^### 6\.1 .*?(?=^### 6\.2 )", "", path.read_text(encoding="utf-8"),
+                          flags=re.DOTALL | re.MULTILINE)
+        self.assertEqual(n, 1, "preparo do teste: a spec não tem a seção 6.1")
+        path.write_text(text, encoding="utf-8")
+        self.configure(POLICIES["fail"])
+        found = self.issues(sid)
+        self.assertTrue([m for lv, m in found if lv == "ERROR" and "Mapa de Comportamentos" in m],
+                        f"sem o mapa, o validate deveria reprovar; saída: {found}")
 
 
 class ConfigTest(AbuseTest):
@@ -305,6 +365,22 @@ class ConfigTest(AbuseTest):
                                  "dispensado continua conhecido: um caso dele é aceito")
                 errors = [m for lv, m in self.issues(self.put(tier, "[acesso, dinheiro]")) if lv == "ERROR"]
                 self.assertTrue([m for m in errors if "acesso" in m], "a dispensa de um gatilho não vale para os outros")
+            with self.subTest("dispensa sem motivo não dispensa", tier=tier):
+                self.settings(waived='dinheiro: ""')
+                errors = [m for lv, m in self.issues(self.put(tier, "[dinheiro]")) if lv == "ERROR"]
+                self.assertTrue([m for m in errors if "dinheiro" in m and "security.waived" not in m],
+                                f"o gatilho sem caso deveria continuar cobrado; saída: {errors}")
+
+    def test_waiver_of_an_unknown_trigger_is_invalid(self):
+        """SPEC-0132:UT-07 — só se dispensa gatilho padrão ou de `extra`; outro nome é erro de digitação, e é citado."""
+        self.settings(waived='uplod: "o produto não recebe arquivo"')
+        out = self.p.validate()
+        self.assertEqual(out.returncode, 1, f"dispensa de gatilho que não existe deveria reprovar\n{out.stdout}")
+        self.assertTrue([line for line in out.stdout.splitlines() if line.startswith("ERROR") and "uplod" in line],
+                        f"o erro deveria citar o gatilho\n{out.stdout}")
+        self.settings(extra='agenda: "reserva de horário"', waived='agenda: "fora desta fase"')
+        out = self.p.validate()
+        self.assertEqual(out.returncode, 0, f"gatilho de security.extra pode ser dispensado\n{out.stdout}")
 
     def test_without_the_key_warns_and_off_is_silent(self):
         """SPEC-0132:UT-08 — a mesma spec incompleta: aviso e saída 0 sem a chave; nada com `off`; erro com `fail`."""
@@ -346,6 +422,8 @@ class ConfigTest(AbuseTest):
     def test_invalid_settings_name_the_key(self):
         """SPEC-0132:UT-10 — `cases` fora do aceito ou dispensa sem motivo: o validate reprova e diz a chave."""
         for label, block, key in (("cases fora do aceito", "security:\n  cases: sim\n", "security.cases"),
+                                  ("cases com maiúscula", "security:\n  cases: Fail\n", "security.cases"),
+                                  ("chave desconhecida", "security:\n  caes: fail\n", "security.caes"),
                                   ("cases em lista", "security:\n  cases: [fail]\n", "security.cases"),
                                   ("security sem mapa", "security: fail\n", "security"),
                                   ("dispensa sem motivo", 'security:\n  waived:\n    upload: ""\n', "security.waived"),
@@ -361,6 +439,28 @@ class ConfigTest(AbuseTest):
                 self.configure(f"security:\n  cases: {policy}\n  extra: {{}}\n  waived: {{}}\n")
                 out = self.p.validate()
                 self.assertEqual((out.returncode, "security" in out.stdout), (0, False), out.stdout + out.stderr)
+
+
+    def test_invalid_settings_block_the_spec_and_the_pr(self):
+        """SPEC-0132:UT-10 — configuração inválida não vira aviso em silêncio: `validate SPEC`, o gate G0 e o pr-check
+        reprovam e dizem a chave, mesmo com a spec em ordem."""
+        body = table(case("AB-01", "acesso"))
+        for label, block, key in (("cases com maiúscula", "security:\n  cases: Fail\n", "security.cases"),
+                                  ("security sem mapa", "security: fail\n", "security"),
+                                  ("chave desconhecida", "security:\n  caes: fail\n", "security.caes"),
+                                  ("dispensa sem motivo", 'security:\n  waived:\n    upload: ""\n', "security.waived")):
+            self.configure(block)
+            for status, command in (("proposed", ["validate", "{sid}"]), ("proposed", ["gate", "{sid}", "G0", "--run"]),
+                                    ("in-progress", ["pr-check", "--base", "main", "--title", "feat: x [{sid}]",
+                                                     "--body", "## Como foi testado\n\nRefs: {sid}"])):
+                with self.subTest(label, command=command[0]):
+                    sid = self.put("full", "[acesso]", body, status)
+                    out = self.p.run(*(arg.replace("{sid}", sid) for arg in command))
+                    text = out.stdout + out.stderr
+                    self.assertNotIn("Traceback", text)
+                    self.assertNotEqual(out.returncode, 0, f"deveria reprovar\n{text}")
+                    self.assertTrue([line for line in text.splitlines() if key in line and "WARN" not in line],
+                                    f"a saída deveria dizer a chave {key} como erro\n{text}")
 
 
 class CatalogTest(AbuseTest):
@@ -412,6 +512,9 @@ class CatalogTest(AbuseTest):
                     self.assertTrue(requirement and test, f"{name}: Requisito e Teste não podem ficar vazios")
                     unversioned = re.sub(r"v\d+(?:\.\d+)+-[A-Z]?\d+(?:\.\d+)*", "", requirement)
                     self.assertNotRegex(unversioned, r"\d+\.\d+\.\d+", f"{name}: cite o ID com a versão (ADR-0030)")
+                    for word in PROOF_WORDS.get(name, ()):
+                        with self.subTest(case=name, word=word):
+                            self.assertIn(word, test.lower(), "o teste descrito não prova o bloqueio (PROOF_WORDS)")
                 self.assert_clean(self.put("full", f"[{trigger}]", table(case("AB-01", trigger))),
                                   "gatilho do catálogo deveria ser aceito na spec", ["fail"])
         with self.subTest("requisito citado por versão"):
