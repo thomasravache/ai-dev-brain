@@ -19,7 +19,7 @@ import unicodedata
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.12.1"
+SDD_TOOL_VERSION = "2026.12.2"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -1753,6 +1753,8 @@ def validate_config(project: Project, add):
         if len(sids) >= 3 and not policy_declared:
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
+    for problem in suite_config_problems(project):
+        add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
         add("ERROR", "sdd-config", f"pr_title com campos desconhecidos: {', '.join(sorted(fields - PR_TITLE_FIELDS))} "
@@ -2991,6 +2993,87 @@ def run_shell(command: str, cwd: Path):
     return result.returncode, summary[:90]
 
 
+# Gates que aceitam a seleção de suítes; o G5 e o CI rodam sempre a suíte completa.
+SUITE_GATES = ("G1", "G2")
+
+
+def affected_gates(project: Project) -> list:
+    """Gates com seleção de suítes. Lista vazia desliga (o cfg_list trocaria pelo padrão); sem valor = padrão."""
+    value = project.config.get("affected_gates")
+    if isinstance(value, list):
+        return value
+    return [value.strip()] if isinstance(value, str) and value.strip() else list(SUITE_GATES)
+
+
+def suite_paths(suite) -> list:
+    """Padrões de caminho de uma suíte de `test_suites`; [] quando faltam ou não são texto."""
+    paths = suite.get("paths") if isinstance(suite, dict) else None
+    paths = paths if isinstance(paths, list) else [paths]
+    return [p.strip() for p in paths if isinstance(p, str) and p.strip()]
+
+
+def suite_config_problems(project: Project) -> list:
+    """Erros de `test_suites` e `affected_gates`, com a suíte e o campo; lista vazia = válida ou ausente."""
+    problems = []
+    suites = project.config.get("test_suites")
+    if isinstance(suites, dict):
+        for name, suite in suites.items():
+            if not suite_paths(suite):
+                problems.append(f"test_suites.{name} sem paths (lista de caminhos da suíte)")
+            if not isinstance(suite, dict) or not isinstance(suite.get("run"), str):
+                problems.append(f"test_suites.{name} sem a chave run (comando da suíte; \"\" = nada a rodar)")
+        if suites and not project.cfg("test"):
+            problems.append("test_suites exige o comando test (a suíte completa, usada no G5 e na dúvida)")
+    elif suites and suites != "{}":
+        problems.append("test_suites precisa ser um mapa: nome da suíte → paths e run")
+    invalid = [str(g) for g in affected_gates(project) if g not in SUITE_GATES]
+    if invalid:
+        problems.append(f"affected_gates com gate não aceito: {', '.join(invalid)} (aceita só {' e '.join(SUITE_GATES)})")
+    return problems
+
+
+def changed_files(root: Path, base: str):
+    """Arquivos alterados do merge-base com `base` até o HEAD de `root`; None sem merge-base.
+    Arquivo movido conta nos dois caminhos: a suíte de onde ele saiu também foi afetada."""
+    code, merge_base, _ = run_git(root, "merge-base", base, "HEAD")
+    if code != 0:
+        return None
+    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", merge_base.strip(), "HEAD")
+    return [f for f in out.split("\0") if f] if code == 0 else None
+
+
+def select_suites(project: Project, gate: str, root: Path, full: bool):
+    """([(suíte, comando)], motivo): as suítes afetadas, ou [] para rodar o `test` completo. Motivo "" = sem seleção
+    configurada para o gate. Na dúvida, sempre a suíte completa."""
+    suites = project.cfg_map("test_suites")
+    if not suites or gate not in affected_gates(project):
+        return [], ""
+    if full:
+        return [], "suíte completa (--full)"
+    if suite_config_problems(project):
+        return [], "suíte completa (configuração de test_suites inválida: rode validate)"
+    base = project.cfg("base_branch", "main")
+    files = changed_files(root, base)
+    if files is None:
+        return [], f"suíte completa (sem merge-base com {base})"
+    unmapped = [f for f in files if not any(matches_any(f, suite_paths(s)) for s in suites.values())]
+    if unmapped:
+        more = f" e mais {len(unmapped) - 1}" if len(unmapped) > 1 else ""
+        return [], f"suíte completa ({unmapped[0]}{more} sem suíte)"
+    runnable = [(name, suite) for name, suite in suites.items() if suite["run"].strip()]
+    chosen = [(name, suite["run"]) for name, suite in runnable if any(matches_any(f, suite_paths(suite)) for f in files)]
+    if not chosen:
+        return [], "suíte completa (nenhuma suíte afetada tem comando)"
+    return chosen, f"suítes afetadas {len(chosen)}/{len(runnable)}"
+
+
+def run_tests(project: Project, gate: str, workdir: Path, full: bool):
+    """Roda as suítes afetadas, todas até o fim, ou o `test` completo: (motivo, [(nome, exit, resumo)])."""
+    chosen, reason = select_suites(project, gate, workdir, full)
+    commands = chosen or [("test", project.cfg("test"))]
+    return reason, [(name, *run_shell(command, workdir)) for name, command in commands]
+
+
 def head_ref(cwd: Path):
     code, sha, _ = run_git(cwd, "rev-parse", "--short", "HEAD")
     dirty = bool(run_git(cwd, "status", "--porcelain", "--untracked-files=no")[1].strip())
@@ -3137,7 +3220,7 @@ def pillar_waivers(project: Project) -> dict:
 
 
 def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, manual, allow_dirty, expect_green=False,
-             at=None):
+             at=None, full=False):
     doc = project.specs.get(spec_id)
     if doc is None or doc.tier == "epic":
         die(f"{spec_id} não encontrada ou é épico (gates são por spec executável)")
@@ -3210,7 +3293,7 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
         workdir = temp_dir / "wt"
     try:
         return gate_run(project, doc, spec_id, gate, workdir, branch_dir, by, allow_dirty, expect_green, bool(at),
-                        evidence)
+                        evidence, full)
     finally:
         if temp_dir:
             if run_git(branch_dir, "worktree", "remove", "--force", str(workdir))[0] != 0:
@@ -3219,7 +3302,7 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
 
 
 def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_dir: Path, by, allow_dirty, expect_green,
-             at_red: bool, note=None):
+             at_red: bool, note=None, full=False):
     sha, dirty = head_ref(workdir)
     if dirty and not allow_dirty and gate != "G0":
         die(f"há alterações não commitadas em {workdir}: a evidência precisa apontar um commit (commite ou use --allow-dirty)")
@@ -3235,10 +3318,13 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
         ok = not fails
         parts.append(f"verify {'+'.join(sorted(wanted))}: {'PASS' if ok else 'FAIL — ' + fails[0][:70]}")
         if gate == "G1" and ok and project.cfg("test"):
-            code, summary = run_shell(project.cfg("test"), workdir)
-            red = code != 0
+            reason, runs = run_tests(project, gate, workdir, full)
+            red = any(code != 0 for _, code, _ in runs)
             ok = red or expect_green
-            parts.append(f"`{project.cfg('test')}` exit {code} ({'red' if red else 'verde'}: {summary})")
+            if not reason:
+                runs = [(f"`{project.cfg('test')}`", *runs[0][1:])]
+            parts.append((f"{reason}: " if reason else "") + "; ".join(
+                f"{name} exit {code} ({'red' if code else 'verde'}: {summary})" for name, code, summary in runs))
             if not red and not expect_green and not at_red:
                 reds = [c for c in spec_commits(project, spec_id, workdir, project.cfg("base_branch", "main"))[2]
                         if c["kind"] == "red"]
@@ -3267,9 +3353,11 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
             die(f"nenhum comando configurado para {gate} ({', '.join(GATE_COMMANDS[gate])}) — configure no sdd-config "
                 f"ou registre N/A com --na apontando a spec que vai criá-lo")
         for key in configured:
-            code, summary = run_shell(project.cfg(key), workdir)
-            parts.append(f"{key} exit {code} ({summary})")
-            ok = ok and code == 0
+            reason, runs = run_tests(project, gate, workdir, full) if key == "test" else \
+                ("", [(key, *run_shell(project.cfg(key), workdir))])
+            parts.append((f"{reason}: " if reason else "")
+                         + "; ".join(f"{name} exit {code} ({summary})" for name, code, summary in runs))
+            ok = ok and all(code == 0 for _, code, _ in runs)
     if project.private and gate in ("G4", "G5"):
         code, merge_base, _ = run_git(workdir, "merge-base", project.cfg("base_branch", "main"), "HEAD")
         branch = run_git(workdir, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
@@ -5105,6 +5193,8 @@ def main(argv=None):
     p.add_argument("--allow-dirty", action="store_true")
     p.add_argument("--expect-green", action="store_true", help="G1: todos os testes novos são de guarda/caracterização")
     p.add_argument("--at", help="G1: roda no commit red indicado, numa worktree temporária")
+    p.add_argument("--full", action="store_true",
+                   help="G1/G2: roda a suíte completa, sem escolher pelas suítes afetadas (test_suites)")
     p = sub.add_parser("impede", help="registra impedimento (spec | decisão | trabalho | externo | falha)")
     p.add_argument("id")
     p.add_argument("--type", required=True)
@@ -5231,7 +5321,7 @@ def dispatch(args, project: Project):
         return cmd_report(project, args.id, args.changelog)
     if args.command == "gate":
         return cmd_gate(project, args.id, args.gate, args.run, args.cwd, args.na, args.fail, args.by, args.evidence,
-                        args.manual, args.allow_dirty, args.expect_green, args.at)
+                        args.manual, args.allow_dirty, args.expect_green, args.at, args.full)
     if args.command == "impede":
         return cmd_impede(project, args.id, args.type, args.reason, args.owner, args.phase, args.tried)
     if args.command == "resolve":

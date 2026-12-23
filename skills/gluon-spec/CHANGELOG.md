@@ -9,6 +9,11 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 
 ## [Unreleased]
 
+## [2026.12.2] - 2026-12-23
+
+### Added
+- Suítes afetadas no G1 e no G2 (SPEC-0126): com a chave opcional `test_suites` no sdd-config (nome da suíte, `paths` e `run`), o `gate --run` roda só as suítes ligadas aos arquivos alterados desde o merge-base, uma vez cada, na ordem declarada e até o fim, e a evidência diz quais rodaram e qual falhou. Arquivo sem suíte, só suítes sem comando ou configuração inválida rodam o `test` completo, com o motivo na evidência. `affected_gates` escolhe os gates (padrão `[G1, G2]`; `[]` desliga), `gate --full` força a suíte completa e o `validate` confere as duas chaves. Sem `test_suites` nada muda; o G5 roda sempre a suíte completa.
+
 ## [2026.12.1] - 2026-12-23
 
 ### Added
