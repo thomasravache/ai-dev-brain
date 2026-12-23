@@ -160,7 +160,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: seleção das suítes**
-- [ ] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_affected_suites.py`, UT-09 em `tests/plugin/test_ci_suites.py`, com a tag `SPEC-0126:<ID>`
+- [x] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_affected_suites.py`, UT-09 em `tests/plugin/test_ci_suites.py`, com a tag `SPEC-0126:<ID>`
 - [ ] Green: `test_suites`, `affected_gates` e `gate --full` no `spec_graph.py`; `validate`; modelo do `sdd-config`, `SKILL.md`, `gates.md` e CHANGELOG
 - [ ] Green: `sdd-config.yml` e `ci.yml` deste repositório
 
@@ -175,7 +175,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — 56f9504 | 2026-12-23 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=15, skipped=1)) — 74c56f7 | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
