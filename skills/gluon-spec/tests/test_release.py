@@ -135,6 +135,8 @@ if mode.startswith("link:"):
 if mode == "chmod":
     for name in ("docs/specs/INDEX.md", "CHANGELOG.md", "app/version.txt"):
         Path(name).chmod(0o755)
+if mode.startswith("deny:"):
+    Path(mode[9:]).chmod(int(mode[5:8], 8))
 if mode == "break-status":
     Path(".git/index").write_bytes(b"estragado")
 if mode == "explain":
@@ -146,6 +148,12 @@ sys.exit(code)
 ENV = {"GITHUB_ACTIONS": "", "SDD_RELEASE_SPECS": "", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull,
        "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+# Volta os sinais ao padrão e vira o programa pedido, com o mesmo PID: quem roda em segundo plano herda o SIGINT ignorado.
+DEFAULT_SIGNALS = """import os, signal, sys
+for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+    if hasattr(signal, name):
+        signal.signal(getattr(signal, name), signal.SIG_DFL)
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"""
 _BASE = {}
 
 
@@ -597,6 +605,9 @@ class ReleaseScopeTest(ReleaseTest):
 
 # ---------------------------------------------------------------- release: falhas
 
+NOT_ROOT = unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "root lê e escreve em arquivo sem permissão")
+
+
 class ReleaseFailureTest(ReleaseTest):
     def docs(self, p: Repo, kind: str):
         """O INDEX.md e o CHANGELOG no git, fora dele, ou o INDEX.md sem existir."""
@@ -695,7 +706,7 @@ class ReleaseFailureTest(ReleaseTest):
                 self.assertEqual(os.readlink(p.root / name), str(target))
                 self.assertFalse(target.exists(), "nada é gravado no destino")
 
-    @unittest.skipIf(getattr(os, "geteuid", lambda: 1)() == 0, "root escreve em arquivo sem permissão de escrita")
+    @NOT_ROOT
     def test_read_only_index_or_changelog_is_refused(self):
         """SPEC-0125:UT-10 (sem permissão de escrita: exit 2 com a mensagem, antes de gravar qualquer um dos dois)"""
         for name in (CHANGELOG, INDEX):
@@ -709,6 +720,42 @@ class ReleaseFailureTest(ReleaseTest):
                 self.assertIn(name, out.stderr)
                 self.assertEqual(self.state(p.root), before, "nada é gravado")
                 self.assertEqual(self.ran(), [])
+
+    @NOT_ROOT
+    def test_folder_without_write_permission_is_refused(self):
+        """SPEC-0125:UT-10 (o INDEX.md ainda não existe e a pasta dele não aceita arquivo novo: exit 2, nada gravado)"""
+        p = self.failing("ok")
+        self.docs(p, "sem INDEX.md")
+        folder = (p.root / INDEX).parent
+        self.addCleanup(folder.chmod, 0o755)  # sem isso a pasta temporária não pode ser apagada
+        folder.chmod(0o555)
+        before = self.state(p.root)
+        out = process(p.root, "release")
+        self.assertEqual(out.returncode, 2, seen(out))
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn(INDEX, out.stderr)
+        self.assertEqual(self.state(p.root), before, "nem o CHANGELOG é gravado")
+        self.assertEqual(self.ran(), [])
+
+    @NOT_ROOT
+    def test_permission_taken_by_the_command_is_told(self):
+        """SPEC-0125:UT-05 — o `release` não consegue devolver o arquivo: ele é listado, o outro volta, e não há traceback."""
+        folder = str(Path(INDEX).parent)
+        for docs, mode, denied, name in (("no git", "000", INDEX, INDEX), ("no git", "444", INDEX, INDEX),
+                                         ("no git", "000", CHANGELOG, CHANGELOG), ("no git", "444", CHANGELOG, CHANGELOG),
+                                         ("sem INDEX.md", "555", folder, INDEX)):
+            with self.subTest(denied=denied, mode=mode):
+                p = self.failing(f"deny:{mode}:{denied}")
+                self.docs(p, docs)
+                expected, path = self.state(p.root)[0], p.root / denied
+                self.addCleanup(path.chmod, 0o755)
+                out = process(p.root, "release")
+                path.chmod(0o755 if path.is_dir() else 0o644)
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertIn(name, self.told(out), f"a saída diz que ele não voltou{seen(out)}")
+                expected[name] = self.ran()[0]["index" if name == INDEX else "changelog"].encode("utf-8")
+                self.assertEqual(self.state(p.root)[0], expected, f"só ele fica como o `release` gravou{seen(out)}")
 
     def test_each_file_is_in_one_list(self):
         """SPEC-0125:UT-05 — nenhum arquivo aparece como voltou e como ficou, nem em duas listas do que ficou."""
@@ -862,8 +909,9 @@ class WorkSafetyTest(ReleaseTest):
         """`release` num processo de verdade, que recebe o sinal com o release_prepare no meio do trabalho."""
         ready = Path(str(self.trace) + ".ready")
         ready.unlink(missing_ok=True)
-        with subprocess.Popen([sys.executable, str(SCRIPT), "release"], cwd=p.root, env=dict(os.environ, PYTHONUTF8="1", **env),
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8") as run:
+        with subprocess.Popen([sys.executable, "-c", DEFAULT_SIGNALS, str(SCRIPT), "release"], cwd=p.root,
+                              env=dict(os.environ, PYTHONUTF8="1", **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              encoding="utf-8") as run:
             try:
                 end = time.monotonic() + 30
                 while not ready.exists() and run.poll() is None and time.monotonic() < end:
