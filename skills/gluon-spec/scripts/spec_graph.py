@@ -1189,9 +1189,12 @@ def validate(project: Project, only=None):
     for level, subject, msg in project.load_issues:
         if only is None or subject in only:
             add(level, subject, msg)
+    pending = defaultdict(list)  # uma vez por execução: a repetição olha os achados do projeto inteiro
+    for sid, item in pending_findings(project):
+        pending[sid].append((sid, item))
     for sid in sorted(project.specs):
         if only is None or sid in only:
-            validate_spec(project, project.specs[sid], add)
+            validate_spec(project, project.specs[sid], add, pending[sid])
     for cycle in find_cycles(project):
         if only is None or any(n in only for n in cycle):
             add("ERROR", cycle[0], "ciclo em depends_on: " + " → ".join(cycle))
@@ -1793,7 +1796,7 @@ def validate_config(project: Project, add):
                                       "— rode `vendor --force` para atualizar")
 
 
-def validate_spec(project: Project, doc: Doc, add):
+def validate_spec(project: Project, doc: Doc, add, pending=()):
     sid = doc.id
     if not SPEC_ID_RE.match(sid):
         add("ERROR", sid or doc.path.name, "id inválido (esperado SPEC-NNNN)")
@@ -1837,7 +1840,7 @@ def validate_spec(project: Project, doc: Doc, add):
             add("ERROR", sid, f"seção vazia: '{keyword}'")
     validate_questions(doc, add)
     validate_impediments(project, doc, add)
-    validate_findings(project, doc, add)
+    validate_findings(project, doc, add, pending)
     if doc.tier == "epic":
         validate_epic(project, doc, add)
     else:
@@ -2255,7 +2258,8 @@ def guard_problem(project: Project, spec_id: str, target: str) -> str:
     return ""
 
 
-def validate_findings(project: Project, doc: Doc, add):
+def validate_findings(project: Project, doc: Doc, add, pending):
+    """`pending` = achados desta spec que pedem destino (pending_findings)."""
     sid, items, seen = doc.id, findings(doc), set()
     for item in items:
         iid, target = item["ID"], item["Destino"]
@@ -2290,7 +2294,6 @@ def validate_findings(project: Project, doc: Doc, add):
         if item["Revisar em"] not in ("", "—") and not valid_date(item["Revisar em"]):
             add("ERROR", sid, f"{iid}: 'Revisar em' deve ser uma data YYYY-MM-DD ou —")
     policy = guardrail_settings(project)[0]["policy"]
-    pending = pending_findings(project, sid)
     if pending:
         add("ERROR" if policy == "fail" and doc.status == "implemented" else "WARN", sid,
             f"{pending_text(pending)} — rode `guard {sid} ACH-NN`")
@@ -3198,6 +3201,20 @@ def exit_on_signals():
             signal.signal(sig, signal.SIG_DFL)
 
 
+@contextmanager
+def hold_signals():
+    """Segura SIGINT, SIGTERM e SIGHUP até o fim do bloco, aqui e nos processos que ele abrir: a limpeza termina e só
+    depois o sinal vale. Sem efeito em sistema sem máscara de sinais."""
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
 # Gates que aceitam a seleção de suítes; o G5 e o CI rodam sempre a suíte completa.
 SUITE_GATES = ("G1", "G2")
 
@@ -3587,28 +3604,35 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
     if gate == "G1" and at:
         if run_git(workdir, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}")[0] != 0:
             die(f"--at {at}: commit não encontrado")
-        with temp_worktree(workdir, at, "sdd-g1-") as folder:
+        with temp_worktree(project, workdir, at, "sdd-g1-") as folder:
             return gate_run(project, doc, spec_id, gate, folder, workdir, by, allow_dirty, expect_green, True, evidence, full)
     return gate_run(project, doc, spec_id, gate, workdir, workdir, by, allow_dirty, expect_green, bool(at), evidence, full)
 
 
 @contextmanager
-def temp_worktree(repo: Path, commit: str, prefix: str):
-    """Worktree temporária de `repo` no commit indicado, removida na saída, mesmo com falha ou interrupção."""
+def temp_worktree(project: Project, repo: Path, commit: str, prefix: str, hooks=True):
+    """Pasta do projeto numa worktree temporária de `repo` no commit indicado (a raiz dela, ou a subpasta em que o projeto
+    fica no repositório). Removida na saída, mesmo com falha ou interrupção. hooks=False: sem os hooks de checkout."""
+    same_repo = common_git_dir(repo) == common_git_dir(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix")[1].strip() if same_repo else ""
     with exit_on_signals():
         temp_dir = Path(tempfile.mkdtemp(prefix=prefix))
-        folder, failed = temp_dir / "wt", False
+        folder = temp_dir / "wt"
+        options = () if hooks else ("-c", f"core.hooksPath={temp_dir / 'sem-hooks'}")  # pasta que não existe
         try:
-            code, _, err = run_git(repo, "worktree", "add", "--detach", str(folder), commit)
+            code, _, err = run_git(repo, *options, "worktree", "add", "--detach", str(folder), commit)
             if code != 0:
-                failed = True
                 die(f"git worktree add falhou: {err.strip()}")
-            yield folder
+            if not (folder / subfolder).is_dir():
+                die(f"a pasta do projeto ({subfolder}) não existe no commit {commit}")
+            yield folder / subfolder
         finally:
-            # --force duas vezes: um `worktree add` interrompido deixa a worktree trancada.
-            if not failed and run_git(repo, "worktree", "remove", "--force", "--force", str(folder))[0] != 0:
-                print(f"aviso: remova a worktree temporária com `git worktree remove --force {folder}`", file=sys.stderr)
-            shutil.rmtree(temp_dir, ignore_errors=True)
+            with hold_signals():
+                # --force duas vezes: um `worktree add` interrompido deixa a worktree trancada.
+                code = run_git(repo, "worktree", "remove", "--force", "--force", str(folder))[0]
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                if code != 0 and temp_dir.name in run_git(repo, "worktree", "list", "--porcelain")[1]:
+                    print(f"aviso: remova a worktree temporária com `git worktree remove --force {folder}`", file=sys.stderr)
 
 
 def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_dir: Path, by, allow_dirty, expect_green,
@@ -3622,7 +3646,9 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
         ok = not errors
         parts.append(f"validate: {len(errors)} erro(s)")
     elif gate in ("G1", "G4"):
-        _, results = verify_spec(project, spec_id, None, git_root=workdir)
+        # No checkout temporário o verify olha o repositório inteiro: os testes podem ficar fora da pasta do projeto.
+        top = run_git(workdir, "rev-parse", "--show-toplevel")[1].strip() if workdir != branch_dir else workdir
+        _, results = verify_spec(project, spec_id, None, git_root=top)
         wanted = {"G1"} if gate == "G1" else {"G1", "G4"}
         fails = [m for lvl, g, m in results if lvl == "FAIL" and g in wanted]
         ok = not fails
@@ -3816,9 +3842,13 @@ def cmd_finding(project: Project, spec_id: str, origin: str, severity: str, name
         create_findings_section(doc)
     numbers = [int(m.group(1)) for item in findings(doc) for m in [ACH_ID_RE.match(item["ID"])] if m]
     iid = f"ACH-{max(numbers, default=0) + 1:02d}"
-    add_record_row(doc, FINDINGS_SECTION, {"ID": iid, "Data": dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE),
-                                           "Origem": origin, "Severidade": severity, "Classe": name,
-                                           "Achado": what.strip()})
+    dates = {item["Data"] for _, item in findings_by_class(project).get(name, [])}
+    date = dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE)
+    while date in dates:  # mesmo segundo de outro achado da classe: espera virar, para a ordem ser a do registro
+        time.sleep(0.05)
+        date = dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE)
+    add_record_row(doc, FINDINGS_SECTION, {"ID": iid, "Data": date, "Origem": origin, "Severidade": severity,
+                                           "Classe": name, "Achado": what.strip()})
     print(f"{spec_id}/{iid} registrado: {severity}, {name} — {what.strip()}")
     entries = findings_by_class(project)[name]
     if len(entries) > 1:
@@ -3954,7 +3984,7 @@ def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
     if before != after:
         die(f"--rule {rule}: a regra mudou entre {red_sha} e {head_sha} — aponte em --red um commit com a regra atual")
     command = project.cfg(key)
-    with temp_worktree(workdir, red_sha, "sdd-guard-") as folder:
+    with temp_worktree(project, workdir, red_sha, "sdd-guard-", hooks=False) as folder:
         red_exit, summary = run_shell(command, folder, own_group=True)
     if red_exit == 0:
         die(f"{key} passa no --red {red_sha} ({summary}): a regra não pega o erro")
@@ -3962,7 +3992,7 @@ def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
         die(f"{key} não rodou até o fim no --red {red_sha} (exit {red_exit}: {summary}): comando que não rodou ou foi morto "
             "por sinal não prova a regra")
     print(f"{key} no --red {red_sha}: exit {red_exit} ({summary})")
-    with temp_worktree(workdir, head_sha, "sdd-guard-") as folder:
+    with temp_worktree(project, workdir, head_sha, "sdd-guard-", hooks=False) as folder:
         head_exit, summary = run_shell(command, folder, own_group=True)
     if head_exit != 0:
         die(f"{key} falha no HEAD {head_sha}, num checkout limpo (exit {head_exit}: {summary}): a correção precisa passar na "

@@ -21,7 +21,8 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 ### Fixed
 - Texto com `{{...}}` em `impede`, `resolve` e na evidência do `gate` não faz mais o `validate` acusar marcador não preenchido (SPEC-0131).
 - `resolve` numa tabela sem uma das colunas diz qual falta, sem traceback (SPEC-0131).
-- `gate G1 --at` interrompido por SIGTERM ou SIGHUP remove a worktree temporária (SPEC-0131).
+- `gate G1 --at` num projeto em subpasta do repositório roda o teste na pasta do projeto, não na raiz: antes o vermelho podia ser só falta do arquivo (SPEC-0131).
+- `gate G1 --at` interrompido ou com falha no checkout não deixa worktree temporária para trás (SPEC-0131).
 
 ## [2026.12.2] - 2026-12-23
 
