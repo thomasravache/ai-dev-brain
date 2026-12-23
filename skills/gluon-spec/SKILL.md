@@ -14,6 +14,7 @@ The skill is **stack-agnostic** (it never assumes a technology: an existing proj
 
 ## Non-negotiable mandates
 
+0. **Agnostic by design.** The core of the process never requires a specific stack, agent, provider or operating system. A specific integration is an optional adapter, and without it the process keeps working.
 1. **Testing veto.** No test = no handoff. `full` specs need unit **and** integration tests (real dependencies, not mocks) and **E2E** tests when they change a user journey; `lite` specs need a regression test that fails before the fix; existing code without coverage gets characterization tests before it changes. Code merged without the tests defined in its spec is a failed delivery and must be reverted. Details: `references/testing.md`.
 2. **Contract first.** Contracts are designed, approved and frozen before implementation. Changing an approved contract requires an amendment.
 3. **Existing architecture is law.** In an existing project, specs follow the current architecture, patterns, libraries and conventions — citing the reference implementation they copy. Deviating is allowed only in a `type: migration` spec or with an ADR approved by the human. Details: `references/brownfield.md`.

@@ -161,12 +161,13 @@ def skills_findings(skills, readme_text, plugin_description, marketplace_descrip
 
 TOOL = r"(?:Claude Code|Claude(?! Code)|Gemini CLI|Gemini(?! CLI)|Antigravity|Codex|Cursor|Copilot)\b"
 
-# Acusa "skills do Claude Code", "skills feitas para o Gemini CLI" e parecidos. Não acusa a negação ("skills sem
-# depender do ..."), a lista de ferramentas ("skills para Claude Code, Gemini CLI e outros") nem a menção ao plugin.
+# Acusa "skills do Claude Code", "skills para desenvolver com o Gemini CLI" e parecidos. Não acusa a negação
+# ("skills sem depender do ..."), a lista de ferramentas ("skills para Claude Code, Gemini CLI e outros") nem a menção
+# ao plugin.
 SINGLE_TOOL_RE = re.compile(
-    r"\b(?:skills?|conjunto)(?:\s+(?!sem\b|não\b|nem\b|além\b)[\w-]+){0,2}?"
-    r"\s+(?:do|da|no|na|ao|de|para|pro)\s+(?:o\s+|a\s+)?" + TOOL +
-    r"(?!\s*(?:,|/|\be\b|\bou\b)\s*(?:(?:o|a|do|da|no|na|de|para)\s+)*(?:" + TOOL + r"|outr|qualquer))",
+    r"\b(?:skills?|conjunto|fermion)(?:\s+(?!(?:sem|não|nem|além|plugin|adaptador)\b)[\w-]+){0,3}?"
+    r"\s+(?:do|da|no|na|ao|de|em|com|para|pro)\s+(?:o\s+|a\s+)?" + TOOL +
+    r"(?!\s*(?:,|/|\be\b|\bou\b)\s*(?:(?:o|a|do|da|no|na|de|em|com|para)\s+)*(?:" + TOOL + r"|outr|qualquer))",
     re.IGNORECASE)
 
 
@@ -289,7 +290,11 @@ class ToolAgnosticDescriptionTest(unittest.TestCase):
         """SPEC-0123:UT-04 (exemplos que violam a regra)"""
         for text in ("Specs (gluon-spec) e atlas (boson-atlas) como skills do Claude Code.",
                      "Conjunto de skills para o Claude Code, com specs e atlas.",
-                     "> **Fermion** é um conjunto de\n> skills feitas para o Gemini CLI."):
+                     "> **Fermion** é um conjunto de\n> skills feitas para o Gemini CLI.",
+                     "Skills para desenvolver com o Claude Code",
+                     "Skills para desenvolver com Claude Code: Spec",
+                     "skills em Claude Code",
+                     "Fermion para Claude Code"):
             with self.subTest(text=text):
                 self.assertEqual(len(single_tool_findings(text)), 1)
 
@@ -297,6 +302,9 @@ class ToolAgnosticDescriptionTest(unittest.TestCase):
         """SPEC-0123:UT-04 (exemplos sem achado)"""
         for text in ("Skills para qualquer agente de IA: specs (gluon-spec) e atlas (boson-atlas).",
                      "Skills para Claude Code, Gemini CLI e outros agentes.",
+                     "Skills para desenvolver com qualquer agente de IA: Spec-Driven Development (gluon-spec).",
+                     "Skills para desenvolver com Claude Code, Gemini CLI e outros agentes.",
+                     "O Fermion tem um plugin do Claude Code, que é um adaptador opcional.",
                      "O plugin do Claude Code é um adaptador; as skills funcionam sem ele.",
                      "Skills sem depender do Claude Code."):
             with self.subTest(text=text):
