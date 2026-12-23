@@ -155,7 +155,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase 1: comportamento**
 - [ ] Red: UT-01 a UT-08, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
 - [ ] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
-- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+- [ ] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
@@ -225,3 +225,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Comando:** spec da versão é a `implemented` agora que não estava assim no commit do marcador; épico não entra, as filhas sim. Ordem das conferências: política e marcador, árvore suja, nada novo. Com `index_policy: release`, `index` sem `--stdout` avisa e não grava. `release` funciona também com `commit`; no modo privado sai com 2, porque o índice não está no repositório do time. Política inválida reprova também no `validate`. As entradas vão para `[Unreleased]` do arquivo de `changelog`, sem repetir spec já citada; sem o arquivo, são impressas. Nada é commitado. | Pontos em aberto achados antes do G1 | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Falha do `release_prepare`:** os arquivos versionados voltam ao que eram; arquivo novo que o comando criou não é apagado, é listado. | Não apagar o que a ferramenta não criou | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Neste repositório:** o PR de versão sempre sobe o plugin, para o marcador andar. UT-07 e UT-08 novos: o script e a checagem estavam nos objetivos, mas sem teste no plano. | Regra sem teste | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Achados no G1:** no `plugin.json`, o PR de versão só muda `version`. `INDEX.md` criado pelo próprio `release` some se o comando falhar. No modo privado a política não vale: `index` grava como sempre e `release` sai com 2. Em projeto numa subpasta do repositório, só contam e só voltam os arquivos do projeto. Este PR não sobe versão nem mexe em CHANGELOG: a entrada dele sai no primeiro PR de versão. | Pontos sem regra relatados pelo Test-writer | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
