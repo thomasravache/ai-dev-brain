@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
 consumes_contract: []
-contract_version: 1
+contract_version: 2
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, .claude-plugin/plugin.json]
 adrs: [ADR-0001, ADR-0005, ADR-0019]
@@ -87,26 +87,35 @@ Seção na spec (criada pelo `finding` quando não existe, antes do Relatório d
 
 finding SPEC-X --from review|ci|production --severity blocker|major|minor --class <slug> --what "..."
   → ACH-01; avisa quantas vezes a classe já apareceu, em quais specs e com qual proteção
-guard SPEC-X ACH-01 --with <tipo>:<referência> (--run <chave> --red <commit> | --proof "...")
+guard SPEC-X ACH-01 --with <tipo>:<referência> [--cwd <worktree>]
+      (--run <chave> --red <commit> --rule <arquivo> | --proof "...")
   tipo: api | tipo | lint | arquitetura | teste | spec
   --run     roda o comando da chave no commit --red (precisa falhar) e no HEAD (precisa passar)
-            e grava: "lint: abc1234 exit 1 → def5678 exit 0"
+            e grava: "lint: abc1234 exit 1 → def5678 exit 0 (regra: <arquivo>)"
+  --rule    arquivo da regra; precisa existir e ser igual no --red e no HEAD: o que mudou foi o código
+  --cwd     pasta onde a prova roda (padrão: a atual), como no `gate`; com mudança sem commit, recusa
+  sem --run nem --proof, só `spec:` é aceito; --run sem --red ou sem --rule é recusado
+  achado que já tem destino pode receber outro: a linha é trocada, e o anterior fica no git
   --proof   texto livre, gravado com a marca "(manual)"
   spec:SPEC-NNNN dispensa prova; a spec citada precisa existir
 guard SPEC-X ACH-01 --none "motivo" --accepted-by <pessoa>
-guardrails [--due] [--json]   classes, repetições, destinos e revisões vencidas
+guardrails [--due] [--json]   classes, repetições, destinos e revisões vencidas; sai sempre com 0
+  --json: {"classes": [{"class", "count", "findings": [{"spec", "id", "severity", "guard", "review_at", "due"}]}]}
+"Revisar em" = data do `guard` + review_days, em todo destino, menos `spec:` ("—")
+repetição: a contagem inclui o achado novo, e só ele passa a pedir destino; os anteriores não mudam
 
 guardrails:                        # sdd-config.yml
   policy: fail                     # off | warn | fail
   severities: [blocker, major]     # sempre pedem destino
-  repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade
+  repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
   review_days: 180                 # 0 desliga a data de revisão
 
 Sem a chave: policy warn, os outros valores como acima. Modelo de projeto novo e este repositório: fail.
 Achado pendente = pede destino e não tem.
   warn → aviso no gate G4, no validate e no pr-check
   fail → G4 = FAIL; validate dá ERRO em spec implemented; pr-check reprova
-  off  → nada é cobrado; a tabela continua sendo validada
+  off  → nada é cobrado nem avisado; a tabela continua sendo validada
+G4 reprovado no histórico sem nenhum achado → aviso, só em spec approved ou in-progress e com política diferente de off
 ```
 
 **Design:** N/A — sem interface
@@ -121,6 +130,9 @@ Achado pendente = pede destino e não tem.
 | Classe repetida | mesma classe em outra spec, com severidade `minor` | avisa onde e com qual proteção; passa a pedir destino | UT-03 |
 | Prova pela ferramenta | comando falha no `--red` e passa no HEAD | destino e prova gravados, com data de revisão | UT-04, IT-01 |
 | Proteção que não protege | comando passa no `--red`, ou falha no HEAD | erro que diz qual lado; nada é escrito | UT-05 |
+| Regra que não estava lá | `--rule` ausente no `--red`, diferente entre os commits ou não informado | erro que diz o motivo; nada é escrito | UT-05 |
+| Mudança sem commit | `--run` com árvore suja | recusa; nada é escrito | UT-06 |
+| Trocar o destino | `guard` num achado que já tem destino | a linha passa ao destino novo, com data nova | UT-07 |
 | Chave ou commit inválido | chave sem comando ou commit que não existe | erro; nada é escrito | UT-06 |
 | Prova manual | `--proof` | gravada com "(manual)" | UT-07 |
 | Sem regra | `--none` com e sem `--accepted-by` | grava com o nome; sem o nome, erro | UT-08 |
@@ -129,7 +141,7 @@ Achado pendente = pede destino e não tem.
 | Pendente com `warn`, `off` ou sem a chave | mesmo achado | aviso; nada; aviso | UT-11 |
 | Achado leve e único | `minor`, primeira vez | não pede destino | UT-12 |
 | Lista | `guardrails`, `--due` e `--json` | classes com contagem, destinos e revisões vencidas | UT-13 |
-| Reprovação sem registro | G4 com FAIL no histórico e nenhum achado | aviso no `validate` | UT-14 |
+| Reprovação sem registro | G4 com FAIL no histórico e nenhum achado | aviso no `validate` em spec `approved` ou `in-progress`; nada em spec entregue ou com `off` | UT-14 |
 | Specs antigas | spec sem a seção | nenhum aviso ou erro novo | UT-15 |
 | Configuração inválida | `policy`, severidade ou número fora do aceito | `validate` reprova e diz a chave | UT-16 |
 
@@ -143,16 +155,16 @@ Achado pendente = pede destino e não tem.
 - **UT-02** — Dada cada entrada inválida, quando `finding` roda, então sai com erro que cita o campo e o arquivo não muda.
 - **UT-03** — Dada uma classe já registrada em outra spec, quando chega de novo como `minor`, então avisa a spec e a proteção anteriores, e o achado fica pendente.
 - **UT-04** — Dado um comando que falha no commit `--red` e passa no HEAD, quando `guard --run` roda, então grava destino, prova com os dois commits e a data de revisão.
-- **UT-05** — Dado um comando que passa no `--red` ou falha no HEAD, quando `guard --run` roda, então recusa, diz o lado e não grava.
-- **UT-06** — Dada uma chave sem comando ou um commit que não existe, quando `guard --run` roda, então recusa e não grava.
-- **UT-07** — Dado `--proof`, quando `guard` roda, então a prova é gravada com "(manual)".
+- **UT-05** — Dado um comando que passa no `--red` ou falha no HEAD, quando `guard --run` roda, então recusa, diz o lado e não grava; o mesmo se o arquivo de `--rule` não existe no `--red` ou mudou depois dele.
+- **UT-06** — Dada uma chave sem comando, um commit que não existe, `--run` sem `--red` ou `--rule`, ou árvore suja, quando `guard --run` roda, então recusa e não grava.
+- **UT-07** — Dado `--proof`, quando `guard` roda, então a prova é gravada com "(manual)"; um segundo `guard` troca o destino e a data.
 - **UT-08** — Dado `--none`, quando falta `--accepted-by`, então recusa; com ele, grava o motivo e o nome.
 - **UT-09** — Dado `spec:SPEC-NNNN`, quando a spec não existe, então recusa; quando existe, grava sem pedir prova.
 - **UT-10** — Dado `policy: fail` e um achado pendente, quando rodam o G4, o `pr-check` e o `validate` com a spec `implemented`, então os três reprovam e citam o achado.
 - **UT-11** — Dado o mesmo achado, quando a política é `warn`, `off` ou não existe, então há aviso, nada e aviso.
 - **UT-12** — Dado um achado `minor` de classe inédita, quando o G4 roda com `fail`, então ele não é cobrado.
 - **UT-13** — Dados achados em três specs, quando `guardrails` roda, então mostra contagem por classe, destinos e, com `--due`, só as revisões vencidas; `--json` traz os mesmos dados.
-- **UT-14** — Dada uma spec com G4 reprovado no histórico e sem achados, quando `validate` roda, então avisa.
+- **UT-14** — Dada uma spec com G4 reprovado no histórico e sem achados, quando `validate` roda, então avisa em `approved` e `in-progress`, e não avisa em `implemented` nem com `off`.
 - **UT-15** — Dada uma spec sem a seção e sem reprovação no G4, quando `validate` roda com `fail`, então a saída é igual à de hoje.
 - **UT-16** — Dada cada configuração inválida, quando `validate` roda, então reprova e diz a chave.
 
@@ -257,3 +269,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0131`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 2 | 2026-12-23 | Prova exige o arquivo da regra igual nos dois commits (`--rule`) e árvore limpa, com `--cwd`; repetição cobra só o achado novo, contando com ele, e `0` desliga; destino pode ser trocado; formato do `--json`; "Revisar em" em todo destino menos `spec:`; specs entregues não ganham aviso | Pontos vagos achados ao escrever os testes; sem o arquivo da regra, um commit anterior a ela serviria de prova falsa | Nenhuma (a SPEC-0134 depende da implementação, sem fixar a versão do contrato) | thomas (2026-12-23, no chat) |
