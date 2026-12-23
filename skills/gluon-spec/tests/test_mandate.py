@@ -658,6 +658,27 @@ class NextTest(MandateTest):
                 self.assertRegex(self.why(self.assert_works_on("SPEC-0002", msg=label), "SPEC-0001"),
                                  r"(?i)H1|conflito|repetid")
 
+    def test_a_damaged_dependency_is_not_delivered(self):
+        """SPEC-0127:UT-04 — (guarda) dependência com conflito de merge ou aprovação repetida não conta como entregue."""
+        self.p.set("SPEC-0001", depends_on="[SPEC-0003]")
+        self.p.set("SPEC-0003", status="implemented")
+        path = self.p.path("SPEC-0003")
+        text = path.read_text(encoding="utf-8")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        self.assert_works_on("SPEC-0001", msg="preparo do teste: com a dependência íntegra e entregue, a spec anda")
+        done, waiting = "status: implemented\n", "status: approved\n"
+        for label, old, new in (
+                ("conflito, entregue por último", done, f"<<<<<<< HEAD\n{waiting}=======\n{done}>>>>>>> outra\n"),
+                ("conflito, entregue primeiro", done, f"<<<<<<< HEAD\n{done}=======\n{waiting}>>>>>>> outra\n"),
+                ("conflito, um lado vazio", done, f"<<<<<<< HEAD\n=======\n{done}>>>>>>> outra\n"),
+                ("status repetido", done, waiting + done),
+                ("approved_by repetido", "approved_by: ana\n", "approved_by: ana\napproved_by: bruno\n"),
+                ("approved_at repetido", "approved_at: 2026-01-02\n", "approved_at: 2026-01-02\napproved_at: 2026-02-03\n")):
+            with self.subTest(label):
+                self.assertEqual(text.count(old), 1, "preparo do teste")
+                path.write_text(text.replace(old, new), encoding="utf-8")
+                self.assertIn("SPEC-0003", self.why(self.assert_works_on("SPEC-0002", msg=label), "SPEC-0001"))
+
     def test_an_open_question_waits_for_the_person(self):
         """SPEC-0127:UT-04 — spec com questão em aberto vai para `skipped`; respondida, volta a ser oferecida."""
         path = self.p.path("SPEC-0001")
@@ -1428,6 +1449,41 @@ class WorktreeTest(MandateTest):
                 self.assert_works_on("SPEC-0001", p)
                 self.assertEqual(self.command(p, "stop", "--by", "bruno").returncode, 0)
                 self.assertEqual(files(other.root), before)
+
+    def test_the_number_counts_the_other_worktrees(self):
+        """SPEC-0127:IT-01 — (guarda) o número usado só em outra worktree não se repete aqui: os dois se juntam no merge."""
+        for label in ("encerrado", "vencido"):
+            with self.subTest(label):
+                p, self.clock = self.project(), NOW
+                other = self.worktree(p, "entrega")
+                self.assertEqual(self.started(other).name, "MAND-0001.md")
+                if label == "encerrado":
+                    self.command(other, "stop", "--by", "ana")
+                else:
+                    self.clock = UNTIL + HOUR
+                self.assertEqual(self.started(p, until=self.clock + HOUR).name, "MAND-0002.md")
+                self.assertEqual(self.assert_works_on("SPEC-0001", p)["mandate"], "MAND-0002")
+
+    @unittest.skipIf(AS_ROOT, "o root lê qualquer pasta")
+    def test_stop_tells_which_worktree_it_could_not_read(self):
+        """SPEC-0127:IT-01 — (guarda) mandato que não dá para ler em outra worktree: encerra os outros, exit 1 e diz qual."""
+        for label, target in (("a pasta", "docs/mandates"), ("o arquivo", "docs/mandates/MAND-0001.md")):
+            with self.subTest(label):
+                self.clock = NOW
+                current, broken, last = self.shared("entrega", "revisao")
+                before = files(broken.root)
+                allow = self.deny(broken.root / target, 0)
+                self.clock = NOW + HOUR
+                first = self.command(current, "stop", "--by", "bruno")
+                again = self.command(current, "stop", "--by", "bruno")
+                allow()
+                for out in (first, again):  # na segunda vez só resta o que não dá para ler, e isso ainda não é sucesso
+                    self.assertEqual(out.returncode, 1, seen(out))
+                    self.assertIn(str(broken.root / target), out.stderr, "o erro diz qual não foi lido")
+                self.assertEqual(files(broken.root), before)
+                self.assert_ended([current, last], self.clock)
+                self.assertEqual(self.command(current, "stop", "--by", "bruno").returncode, 0, "com a permissão de volta")
+                self.assert_ended([broken], self.clock)
 
     def test_a_deleted_worktree_does_not_break_the_command(self):
         """SPEC-0127:IT-01 — worktree apagada do disco, mas ainda listada pelo git, não derruba o comando."""
