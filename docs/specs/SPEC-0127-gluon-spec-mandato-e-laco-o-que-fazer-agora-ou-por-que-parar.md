@@ -4,7 +4,7 @@ title: "gluon-spec: mandato e laço, o que fazer agora ou por que parar"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0131]
@@ -164,7 +164,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase 1: comportamento**
 - [ ] Red: UT-01 a UT-09, IT-01 e CT-01, com a tag `SPEC-0127:<ID>`, falhando pelo motivo certo
 - [ ] Green: `mandate start`, `next`, `status` e `stop`, e a seção "Modo autônomo" no `SKILL.md`
-- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+- [ ] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
@@ -231,4 +231,5 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0127`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 2 (esclarecimento, sem mudar o contrato) | 2026-12-23 | (a) Mandato ilegível, ou editado à mão para passar de 24 h: `next` responde `stop` com `reason: none` e o arquivo em `detail`; `start` recusa com 2 enquanto ele existir. Mandato vencido não impede um novo. (b) `next` devolve primeiro a spec em andamento, depois a ordem do `next` geral. Spec do escopo sem H1, ou cujo próximo passo é da pessoa (H1, H2 sem política automática), vai para `skipped` com o motivo. (c) `mandate status` sem mandato sai com 0 e diz que não há; `mandate stop` sem mandato ativo sai com 2. (d) `docs/mandates/**` não conta como arquivo fora do `touches`. (e) Não há opção nem variável de ambiente para mudar o relógio; os testes trocam a função no código. (f) O CHANGELOG e a versão saem no PR de versão (SPEC-0125). | Casos que o contrato deixava em aberto; na dúvida, parar | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
 | 2 | 2026-12-23 | Regra padrão para dúvidas: `autonomy.doubt_sources` (ADR, padrão do projeto, pesquisa), gravada no mandato e devolvida em `doubts` por `mandate next`. UT-08 e UT-09 novos | O `--rule` era opcional e sem valor padrão: sem ele, o agente não tinha ordem a seguir. Pedido do thomas | SPEC-0129, SPEC-0130 | thomas, 2026-12-23 |
