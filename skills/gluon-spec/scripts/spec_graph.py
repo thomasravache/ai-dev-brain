@@ -99,6 +99,10 @@ EXTERNAL_RE = re.compile(r"^([a-z][a-z0-9-]*):(\S+)$")
 COMMIT_TYPES = ("build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test")
 CONVENTIONAL_BY_TYPE = {"feature": "feat", "fix": "fix", "refactor": "refactor", "migration": "refactor", "foundation": "build"}
 CHANGELOG_BY_TYPE = {"feature": "Added", "fix": "Fixed", "refactor": "Changed", "migration": "Changed", "foundation": "Added"}
+CHANGELOG_CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
+# PR de versão (SPEC-0125, ADR-0031): com `release`, o índice, o CHANGELOG e a versão só mudam no comando `release`.
+INDEX_POLICIES = ("commit", "release")
+RELEASE_DEFAULTS = {"index_policy": "commit", "release_marker": "", "release_prepare": ""}
 PR_TITLE_DEFAULT = "{conv}: {title} [{id}]"
 PR_TITLE_FIELDS = {"conv", "type", "title", "id", "scope"}
 MERGE_GATES = ("G0", "G1", "G2", "G3", "G4")
@@ -1804,7 +1808,7 @@ def validate_config(project: Project, add):
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
     for problem in (suite_config_problems(project) + guardrail_settings(project)[1] + security_settings(project)[1]
-                    + property_settings(project)[1]):
+                    + property_settings(project)[1] + release_settings(project)[1]):
         add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
@@ -2185,6 +2189,27 @@ def property_settings(project: Project):
     elif triggers != "":
         problems.append("properties.triggers precisa ser uma lista de gatilhos (ex: [dinheiro])")
     return settings, problems
+
+
+def release_config(text: str):
+    """(valores de RELEASE_DEFAULTS, problemas) de um sdd-config. Valor inválido fica com o padrão e vira problema."""
+    config, settings = parse_yaml_subset(text), dict(RELEASE_DEFAULTS)
+    problems = [problem for key in RELEASE_DEFAULTS for problem in block_problems(text, key)]
+    for key in RELEASE_DEFAULTS:
+        value = config.get(key, "")
+        if not isinstance(value, str):
+            problems.append(f"{key} precisa ser um texto")
+        elif key == "index_policy" and value and value not in INDEX_POLICIES:
+            problems.append(f"index_policy '{value}' inválida ({' | '.join(INDEX_POLICIES)})")
+        elif value.strip():
+            settings[key] = value.strip()
+    return settings, problems
+
+
+def release_settings(project: Project):
+    """O release_config do projeto. No modo privado a política não vale: o índice não está no repositório do time."""
+    path = project.config_path
+    return release_config("" if project.private or not path.exists() else path.read_text(encoding="utf-8"))
 
 
 def block_problems(text: str, key: str) -> list:
@@ -3143,11 +3168,21 @@ def cmd_index(project: Project, stdout: bool):
     if stdout:
         print(text)
         return 0
+    settings, problems = release_settings(project)
+    if problems:
+        die(f"sdd-config: {problems[0]}")
+    if settings["index_policy"] == "release":
+        print("index_policy: release — o INDEX.md só muda no comando `release`; `index --stdout` mostra o atual")
+        return 0
+    write_index(project, text)
+    return 0
+
+
+def write_index(project: Project, text: str):
     project.specs_dir.mkdir(parents=True, exist_ok=True)
     dest = project.specs_dir / "INDEX.md"
     dest.write_text(text, encoding="utf-8")
     print(f"escrito: {project.rel(dest)}")
-    return 0
 
 
 def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
@@ -3463,19 +3498,26 @@ def cmd_impacted(project: Project, spec_id: str):
     return 0
 
 
+def changelog_entries(docs) -> dict:
+    """{categoria do Keep a Changelog: linhas}, na ordem das categorias e das specs."""
+    groups = defaultdict(list)
+    for d in docs:
+        groups[CHANGELOG_BY_TYPE.get(d.type, "Changed")].append(f"- {d.title} ({d.id})")
+    return {category: groups[category] for category in CHANGELOG_CATEGORIES if groups[category]}
+
+
+def print_changelog(entries: dict):
+    for category, lines in entries.items():
+        print(f"### {category}\n" + "\n".join(lines) + "\n")
+
+
 def cmd_report(project: Project, spec_id: str, changelog: bool = False):
     doc = project.specs.get(spec_id)
     if doc is None:
         die(f"{spec_id} não encontrada")
     if changelog:
         docs = project.children(spec_id) if doc.tier == "epic" else [doc]
-        groups = defaultdict(list)
-        for d in docs:
-            if d.status != "deprecated":
-                groups[CHANGELOG_BY_TYPE.get(d.type, "Changed")].append(f"- {d.title} ({d.id})")
-        for category in ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"):
-            if groups[category]:
-                print(f"### {category}\n" + "\n".join(groups[category]) + "\n")
+        print_changelog(changelog_entries(d for d in docs if d.status != "deprecated"))
         return 0
     meta = [f"**Tipo:** {doc.type or '?'}", f"**Tier:** {doc.tier}", f"**Status:** {doc.status}"]
     if doc.scalar("parent"):
@@ -3513,11 +3555,12 @@ GATE_PILLAR = {"G3": "arquitetura", "G6": "entrega"}
 MANUAL_PREFIX = "MANUAL:"
 
 
-def run_shell(command: str, cwd: Path, own_group=False):
+def run_shell(command: str, cwd: Path, own_group=False, env=None):
     """(exit, última linha da saída). own_group: o comando roda num grupo próprio, para uma interrupção encerrar também
-    os filhos dele."""
+    os filhos dele. env: variáveis somadas ao ambiente atual."""
+    full_env = dict(os.environ, **env) if env else None
     with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          encoding="utf-8", errors="replace", start_new_session=own_group) as process:
+                          encoding="utf-8", errors="replace", start_new_session=own_group, env=full_env) as process:
         try:
             out, err = process.communicate(timeout=1800)
         except subprocess.TimeoutExpired:
@@ -4795,6 +4838,138 @@ def cmd_whats_new(project: Project, ack: bool):
     else:
         print(f"Projeto em dia com a skill ({SDD_TOOL_VERSION}).")
     return 0
+
+
+# ---------------------------------------------------------------- release (PR de versão, SPEC-0125)
+
+UNRELEASED_RE = re.compile(r"^## \[?unreleased\b", re.IGNORECASE)
+CHANGELOG_END_RE = re.compile(r"^## |^\[[^\]]+\]: ")  # próxima versão, ou os links do fim do arquivo
+
+
+def add_unreleased(text: str, entries: dict) -> str:
+    """O CHANGELOG com `entries` no fim de cada categoria do `[Unreleased]`, criado se faltar; o resto fica igual."""
+    eol = "\r" if "\r\n" in text else ""
+    lines = text.split("\n")
+
+    def find(start: int, end: int, pattern) -> int:
+        return next((i for i in range(start, end) if re.match(pattern, lines[i])), end)
+
+    start = find(0, len(lines), UNRELEASED_RE)
+    if start == len(lines):
+        start = find(0, len(lines), CHANGELOG_END_RE)
+        lines[start:start] = ["## [Unreleased]" + eol, eol]
+    for category, new in entries.items():
+        new = [line + eol for line in new]
+        end = find(start + 1, len(lines), CHANGELOG_END_RE)
+        title = find(start + 1, end, rf"### {category}\s*$")
+        if title < end:
+            at = find(title + 1, end, "### ")
+            while not lines[at - 1].strip():
+                at -= 1
+        else:
+            later = CHANGELOG_CATEGORIES[CHANGELOG_CATEGORIES.index(category) + 1:]
+            at = find(start + 1, end, rf"### (?:{'|'.join(later)})\s*$") if later else end
+            new = [*([eol] if lines[at - 1].strip() else []), f"### {category}" + eol, *new, eol]
+        lines[at:at] = new
+    return "\n".join(lines)
+
+
+def release_marker_commit(project: Project, marker: str) -> str:
+    """O último commit que mudou o arquivo de `release_marker`: é ele que marca a última versão."""
+    if not marker:
+        die("release_marker ausente no sdd-config: diga o arquivo que muda a cada versão (ex: o que guarda o número dela)")
+    if Path(marker).is_absolute() or ".." in Path(marker).parts:
+        die(f"release_marker '{marker}' precisa ser um caminho dentro do projeto, relativo à raiz dele")
+    if run_git(project.root, "cat-file", "-t", f"HEAD:./{marker}")[1].strip() != "blob":
+        die(f"release_marker '{marker}' não é um arquivo commitado no git")
+    return run_git(project.root, "rev-list", "-1", "HEAD", "--", marker, env={"GIT_LITERAL_PATHSPECS": "1"})[1].strip()
+
+
+def implemented_at(project: Project, commit: str) -> set:
+    """IDs das specs que já estavam `implemented` em `commit`, pelo ID do frontmatter: o arquivo pode mudar de nome."""
+    folder = project.specs_dir.relative_to(project.root).as_posix()
+    out = run_git(project.root, "ls-tree", "-z", "--full-tree", f"{commit}:./{folder}", encoding="utf-8", errors="replace")[1]
+    found = set()
+    for item in out.split("\0"):
+        info, _, name = item.partition("\t")
+        if name.endswith(".md") and name not in ("INDEX.md", "README.md"):
+            text = run_git(project.root, "cat-file", "blob", info.split()[2], encoding="utf-8", errors="replace")[1]
+            doc = Doc(Path(name), text)
+            if doc.status == "implemented":
+                found.add(doc.id or doc.path.stem)
+    return found
+
+
+def cmd_release(project: Project, dry_run: bool):
+    """Monta o PR de versão com as specs fechadas desde a última: índice, CHANGELOG e `release_prepare`. Não commita."""
+    settings, problems = release_settings(project)
+    if problems:
+        die(f"sdd-config: {problems[0]}")
+    marker = release_marker_commit(project, settings["release_marker"])
+    if run_git(project.root, "status", "--porcelain", "--untracked-files=all", "--", ".")[1].strip():
+        die("árvore suja: há mudança sem commit no projeto; faça commit ou guarde antes do `release`")
+    before = implemented_at(project, marker)
+    docs = sorted((d for sid, d in project.specs.items() if d.status == "implemented" and d.tier != "epic" and sid not in before),
+                  key=lambda d: (len(d.id), d.id))
+    if not docs:
+        print(f"nenhuma spec fechada desde a última versão ({marker[:7]})")
+        return 3
+    ids = " ".join(d.id for d in docs)
+    print(f"Specs da versão (desde {marker[:7]}): {ids}\n")
+
+    changelog = project.root / project.cfg("changelog", "CHANGELOG.md")
+    old = changelog.read_bytes().decode("utf-8") if changelog.is_file() else None
+    cited = set(SPEC_REF_RE.findall(old or ""))
+    entries = changelog_entries(d for d in docs if d.id not in cited)
+    command = settings["release_prepare"]
+    if dry_run or old is None:
+        print_changelog(entries)
+    if dry_run:
+        print(f"CHANGELOG: {project.rel(changelog)}{' (não existe: as entradas só são impressas)' if old is None else ''}")
+        print(f"release_prepare: {command or '(vazio)'}\n--dry-run: nada foi gravado")
+        return 0
+
+    index = project.specs_dir / "INDEX.md"
+    written = {index: index.read_bytes() if index.exists() else None}
+    if old is not None:
+        written[changelog] = changelog.read_bytes()
+    code, summary = 1, "interrompido"
+    try:
+        with exit_on_signals():
+            write_index(project, build_index(project))
+            if old is not None and entries:
+                changelog.write_bytes(add_unreleased(old, entries).encode("utf-8"))
+                print(f"escrito: {project.rel(changelog)}")
+            code, summary = (run_shell(command, project.root, own_group=True, env={"SDD_RELEASE_SPECS": ids}) if command
+                             else (0, "nenhum comando"))
+    finally:
+        if code != 0:
+            with hold_signals():
+                undo_release(project, written)
+    if code != 0:
+        print(f"erro: release_prepare falhou: exit {code} ({summary}); os arquivos versionados voltaram ao que eram",
+              file=sys.stderr)
+        return 1
+    print(f"release_prepare: {summary}\nNada foi commitado: confira o diff e abra o PR de versão.")
+    return 0
+
+
+def undo_release(project: Project, written: dict):
+    """Volta os arquivos versionados do projeto e os de `written` ({arquivo: bytes de antes, ou None se não existia}).
+    Arquivo novo do comando não é apagado, é listado."""
+    run_git(project.root, "reset", "-q", "--", ".")
+    code, _, err = run_git(project.root, "checkout", "-q", "--", ".")
+    if code != 0:
+        print(f"aviso: o git não restaurou os arquivos: {err.strip()}", file=sys.stderr)
+    for path, content in written.items():
+        if content is None:
+            path.unlink(missing_ok=True)
+        elif not path.exists() or path.read_bytes() != content:
+            path.write_bytes(content)
+    created = run_git(project.root, "ls-files", "-z", "--others", "--exclude-standard", encoding="utf-8", errors="replace")[1]
+    if created:
+        print("arquivos novos do release_prepare, que não foram apagados: " + ", ".join(created.rstrip("\0").split("\0")),
+              file=sys.stderr)
 
 
 # ---------------------------------------------------------------- retro (retrospectiva entre projetos, SPEC-0074)
@@ -6188,6 +6363,8 @@ def main(argv=None):
     sub.add_parser("next", help="próximo lote pronto para despachar")
     p = sub.add_parser("index", help="gera docs/specs/INDEX.md")
     p.add_argument("--stdout", action="store_true")
+    p = sub.add_parser("release", help="PR de versão: índice, CHANGELOG e release_prepare com as specs fechadas desde a última")
+    p.add_argument("--dry-run", action="store_true", help="só mostra as specs, as entradas e o comando")
     p = sub.add_parser("verify", help="G1/G4 via git: red antes do green, tags de teste, escopo")
     p.add_argument("id")
     p.add_argument("--base", help="branch base (padrão: base_branch do sdd-config.yml ou main)")
@@ -6310,7 +6487,7 @@ def main(argv=None):
     project = Project(root)
     if project.private:
         print(f"{PRIVATE_BANNER} — nada de SDD no repositório (specs em {project.spec_root})", file=sys.stderr)
-        if args.command in ("vendor", "pr-check"):
+        if args.command in ("vendor", "pr-check", "release"):
             die(f"{args.command} não se aplica em modo privado: o repositório é do time e o SDD fica no spec_root")
     try:
         return dispatch(args, project)
@@ -6351,6 +6528,8 @@ def dispatch(args, project: Project):
         return cmd_next(project)
     if args.command == "index":
         return cmd_index(project, args.stdout)
+    if args.command == "release":
+        return cmd_release(project, args.dry_run)
     if args.command == "verify":
         return cmd_verify(project, args.id, args.base)
     if args.command == "impacted":
