@@ -164,6 +164,12 @@ class FindingsTest(unittest.TestCase):
     def guard(self, sid, ach, *args):
         return self.ok("guard", sid, ach, *args)
 
+    @property
+    def good_guard(self):
+        """Prova que passa no projeto base: o lint falha no commit da regra e passa no HEAD."""
+        return ("guard", A, "ACH-01", "--with", "lint:preco-nao-negativo", "--run", "lint", "--rule", RULE_FILE,
+                "--red", _BASE["rule"])
+
     def g4(self, *extra):
         return self.cli("gate", A, "G4", "--run", "--by", "revisor: APPROVED", *extra)
 
@@ -412,6 +418,16 @@ class FindingTest(FindingsTest):
                 self.assertEqual([sid for sid in (A, B) if self.pending(sid)], [charged],
                                  f"{label}: só o achado mais novo da classe deveria pedir destino")
 
+    def test_two_findings_in_a_row_charge_only_the_second(self):
+        """SPEC-0131:UT-17 — registrados um logo depois do outro, no mesmo segundo do relógio, a ordem não se perde."""
+        self.configure("policy: warn")
+        self.finding(B, severity="minor")
+        time.sleep(1 - time.time() % 1)  # começo de um segundo: o próximo comando cabe dentro dele
+        self.set_date(B, "ACH-01", utc_now().strftime(STAMP))
+        self.finding(A, severity="minor")
+        self.assertEqual([sid for sid in (A, B) if self.pending(sid)], [A],
+                         f"só o segundo achado deveria pedir destino; Data: {B} {self.row(B)['Data']}, {A} {self.row(A)['Data']}")
+
     def test_date_out_of_the_format_is_an_error(self):
         """SPEC-0131:UT-17 — sem a hora não dá para saber a ordem: o `validate` acusa o achado."""
         self.configure("policy: off")
@@ -489,6 +505,68 @@ class GuardTest(FindingsTest):
                 messages[label] = re.sub(r"\b[0-9a-f]{7,40}\b", "", self.assert_refused(out, label, *names))
         self.assertEqual(len(set(messages.values())), len(cases), f"cada recusa deveria dizer o seu motivo: {messages}")
         self.assert_no_worktree_left()
+
+    def use_subfolder(self, rule=None, fix=None) -> dict:
+        """Passa o teste para um projeto em `app/` de um repositório maior, com a mesma história do projeto base.
+        `rule` e `fix` = arquivos a mais nos dois últimos commits. Devolve o SHA de cada commit."""
+        mono, specs = self.tmp / "mono", self.root / "docs"
+        self.root = mono / "app"
+        self.p = Copy(self.root)
+        shutil.copytree(specs, self.root / "docs")
+        git(mono, "init", "-q", "-b", "main")
+        git(mono, "config", "user.email", "t@t")
+        git(mono, "config", "user.name", "t")
+        self.configure("policy: warn", test=LINT, test_paths="app/tests/**")
+        commit(mono, "docs: specs")
+        git(mono, "checkout", "-qb", "work")
+        tags = "\n".join(f"# {A}:{t}" for t in ("UT-01", "UT-02", "IT-01", "E2E-01")) + "\n"
+        shas = {}
+        for key, message, files in (("red", "test(a): red", {"app/tests/a/test_a.py": tags}),
+                                    ("bad", "feat(a): preço", {"app/src/a/preco.py": BAD}),
+                                    ("rule", "test(a): regra", {f"app/{RULE_FILE}": RULE, **(rule or {})}),
+                                    ("fix", "fix(a): preço", {"app/src/a/preco.py": GOOD, **(fix or {})})):
+            commit(mono, f"{message}\n\nRefs: {A}", files)
+            shas[key] = sha(mono)
+        return shas
+
+    def test_run_in_a_project_inside_a_subfolder(self):
+        """SPEC-0131:UT-04 — projeto em `app/`: o comando roda em `app/` do checkout limpo, não na raiz do repositório."""
+        shas = self.use_subfolder()
+        self.found()
+        args = ("guard", A, "ACH-01", *self.WITH, "--run", "lint", "--rule", f"app/{RULE_FILE}", "--red", shas["rule"])
+        out = self.cli(*args)
+        self.assertEqual(out.returncode, 0, f"regra e correção certas em app/: a prova deveria passar\n{message_of(out)}")
+        self.assertIn(f"lint: {shas['rule']} exit 1 → {sha(self.root)} exit 0", self.row(A)["Prova"])
+
+        code = self.tmp / "codigo"
+        git(self.root, "worktree", "add", "-q", "--detach", str(code), shas["fix"])
+        git(self.root, "reset", "-q", "--hard", shas["bad"])
+        for folder in (code, code / "app"):
+            with self.subTest(f"--cwd {folder.relative_to(self.tmp)}"):
+                self.finding(A)
+                ach = self.rows(A)[-1]["ID"]
+                out = self.cli("guard", A, ach, *args[3:], "--cwd", str(folder))
+                self.assertEqual(out.returncode, 0, f"a prova na outra worktree deveria passar\n{message_of(out)}")
+                self.assertIn(f"lint: {shas['rule']} exit 1 → {shas['fix']} exit 0", self.row(A, ach)["Prova"])
+        self.assert_no_worktree_left(expected=2)
+
+    def test_g1_at_a_commit_runs_in_the_project_folder(self):
+        """SPEC-0131:UT-04 — `gate G1 --at` usa o mesmo checkout temporário: o vermelho é o do teste do projeto."""
+        shas = self.use_subfolder()
+        out = self.cli("gate", A, "G1", "--run", "--at", shas["rule"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue(lines_with(self.text(A), "| G1 ", "exit 1", "use Preco.positivo()"),
+                        f"o teste deveria falhar pela regra, rodando em app/, e não por falta do arquivo\n{out.stdout}")
+
+    def test_run_ignores_a_same_name_script_at_the_repository_root(self):
+        """SPEC-0131:UT-05 — a raiz tem um script de mesmo caminho que pega o erro dela; o de `app/` não pega nada."""
+        shas = self.use_subfolder(rule={f"app/{RULE_FILE}": "print('ok')\n", RULE_FILE: RULE, "src/a/preco.py": BAD},
+                                  fix={"src/a/preco.py": GOOD})
+        self.found()
+        with self.nothing_written("script errado"):
+            out = self.cli("guard", A, "ACH-01", *self.WITH, "--run", "lint", "--rule", f"app/{RULE_FILE}",
+                           "--red", shas["rule"])
+            self.assert_refused(out, "a regra de app/ não pega o erro", "--red", shas["rule"])
 
     def exit_only_on_error(self, code) -> str:
         """Comando que sai com `code` enquanto o erro existe e com 0 depois da correção."""
@@ -620,6 +698,22 @@ class GuardTest(FindingsTest):
                 self.assert_refused(out, f"tabela sem a coluna {column}", column)
             self.p.path(A).write_text(original, encoding="utf-8")
 
+    def test_marker_is_read_back_as_it_was_written(self):
+        """SPEC-0131:UT-07 — o escape de `{{` e `|` é só do arquivo: quem lê o registro recebe o texto original."""
+        self.found(commit_records=False)
+        target = "lint:sem-{{modelo}}|{{{x}}}"
+        self.guard(A, "ACH-01", "--with", target, "--proof", "falhou")
+        self.assertEqual(self.cli("validate", A).returncode, 0, "a spec com o texto escapado continua válida")
+        data = json.loads(self.ok("guardrails", "--json").stdout)
+        self.assertEqual(data["classes"][0]["findings"][0]["guard"], target)
+
+    def test_run_and_proof_together_are_refused(self):
+        """SPEC-0131:UT-07 — a prova é da ferramenta ou manual, nunca as duas."""
+        self.found()
+        with self.nothing_written("--run com --proof"):
+            out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE["rule"], "--proof", "falhou")
+            self.assert_refused(out, "--run com --proof", "--proof")
+
     def test_marker_in_the_guard_does_not_break_the_spec(self):
         """SPEC-0131:UT-07 — `{{x}}` na prova ou na referência."""
         self.found(commit_records=False)
@@ -715,6 +809,8 @@ class GuardTest(FindingsTest):
         self.found(commit_records=False)
         with self.nothing_written("spec que não existe"):
             self.assert_refused(self.cli("guard", A, "ACH-01", "--with", "spec:SPEC-9999"), "spec que não existe", "SPEC-9999")
+        with self.nothing_written("a própria spec"):
+            self.assert_refused(self.cli("guard", A, "ACH-01", "--with", f"spec:{A}"), "a própria spec", A)
         self.guard(A, "ACH-01", "--with", f"spec:{B}")
         self.assertIn(f"spec:{B}", self.row(A)["Destino"], "falta a spec de destino na linha do achado")
         self.assertEqual(self.row(A)["Revisar em"], "—", "destino `spec:` não tem data de revisão")
@@ -933,6 +1029,17 @@ class GuardrailsTest(FindingsTest):
         self.assertEqual({name: [f["id"] for f in c["findings"]] for name, c in due_data.items()},
                          {"cupom-vencido": ["ACH-02"]}, "--due --json: só as revisões vencidas")
 
+    def test_review_is_due_on_its_day(self):
+        """SPEC-0131:UT-13 — a revisão marcada para hoje já aparece em `--due`."""
+        self.finding(A)
+        self.guard(A, "ACH-01", "--with", "api:Preco.positivo", "--proof", "não compila")
+        for days, due in ((0, True), (2, False)):
+            with self.subTest(f"daqui a {days} dias"):
+                date = (dt.date.today() + dt.timedelta(days=days)).isoformat()
+                self.edit_row(A, "ACH-01", f"| {self.row(A)['Revisar em']} |", f"| {date} |")
+                self.assertEqual(CLASS in self.ok("guardrails", "--due").stdout, due)
+                self.assertEqual(self.as_json()[CLASS]["findings"][0]["due"], due)
+
     def test_project_without_findings(self):
         """SPEC-0131:UT-13 — sem achados, a lista sai vazia e com 0."""
         self.ok("guardrails")
@@ -968,39 +1075,100 @@ class FullFlowTest(FindingsTest):
         out = self.pr_check()
         self.assertEqual(out.returncode, 0, f"com a proteção provada, o pr-check deveria passar\n{out.stdout}{out.stderr}")
 
-    @unittest.skipIf(os.name == "nt", "SIGTERM não chega ao processo no Windows")
+    def test_checkout_hook_does_not_touch_the_proof(self):
+        """SPEC-0131:IT-01 — `post-checkout` que falha ou muda um arquivo não impede, não altera e não deixa registro."""
+        self.finding(A)
+        self.save_records()
+        hook = self.root / ".git/hooks/post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        for label, body in (("falha", "exit 1"), ("muda um arquivo", f"echo '{BAD.strip()}' > src/a/preco.py")):
+            hook.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+            hook.chmod(0o755)
+            with self.subTest(label):
+                out = self.cli(*self.good_guard)
+                self.assert_no_worktree_left()
+                self.assertEqual(out.returncode, 0, f"hook que {label}: a prova deveria passar\n{message_of(out)}")
+                self.assertIn(f"lint: {_BASE['rule']} exit 1 → {sha(self.root)} exit 0", self.row(A)["Prova"])
+            hook.unlink()
+            git(self.root, "checkout", "-q", "--", "docs")
+            git(self.root, "worktree", "prune")  # um caso não pode reprovar o outro
+
+
+@unittest.skipIf(os.name == "nt", "SIGTERM não chega ao processo no Windows")
+class InterruptionTest(FindingsTest):
+    # Todo processo de mentira sai sozinho: quando a pasta do teste some ou em 30 s.
+    LOOP = "end = time.monotonic() + 30\nwhile here.exists() and time.monotonic() < end:\n"
+
+    def setUp(self):
+        super().setUp()
+        self.temp = self.tmp / "temporarios"
+        self.temp.mkdir()
+        self.finding(A)
+
+    def interrupt(self, ready: Path, **env) -> int:
+        """Roda `guard --run`, espera o arquivo `ready` e manda SIGTERM só para a ferramenta. Devolve o exit."""
+        self.save_records()
+        process = subprocess.Popen([sys.executable, str(SCRIPT), *self.good_guard], cwd=self.root, text=True,
+                                   env=dict(os.environ, **self.env, TMPDIR=str(self.temp), **env),
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            end = time.monotonic() + 30
+            while not ready.exists() and process.poll() is None and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "preparo do teste: a prova não chegou ao ponto da interrupção")
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+        return process.returncode
+
+    def assert_nothing_left(self):
+        self.assert_no_worktree_left()
+        self.assertEqual([f.name for f in self.temp.iterdir()], [], "a pasta temporária da prova deveria ser removida")
+
     def test_interrupted_proof_leaves_nothing_behind(self):
         """SPEC-0131:IT-01 — SIGTERM com o comando rodando no --red: sem worktree temporária e sem nada escrito."""
-        ready, release, temp = self.tmp / "rodando", self.tmp / "solte", self.tmp / "temporarios"
-        temp.mkdir()
-        self.finding(A)
-        # Avisa que começou e só sai quando o teste soltar, apagar a pasta ou passar 60 s: não pode sobrar processo.
-        self.configure("policy: warn", lint=self.script("espera.py", f"ready = Path({str(ready)!r})\nready.touch()\n"
-                       f"end = time.monotonic() + 60\nrelease = Path({str(release)!r})\n"
-                       "while ready.exists() and not release.exists() and time.monotonic() < end:\n"
-                       "    time.sleep(0.05)\nsys.exit(1)\n"))
-        self.save_records()
+        ready = self.tmp / "rodando"
+        self.configure("policy: warn", lint=self.script("espera.py", f"here = Path({str(ready)!r})\nhere.touch()\n"
+                                                        + self.LOOP + "    time.sleep(0.05)\nsys.exit(1)\n"))
         with self.nothing_written("guard interrompido"):
-            process = subprocess.Popen(
-                [sys.executable, str(SCRIPT), "guard", A, "ACH-01", "--with", "lint:preco-nao-negativo", "--run", "lint",
-                 "--red", _BASE["rule"], "--rule", RULE_FILE],
-                cwd=self.root, env=dict(os.environ, **self.env, TMPDIR=str(temp)), text=True,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            try:
-                end = time.monotonic() + 30
-                while not ready.exists() and process.poll() is None and time.monotonic() < end:
-                    time.sleep(0.02)
-                self.assertTrue(ready.exists(), "preparo do teste: o comando da prova não começou")
-                process.send_signal(signal.SIGTERM)
-                out = "".join(process.communicate(timeout=30))
-            finally:
-                release.touch()
-                if process.poll() is None:
-                    process.kill()
-                    process.communicate()
-        self.assertNotEqual(process.returncode, 0, f"guard interrompido não pode sair com sucesso\n{out}")
-        self.assert_no_worktree_left()
-        self.assertEqual([f.name for f in temp.iterdir()], [], "a pasta temporária da prova deveria ser removida")
+            self.assertNotEqual(self.interrupt(ready), 0, "guard interrompido não pode sair com sucesso")
+        self.assert_nothing_left()
+
+    def test_interrupted_cleanup_still_finishes(self):
+        """SPEC-0131:IT-01 — SIGTERM enquanto o git remove a worktree temporária: a limpeza termina assim mesmo."""
+        ready, folder = self.tmp / "limpando", self.tmp / "bin"
+        folder.mkdir()
+        fake = folder / "git"  # só atrasa a primeira limpeza; o resto vai direto para o git de verdade
+        fake.write_text(f"#!/bin/sh\ncase \"$*\" in *'worktree remove'*|*'worktree prune'*)\n"
+                        f"  if [ ! -e {shlex.quote(str(ready))} ]; then touch {shlex.quote(str(ready))}; sleep 1; fi;;\nesac\n"
+                        f"exec {shlex.quote(shutil.which('git'))} \"$@\"\n", encoding="utf-8")
+        fake.chmod(0o755)
+        self.interrupt(ready, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}")
+        self.assert_nothing_left()
+
+    def test_interruption_stops_the_whole_command(self):
+        """SPEC-0131:IT-01 — os filhos do comando também param: primeiro o pedido (SIGTERM), depois do prazo, à força."""
+        ready, asked, beats = self.tmp / "rodando", self.tmp / "pediu", [self.tmp / "educado", self.tmp / "teimoso"]
+        child = self.script("filho.py", "import signal\nhere, stubborn = Path(sys.argv[1]), sys.argv[2] == '1'\n"
+                            f"def leave(*_):\n    Path({str(asked)!r}).touch()\n    sys.exit(0)\n"
+                            "signal.signal(signal.SIGTERM, signal.SIG_IGN if stubborn else leave)\n"
+                            "here.touch()\n" + self.LOOP
+                            + "    with here.open('a') as f:\n        f.write('.')\n    time.sleep(0.05)\n")
+        self.configure("policy: warn", lint=self.script(
+            "pai.py", f"import subprocess\nbeats = {[str(b) for b in beats]!r}\nchild = {shlex.split(child)!r}\n"
+            "children = [subprocess.Popen([*child, b, str(n)]) for n, b in enumerate(beats)]\n"
+            "while not all(Path(b).exists() for b in beats):\n    time.sleep(0.02)\n"
+            f"Path({str(ready)!r}).touch()\nfor c in children:\n    c.wait()\nsys.exit(1)\n"))
+        self.assertNotEqual(self.interrupt(ready), 0, "guard interrompido não pode sair com sucesso")
+        sizes = [b.stat().st_size for b in beats]
+        time.sleep(0.3)
+        alive = [b.name for b, size in zip(beats, sizes) if b.stat().st_size != size]
+        self.assertEqual(alive, [], "processos do comando continuaram rodando depois da interrupção")
+        self.assertTrue(asked.exists(), "o comando deveria receber SIGTERM antes de ser encerrado à força")
+        self.assert_nothing_left()
 
 
 if __name__ == "__main__":
