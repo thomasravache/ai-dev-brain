@@ -170,6 +170,18 @@ Nenhuma
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
+**Lista de origem do catálogo (UT-11).** A seção 2 cita "os 14 ataques da lista do thomas" (imagem enviada no chat em 2026-12-23) sem listá-los. São estes, com o nome fixo que cada caso tem em `references/security.md`:
+
+| Gatilho | Casos da lista | Casos a mais, pedidos pela seção 2 |
+|---|---|---|
+| `acesso` | `rota-admin-aberta`, `trocar-id`, `premium-sem-pagar`, `admin-no-cadastro`, `forca-bruta-codigo` | `sessao-apos-logout`, `cookie-de-sessao-exposto` |
+| `dinheiro` | `preco-do-navegador`, `quantidade-negativa`, `pagamento-falso`, `cupom-repetido` | — |
+| `dados-usuario` | `banco-aberto`, `script-no-texto` | — |
+| `integracao` | `chave-no-navegador`, `segredo-no-repositorio` | — |
+| `ia` | `instrucao-injetada` | — |
+| `recurso-caro` | — | `abuso-de-recurso` |
+| `upload` | — | ao menos um, à escolha |
+
 **Fase 1: comportamento**
 - [ ] Red: UT-01 a UT-11 e IT-01 em `skills/gluon-spec/tests/test_abuse_cases.py`, com a tag `SPEC-0132:<ID>`, falhando pelo motivo certo
 - [ ] Green: `security` no frontmatter e no `sdd-config`, tabela nos modelos, `validate` e `references/security.md`
