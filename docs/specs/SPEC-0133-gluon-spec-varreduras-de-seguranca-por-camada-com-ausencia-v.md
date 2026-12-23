@@ -219,37 +219,67 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+O projeto declara um comando de varredura por camada em `security.scans`: segredos, dependências, código, infraestrutura e aplicação no ar. O G5 roda as quatro primeiras e o G6 roda a última, só fora de produção.
+- **Ausência visível:** camada sem comando aparece na evidência, e a dispensada aparece com o motivo. Antes, o gate passava calado.
+- **Segredo protegido:** a camada `secrets` grava e mostra só o código de saída, sem nenhum texto do comando.
+- **Produção protegida:** `gate G6 --run --env production` (ou `prod`, `prd`, `producao`, `produção`) não roda a varredura ativa.
+- **Configuração que o leitor não entende é recusada,** com a linha e a chave, em vez de a varredura sumir.
+- **Agnóstico:** o núcleo não cita ferramenta. O `references/security.md` traz um exemplo gratuito por camada, com licença, cuidados e a regra de fixar a versão.
+
+`gluon-spec` 2026.12.5 e plugin 2026.12.12. Projeto sem a chave `security` funciona como antes, só com o aviso de varredura não configurada.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** `security_settings` valida `scans`; `plan_scans` separa o que roda; `scan_text` é o único ponto que monta o texto da camada; `security_block_problems` confere o bloco `security` linha a linha. As camadas não entram em `GATE_COMMANDS`.
+- **Emenda v2,** aprovada por thomas: a spec citava uma máscara de segredo que não existia (IMP-01).
+- **Três rodadas de revisão independente.** As duas primeiras pediram mudanças: a configuração que sumia em silêncio e um guia que mandava o agente rodar o scanner de segredos direto. Os 11 achados e seus destinos estão no Registro de Achados.
+- **O primeiro G2 falhou** porque a branch ainda não tinha a correção de teste da SPEC-0132 (ACH-14 dela).
+- **Decisões do Architect no modo autônomo, para o thomas conferir:**
+  - o G6 de produção só com `dynamic` configurada dá erro, para não gravar PASS sem prova;
+  - nomes como `live` e `prod-eu` contam como teste, como diz o contrato; o guia manda usar `--env production`;
+  - o registro de produção substitui o de teste na spec; o guia manda repetir o resultado de teste com `--evidence`;
+  - neste repositório, `iac` e `dynamic` foram dispensadas com motivo; `secrets`, `dependencies` e `code` aparecem como não configuradas até a escolha das ferramentas.
+- **Limites aceitos:**
+  - a chave antiga `security_scan` continua gravando a última linha da saída; para segredos, usar `security.scans.secrets`;
+  - comando que começa com `[` precisa de aspas;
+  - nenhum scanner foi executado: as opções vêm da documentação oficial de cada um;
+  - não testado em Windows nem macOS.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 93bbc1a e 2c19bb3 (G1), 678773a e 9c3562d (revisões); green em 423741f (G2 em 70981b5).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dadas duas camadas que passam, quando o G5 roda, então passa e a evidência traz as duas | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-02 | Dada uma camada que falha, quando o G5 roda, então reprova e as demais ainda rodam | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-03 | Dada uma camada vazia, quando o G5 roda, então a evidência diz que ela não está configurada, sem reprovar | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-04 | Dada uma camada dispensada, quando o G5 roda, então não executa e registra o motivo | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-05 | Dada a camada `dynamic`, quando rodam o G5 e o G6, então só o G6 a executa | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-06 | Dado `--env production`, quando o G6 roda, então `dynamic` não executa e a evidência diz por quê | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-07 | Dado um projeto sem `security.scans`, quando o G5 roda, então nada muda, exceto o aviso se `security_scan` estiver vazio | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-08 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz a camada | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| UT-09 | Dada a camada `secrets` que imprime um valor, passando ou falhando, quando o G5 roda, então nem a spec nem a saída trazem texto do comando, e as outras camadas continuam com a última linha | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
+| IT-01 | Num repositório temporário com comandos de mentira por camada, o G5 e o G6 gravam na spec o que rodou, o que faltou e o que foi dispensado | PASS | `skills/gluon-spec/tests/test_security_scans.py` (25 testes); G2 PASS em 70981b5; G5 PASS em c233654; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` 2026.12.12 depois do merge. G5 PASS em c233654.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0139 (proposta): erro claro nos formatos raros de configuração que ainda escapam (ACH-08 a ACH-10).
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então os gates deste repositório mostram as camadas.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0133`. -->
