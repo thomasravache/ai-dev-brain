@@ -18,6 +18,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -71,6 +72,17 @@ CONTRACT_EDITS = {
 # "Aprovado por" que não é a aprovação de uma pessoa.
 NOT_APPROVED = ("", "  ", "—", "pendente", "Pendente", "decidido pelo Architect", "DECIDIDO PELO ARCHITECT",
                 "decidido pelo Architect no modo autônomo, para a ana conferir")
+
+# "Aprovado por" que cita alguém de `approvers` (ana e bruno) sem ser a aprovação dessa pessoa: só vale o formato positivo.
+NOT_BY_AN_APPROVER = ("recusada pela ana, 2026-03-10", "ana reprovou", "ana não aprovou", "ana, 2026-03-10 (recusou)", "perguntar à ana",
+                      "a conferir com a ana", "falta a ana", "decisão do Architect, para a ana conferir", "Ana Paula Lima, 2026-03-10",
+                      "ana, rejeitada", "ana, 2026-03-10 (cancelada)", "ana (aguardando)", "an\u200ba, 2026-03-10",
+                      "ana\u200b, 2026-03-10", "ana, 2026-03-10\u200b")
+# Sem `approvers`, qualquer nome vale, mas é preciso haver um.
+NOT_A_PERSON = ("não aprovado", "não", "nenhum", "TBD", "a definir", "Architect", "decidido pelo arquiteto", "agente", "2026-03-10",
+                "ana\u200b, 2026-03-10")
+APPROVED_CELLS = ("ana", "ana, 2026-03-10", "2026-03-10, bruno", "ana (2026-03-10, no chat)", "ana — 2026-03-10", "ana 2026-03-10",
+                  "ana, 2026-03-10 (piloto automático com o recomendado)")
 
 BAD_APPROVERS = {
     "sem o sinal de igual": "approvers: [ana]\n",
@@ -313,6 +325,52 @@ class BriefTest(ApprovalTest):
         self.brief()
         self.assertEqual(files(self.p.root), before)
 
+    def test_a_spec_that_approve_would_refuse_is_not_shown_as_ready(self):
+        """SPEC-0128:UT-01 — com G0 PASS na tabela, mas recusada pelo `approve`: sem resumo, e o motivo aparece."""
+        cases = {
+            "impedimento aberto": (lambda: self.impede("SPEC-0001"), "IMP-01"),
+            "touches vazio": (lambda: self.p.set("SPEC-0001", touches="[]"), "touches"),
+        }
+        for label, (prepare, reason) in cases.items():
+            for ids in ((), ("SPEC-0001",)):
+                with self.subTest(label, ids=ids):
+                    self.p = self.project()
+                    self.wait("SPEC-0001", "SPEC-0002")
+                    write_visible(self.p, "SPEC-0001", "Resumo do carrinho.", "contrato do carrinho")
+                    prepare()
+                    self.assertEqual(self.approve("SPEC-0001").returncode, 2, "preparo do teste")
+                    text = self.brief(*ids)
+                    self.assertNotIn("contrato do carrinho", text)
+                    lines = [line for line in text.splitlines() if "SPEC-0001" in line]
+                    self.assertTrue(lines, f"a pessoa fica sabendo que ela não está pronta\n{text}")
+                    self.assertIn(reason, "\n".join(lines), "e por quê")
+                    self.assertEqual("SPEC-0002" in text, not ids, "as outras continuam no resumo")
+
+    def test_a_damaged_spec_is_not_shown_as_ready(self):
+        """SPEC-0128:UT-01 — (guarda) conflito de merge ou campo da aprovação repetido: sem resumo, com o motivo."""
+        for label, old, new, reason in (
+                ("conflito", "**Design:**", "<<<<<<< HEAD\n=======\n>>>>>>> outra\n**Design:**", "(?i)conflito"),
+                ("campo repetido", "status: proposed\n", "status: approved\nstatus: proposed\n", "(?i)repetid")):
+            with self.subTest(label):
+                self.p = self.project()
+                self.wait("SPEC-0001")
+                write_visible(self.p, "SPEC-0001", "Resumo do carrinho.", "contrato do carrinho")
+                self.p.edit("SPEC-0001", old, new)
+                self.assertNotIn("contrato do carrinho", self.brief())
+                text = self.brief("SPEC-0001")
+                self.assertNotIn("contrato do carrinho", text)
+                self.assertRegex(text, reason)
+
+    def test_the_summary_says_when_lines_were_left_out(self):
+        """SPEC-0128:UT-01 — (guarda) contrato com mais de 5 linhas: o resumo avisa que há mais; com menos, não avisa."""
+        self.wait("SPEC-0001", "SPEC-0002")
+        write_visible(self.p, "SPEC-0001", "Muda.", "\n".join(f"rota {chr(97 + number)}" for number in range(12)))
+        write_visible(self.p, "SPEC-0002", "Muda.", "rota única")
+        blocks = self.blocks(self.brief(), "SPEC-0001", "SPEC-0002")
+        notice = r"(?i)\d+ de \d+|\d+ linhas|mais \d+"
+        self.assertRegex("\n".join(blocks["SPEC-0001"]), notice)
+        self.assertNotRegex("\n".join(blocks["SPEC-0002"]), notice)
+
     def test_the_text_of_a_spec_never_looks_like_the_summary(self):
         """SPEC-0128:UT-01 — título, visão e contrato não imitam o bloco de outra spec nem outro campo, nem saem com controle."""
         self.wait("SPEC-0001")
@@ -467,6 +525,8 @@ class ApproveTest(ApprovalTest):
             "conflito de merge no contrato": on(self.conflict, "| Erro de validação | entrada inválida | ex: 400 + código CARD_INVALID; "
                                                 "mensagem no formulário | UT-02 |\n", ""),
             "status repetido": on(self.p_edit, "status: proposed\n", "status: proposed\nstatus: proposed\n"),
+            "G0 PASS e impedimento aberto": on(self.impede),
+            "tier que não existe": on(self.p_edit, "tier: full\n", "tier: grande\n"),
             "aprovada à mão, sem emenda": (nothing, "SPEC-0003"),
             "aprovada, sem emenda": approved_with(),
             "em andamento, sem emenda": approved_with(status="in-progress"),
@@ -506,12 +566,13 @@ class ApproveTest(ApprovalTest):
         cases = [("by", by) for by in (None, "", "  ", "ana\nstatus: x", "ana\u2028x", "ana\x1b[31m")]
         cases += [("via", via) for via in (None, "", "  ", "sim", "PR #12", "http://exemplo.test/1", "ftp://exemplo.test/1",
                                            "exemplo.test/pull/1", "https://", "https:// exemplo.test/1", "javascript:alert(1)",
-                                           f"veja {LINK}", f"{LINK}\nstatus: x", f"{LINK}\u2028x", f"{LINK}\x1b[31m", "chat\nchat")]
+                                           f"veja {LINK}", f"{LINK}\nstatus: x", f"{LINK}\u2028x", f"{LINK}\x1b[31m", "chat\nchat",
+                                           "https://github.com@exemplo.test/1", "https://ana:segredo@exemplo.test/1")]
         for name, value in cases:
             with self.subTest(option=name, value=value):
                 self.assert_refused(self.approve("SPEC-0001", "SPEC-0002", **{name: value}), before)
         self.assert_refused(self.approve(), before, msg="sem dizer quais specs")
-        self.approved("SPEC-0001", "SPEC-0002")
+        self.approved("SPEC-0001", "SPEC-0002", via="https://exemplo.test/@ana/loja/1#nota")  # o @ do caminho não é usuário
 
     def test_only_a_declared_approver(self):
         """SPEC-0128:UT-03 — com `approvers`, só o nome declarado aprova; sem a chave, vale qualquer nome."""
@@ -556,6 +617,48 @@ class ApproveTest(ApprovalTest):
                 else:
                     self.assertTrue(out.stderr.strip(), "a pessoa fica sabendo o que falhou")
                     self.assertEqual(files(self.p.root), before, seen(out))
+
+
+    def test_a_failure_in_the_middle_of_the_batch_undoes_it(self):
+        """SPEC-0128:UT-03 — (guarda) o disco enche na segunda ou na terceira spec: as já gravadas voltam ao que eram."""
+        ids = ("SPEC-0001", "SPEC-0002", "SPEC-0003")
+        write = Path.write_text
+        for fails_at in (1, 2, 3):
+            with self.subTest(fails_at=fails_at):
+                self.p = self.project()
+                self.wait(*ids)
+                before, written = files(self.p.root), []
+
+                def full_disk(path, data, *args, written=written, fails_at=fails_at, **options):
+                    written.append(path)
+                    if len(written) == fails_at:
+                        write(path, data[:len(data) // 2], *args, **options)
+                        raise OSError(28, "No space left on device")
+                    return write(path, data, *args, **options)
+
+                with mock.patch.object(Path, "write_text", full_disk):
+                    out = self.approve(*ids)
+                if out.returncode == 0:  # gravou de outro jeito, que não passa por aqui
+                    self.assertEqual([front(self.p, sid)["status"] for sid in ids], ["approved"] * 3, seen(out))
+                else:
+                    self.assertTrue(out.stderr.strip(), "a pessoa fica sabendo o que falhou")
+                    self.assertEqual(files(self.p.root), before, seen(out))
+
+    def test_set_never_writes_the_fingerprint(self):
+        """SPEC-0128:UT-03 — `set` com `approved_contract`, sozinho ou com outros campos e specs: exit 2, nada muda."""
+        self.wait("SPEC-0001")
+        self.approved("SPEC-0001")
+        good = front(self.p, "SPEC-0001")["approved_contract"]
+        self.p.edit("SPEC-0001", *CONTRACT_EDITS["full"]["o bloco do contrato"])
+        before = files(self.p.root)
+        for args in (("SPEC-0001", "approved_contract="), ("SPEC-0001", f"approved_contract={good}"),
+                     ("SPEC-0002", f"approved_contract={good}"), ("SPEC-0001", "size=M", "approved_contract=x"),
+                     ("SPEC-0002", "SPEC-0001", "approved_contract=x", "size=M")):
+            with self.subTest(args=args):
+                out = self.cli(self.p, "set", *args)
+                self.assert_refused(out, before)
+                self.assertIn("approved_contract", out.stderr)
+        self.assert_reproved("SPEC-0001", "o achado continua lá")
 
 
 # ---------------------------------------------------------------- UT-04 a UT-06: a impressão digital
@@ -641,6 +744,77 @@ class FingerprintTest(ApprovalTest):
             self.p.edit(EPIC, "- [ ] critério", "- [x] critério")
             self.assert_valid()
 
+    def approved_with(self, extra: str, anchor="**Design:**"):
+        """A SPEC-0001 aprovada com `extra` no contrato, antes de `anchor`."""
+        self.p = self.project()
+        self.wait(FULL)
+        self.p.edit(FULL, anchor, f"{extra}\n{anchor}")
+        self.approved(FULL)
+        self.assert_valid("preparo do teste")
+
+    def test_what_a_reader_sees_in_the_contract_counts(self):
+        """SPEC-0128:UT-04 — texto em cerca com til e depois de um comentário fechado como no HTML: mudar reprova."""
+        plan = "## 7. Artefato B — Plano de Testes (TDD)\n"  # no fim da seção 6, depois das tabelas
+        for label, extra, anchor in (
+                ("cerca com til", "~~~text\nlimite: 10\n~~~\n", plan),
+                ("título dentro da cerca com til", "~~~text\n## GET /carrinho\nlimite: 10\n~~~\n", plan),
+                ("comentário dentro da cerca com til", "~~~html\n<!-- limite: 10 -->\n~~~\n", plan),
+                ("depois de <!-->", "<!-->\nlimite: 10\n<!-- fim -->\n", "**Design:**"),
+                ("depois de <!--->", "<!--->\nlimite: 10\n<!-- fim -->\n", "**Design:**"),
+                ("depois de --!>", "<!-- nota --!>\nlimite: 10\n<!-- fim -->\n", "**Design:**"),
+                ("colchetes no meio da linha", "O campo [ ] começa vazio, limite: 10.\n", "**Design:**")):
+            with self.subTest(label):
+                self.approved_with(extra, anchor)
+                self.p.edit(FULL, "limite: 10", "limite: 20")
+                self.assert_reproved(FULL, label)
+        with self.subTest("colchetes marcados no meio da linha"):
+            self.p.edit(FULL, "limite: 20", "limite: 10")
+            self.assert_valid("preparo do teste")
+            self.p.edit(FULL, "O campo [ ] começa", "O campo [x] começa")
+            self.assert_reproved(FULL)
+
+    def test_a_box_can_be_ticked_in_any_list(self):
+        """SPEC-0128:UT-04 — caixa marcada em qualquer tipo de lista, com recuo ou em citação, não muda o contrato."""
+        for item in ("- ", "* ", "+ ", "1. ", "2) ", "  - ", "> - ", "> 1. ", "> > * "):
+            for mark in "xX":
+                with self.subTest(item=item, mark=mark):
+                    self.approved_with(f"\n{item}[ ] somar o frete\n")
+                    self.p.edit(FULL, f"{item}[ ] somar", f"{item}[{mark}] somar")
+                    self.assert_valid()
+                    self.p.edit(FULL, "somar o frete", "somar o imposto")
+                    self.assert_reproved(FULL, "o texto do item continua contando")
+
+    def test_the_titles_of_the_contract_count_without_the_number(self):
+        """SPEC-0128:UT-04 — mudar o texto do título de uma seção do contrato reprova; só renumerar, não."""
+        titles = {"full": ("6. Artefato A — Contrato", "7. Artefato B — Plano de Testes (TDD)"),
+                  "lite": ("3. Mudança Proposta", "4. Plano de Testes (TDD)"),
+                  "epic": ("2. Escopo", "7. Critérios de Aceite do Épico")}
+        for tier, sid in self.all_tiers():
+            path = self.p.path(sid)
+            text = path.read_text(encoding="utf-8")
+            for title in titles[tier]:
+                with self.subTest("texto", title=title):
+                    self.p.edit(sid, f"## {title}\n", f"## {title}, só para o piloto\n")
+                    self.assert_reproved(sid, title)
+                path.write_text(text, encoding="utf-8")
+                for number in ("12. ", ""):
+                    with self.subTest("número", title=title, number=number):
+                        self.p.edit(sid, f"## {title}\n", f"## {number}{title.split(' ', 1)[1]}\n")
+                        self.assert_valid(title)
+                    path.write_text(text, encoding="utf-8")
+
+    def test_the_contract_is_each_section_in_its_place(self):
+        """SPEC-0128:UT-04 — (guarda) segunda seção com o mesmo nome, ou texto que passa de uma seção à outra, reprovam."""
+        plan, rollout = "## 7. Artefato B — Plano de Testes (TDD)\n", "## 8. Plano de Rollout\n"
+        for label, old, new in (
+                ("segunda seção do contrato", rollout, f"## 7b. Contrato\nmais uma rota\n\n{rollout}"),
+                ("segundo plano de testes", rollout, f"## 7b. Plano de Testes\n- **UT-01** — outro\n\n{rollout}"),
+                ("texto que muda de seção", f"o frete é grátis\n{plan}", f"{plan}o frete é grátis\n")):
+            with self.subTest(label):
+                self.approved_with("o frete é grátis", plan)
+                self.p.edit(FULL, old, new)
+                self.assert_reproved(FULL, label)
+
     def test_an_approved_amendment_allows_the_change(self):
         """SPEC-0128:UT-05 — a mudança passa só com linha nova em Emendas aprovada por uma pessoa, em full, lite e épico."""
         for tier, sid in self.all_tiers():
@@ -681,6 +855,64 @@ class FingerprintTest(ApprovalTest):
                     self.assert_valid(by)
                 else:
                     self.assert_reproved(FULL, by)
+
+    def assert_amendments(self, block: str, cells, valid: bool):
+        """Cada célula "Aprovado por" vale, ou não, do mesmo jeito em `validate`, `mandate next` e `approve`."""
+        self.config(self.p, block)
+        self.wait(FULL)
+        self.approved(FULL)
+        self.p.edit(FULL, *CONTRACT_EDITS["full"]["o bloco do contrato"])
+        self.started(scope=(FULL, "SPEC-0002"))
+        path = self.p.path(FULL)
+        changed = path.read_text(encoding="utf-8")
+        for by in cells:
+            with self.subTest(block=block, by=by):
+                path.write_text(changed, encoding="utf-8")
+                self.amend(FULL, by)
+                before = files(self.p.root)
+                if valid:
+                    self.assert_valid(by)
+                    self.assert_works_on(FULL, msg=by)
+                    self.approved(FULL)
+                    continue
+                self.assert_reproved(FULL, by)
+                self.assertRegex(self.why(self.assert_works_on("SPEC-0002", msg=by), FULL), r"(?i)contrato|emenda")
+                out = self.approve(FULL)
+                self.assert_refused(out, before, msg=by)
+                self.assertRegex(out.stderr, r"Aprovado por|Emendas", "a recusa diz onde está o problema")
+
+    def test_only_the_approval_of_an_approver_counts(self):
+        """SPEC-0128:UT-05 — com `approvers`, recusa, pendência, outra pessoa e caractere invisível não são aprovação."""
+        self.assert_amendments(APPROVERS, NOT_BY_AN_APPROVER, valid=False)
+
+    def test_only_the_approval_of_a_person_counts(self):
+        """SPEC-0128:UT-05 — sem `approvers`, recusa, pendência, agente e data sem nome também não são aprovação."""
+        self.assert_amendments("", NOT_A_PERSON, valid=False)
+
+    def test_the_usual_ways_to_write_an_approval_count(self):
+        """SPEC-0128:UT-05 — (guarda) nome só, com a data antes ou depois, e com nota: valem com e sem `approvers`."""
+        for block in (APPROVERS, ""):
+            self.p = self.project()
+            self.assert_amendments(block, APPROVED_CELLS, valid=True)
+
+    def test_a_row_that_is_not_in_the_table_does_not_count(self):
+        """SPEC-0128:UT-05 — (guarda) linha com colunas a mais ou a menos, ou em bloco de código, não é emenda aprovada."""
+        self.wait(FULL)
+        self.approved(FULL)
+        self.p.edit(FULL, *CONTRACT_EDITS["full"]["o bloco do contrato"])
+        path = self.p.path(FULL)
+        changed = path.read_text(encoding="utf-8").rstrip()
+        table = "\n".join(line for line in changed.split("## 15. Emendas", 1)[1].splitlines() if line.startswith("|"))
+        row = "| 2 | 2026-03-10 | muda | motivo | nenhuma | ana, 2026-03-10 |"
+        for label, end in (("coluna a mais no fim", f"{row} pendente |"), ("coluna a mais no meio", row.replace("| muda |", "| muda | tudo |")),
+                           ("coluna a menos", "| 2 | 2026-03-10 | muda | motivo | ana, 2026-03-10 |"),
+                           ("em bloco de código", f"\n```text\n{table}\n{row}\n```"),
+                           ("em bloco de código com til", f"\n~~~text\n{table}\n{row}\n~~~")):
+            with self.subTest(label):
+                path.write_text(f"{changed}\n{end}\n", encoding="utf-8")
+                self.assert_reproved(FULL, label)
+        path.write_text(f"{changed}\n{row}\n", encoding="utf-8")
+        self.assert_valid("a mesma linha, na tabela, vale")
 
     def test_an_amendment_is_used_once(self):
         """SPEC-0128:UT-05 — registrada a emenda pelo `approve`, a mudança seguinte volta a reprovar até a próxima emenda."""
@@ -748,6 +980,31 @@ class FingerprintTest(ApprovalTest):
                 path.write_text(good.replace(line, broken, 1), encoding="utf-8")
                 self.assert_reproved(FULL, label)
                 self.why(self.assert_works_on("SPEC-0002", msg=label), FULL)
+
+
+    def test_a_tier_that_does_not_exist_is_a_reason(self):
+        """SPEC-0128:UT-06 — `tier` inválido em spec com `approved_contract`: vira motivo, e as outras do mandato seguem."""
+        for status in ("approved", "in-progress", "proposed"):
+            for tier in ("grande", "", "[full]"):
+                with self.subTest(status=status, tier=tier):
+                    self.p = self.project()
+                    self.wait(FULL)
+                    self.approved(FULL)
+                    self.p.set(FULL, status=status)
+                    self.started(scope=(FULL, "SPEC-0002"))
+                    self.p.edit(FULL, "tier: full\n", f"tier: {tier}\n")
+                    errors = self.errors()
+                    self.assertTrue([line for line in errors if FULL in line and "tier" in line], errors)
+                    self.assert_refused(self.approve(FULL), files(self.p.root))
+                    self.why(self.assert_works_on("SPEC-0002"), FULL)
+                    for args in (("brief",), ("brief", FULL), ("status",), ("status", FULL)):
+                        self.cli(self.p, *args)
+                    self.p.set("SPEC-0002", status="implemented")
+                    data = self.next()
+                    if status == "proposed":  # corrigir o próprio rascunho é trabalho do agente
+                        self.assert_writes(FULL, data)
+                    else:
+                        self.why(self.assert_no_work(data), FULL)
 
 
 # ---------------------------------------------------------------- UT-07, UT-09 e UT-10: o mandato
@@ -849,6 +1106,52 @@ class QueueTest(ApprovalTest):
                 prepare()
                 self.started()
                 self.assertRegex(self.why(self.assert_no_work(self.next()), "SPEC-0001"), reason)
+
+    def test_a_draft_that_fails_g0_three_times_waits(self):
+        """SPEC-0128:UT-07 — rascunho com 3 reprovações seguidas no G0 é pulado, até a pessoa resolver a `falha`."""
+        self.draft("SPEC-0001", "SPEC-0002")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        self.fail_gate("SPEC-0001", "G0", 2)
+        self.assert_writes("SPEC-0001", self.next(), "duas falhas ainda não param")
+        self.fail_gate("SPEC-0001", "G0", 1)
+        reason = r"(?s)(?=.*\bG0\b)(?=.*3)"
+        data = self.assert_writes("SPEC-0002", self.next(), "o outro rascunho segue")
+        self.assertRegex(self.why(data, "SPEC-0001"), reason)
+        self.p.set("SPEC-0002", status="implemented")
+        self.assertRegex(self.why(self.assert_no_work(self.next()), "SPEC-0001"), reason)
+        self.assert_no_work(self.checked(), msg="nem com a opção")
+        self.impede("SPEC-0001", "falha")
+        self.assertIn("IMP-01", self.why(self.assert_no_work(self.next()), "SPEC-0001"))
+        self.resolve("SPEC-0001")
+        self.assert_writes("SPEC-0001", self.next(), "a pessoa liberou nova tentativa")
+
+    def test_the_drafts_follow_the_plan(self):
+        """SPEC-0128:UT-07 — (guarda) entre rascunhos, a dependência vem antes; sem ela, o de menor ID, e não a ordem do escopo."""
+        self.draft("SPEC-0001", "SPEC-0002")
+        for sid in ("SPEC-0003", "SPEC-0005", "SPEC-0006"):  # sem elas, os dois rascunhos cabem na mesma onda
+            self.p.set(sid, status="implemented")
+        self.started(scope=("SPEC-0002", "SPEC-0001"))
+        self.assert_writes("SPEC-0001", self.next())
+        self.p.set("SPEC-0001", depends_on="[SPEC-0002]")
+        self.assert_writes("SPEC-0002", self.next())
+
+    def test_a_spec_that_approve_would_refuse_is_not_to_be_checked(self):
+        """SPEC-0128:UT-07 — com G0 PASS, mas recusada pelo `approve`, não gera `check_approvals`, e o motivo aparece."""
+        for label, prepare, reason in (("touches vazio", lambda: self.p.set("SPEC-0001", touches="[]"), "touches"),
+                                       ("impedimento aberto", lambda: self.impede("SPEC-0001"), "IMP-01")):
+            with self.subTest(label):
+                self.p = self.project()
+                self.wait("SPEC-0001")
+                prepare()
+                self.started()
+                data = self.next()
+                self.assertNotEqual(data.get("kind"), "check_approvals", data)
+                self.assertIn(reason, json.dumps(data, ensure_ascii=False))
+                self.wait("SPEC-0002")
+                self.command(self.p, "stop", "--by", "ana")
+                self.started(scope=("SPEC-0001", "SPEC-0002"))
+                data = self.assert_checks("SPEC-0002")
+                self.assertNotIn("SPEC-0001", data["step"], "só a que pode ser aprovada")
 
     def test_an_approval_in_the_middle_of_the_mandate_becomes_work(self):
         """SPEC-0128:UT-07 — spec do escopo que ganha o H1 vira trabalho, mesmo já conferida; a de fora continua de fora."""
@@ -967,23 +1270,76 @@ class QueueTest(ApprovalTest):
                 self.assert_no_work(self.checked(), "SPEC-0001", msg=label)
                 self.assert_no_work(self.next(), "SPEC-0001", msg=label)
 
-    def test_without_a_place_for_the_note_it_still_answers(self):
-        """SPEC-0128:UT-09 — sem git, ou sem poder gravar nele, quem conferiu recebe a resposta, e a árvore não muda."""
-        def without_git():
-            (self.p.root / ".git").rename(self.p.root.parent / "sem-git")
+    def without_a_place(self) -> dict:
+        """{por que a conferência não pode ser anotada: o preparo}, com a SPEC-0001 à espera e o mandato ativo."""
+        folder = self.p.root / ".git/sdd"
 
-        def occupied():
-            (self.p.root / ".git/sdd").write_text("não é uma pasta\n", encoding="utf-8")
+        def note_as_folder():
+            known = self.notes()
+            self.checked()
+            new = [path for path in self.notes(known) if "sdd" in path.parts]
+            self.assertTrue(new, "preparo do teste: há uma anotação")
+            for path in new:
+                path.unlink()
+                path.mkdir()
 
-        for label, prepare in (("sem git", without_git), ("sdd é um arquivo", occupied)):
-            with self.subTest(label):
-                self.p = self.project()
-                self.wait("SPEC-0001")
-                self.started()
-                prepare()
-                before = files(self.p.root)
-                self.assert_no_work(self.checked(), "SPEC-0001", msg=label)
-                self.assertEqual(files(self.p.root), before)
+        def old_note_read_only():
+            known = self.notes()
+            self.checked()
+            for path in self.notes(known):
+                self.deny(path, 0o444)
+            self.deny(folder, 0o555)
+            self.clock += 31 * MINUTE
+
+        cases = {"sem git": lambda: (self.p.root / ".git").rename(self.p.root.parent / "sem-git"),
+                 "sdd é um arquivo": lambda: folder.write_text("não é uma pasta\n", encoding="utf-8"),
+                 "sdd é um link quebrado": lambda: folder.symlink_to("nao-existe/sdd"),
+                 "pasta no lugar do arquivo": note_as_folder}
+        if not AS_ROOT:
+            cases.update({"pasta do git sem escrita": lambda: self.deny(self.p.root / ".git", 0o555),
+                          "anotação vencida que não pode ser trocada": old_note_read_only})
+        return cases
+
+    def test_without_a_place_for_the_note_it_never_asks_to_check(self):
+        """SPEC-0128:UT-09 — sem poder anotar, com ou sem a opção, responde como já conferido e diz por quê; nada muda na árvore."""
+        for label in self.without_a_place():
+            for draft in (False, True):
+                for option in (False, True):
+                    with self.subTest(label, draft=draft, option=option):
+                        self.p, self.clock = self.project(), NOW
+                        self.wait("SPEC-0001")
+                        if draft:
+                            self.draft("SPEC-0002")
+                        self.started(scope=("SPEC-0001", "SPEC-0002") if draft else ("SPEC-0001",))
+                        self.without_a_place()[label]()
+                        before = files(self.p.root)
+                        for _ in range(2):
+                            data = self.checked() if option else self.next()
+                            if draft:
+                                self.assert_writes("SPEC-0002", data, label)
+                            else:
+                                self.assert_no_work(data, "SPEC-0001", msg=label)
+                            told = f"{data.get('detail', '')} {data.get('step', '')}"
+                            self.assertIn("SPEC-0001", told, "diz quais specs esperam")
+                            self.assertRegex(told, r"(?i)anota|gravar|gravad", "diz que a conferência não ficou anotada")
+                        self.assertEqual(files(self.p.root), before)
+
+    def test_the_note_is_of_the_mandate_and_not_of_its_number(self):
+        """SPEC-0128:UT-09 — (guarda) apagado o último mandato, o seguinte tem o mesmo número, e a conferência não vale nele."""
+        self.waiting()
+        (self.p.root / test_mandate.MANDATE).unlink()
+        self.clock = NOW + MINUTE
+        self.assertEqual(self.started().name, "MAND-0001.md", "preparo do teste")
+        self.assert_checks("SPEC-0001")
+
+    def test_a_note_from_the_future_does_not_count(self):
+        """SPEC-0128:UT-09 — (guarda) o relógio voltou: a conferência com hora à frente de agora não vale."""
+        self.wait("SPEC-0001")
+        self.started()
+        self.clock = NOW + 2 * HOUR
+        self.assert_no_work(self.checked())
+        self.clock = NOW + 2 * HOUR - MINUTE
+        self.assert_checks("SPEC-0001")
 
     def test_an_agent_that_follows_the_answers_always_stops(self):
         """SPEC-0128:UT-09 — com a pessoa em silêncio, quem segue `next` confere, escreve o rascunho, confere e para."""
@@ -1112,6 +1468,15 @@ class ConfigTest(ApprovalTest):
                 for line in errors:
                     self.assertRegex(line, r"sdd-config.*approvers")
 
+    def test_malformed_approvers_fail_the_validate_of_one_spec(self):
+        """SPEC-0128:UT-03 — (guarda) `validate SPEC-X`, que o G0 usa, também acusa `approvers` malformado."""
+        for label, block in BAD_APPROVERS.items():
+            with self.subTest(label):
+                self.config(self.p, block)
+                out = self.cli(self.p, "validate", "SPEC-0001")
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertRegex(out.stdout, r"(?m)^ERROR.*sdd-config.*approvers")
+
     def test_the_template_shows_the_new_keys(self):
         """SPEC-0128:UT-09 — o modelo do sdd-config explica `pr-comment`, `approvers` e o tempo de 30 minutos."""
         template = (SKILL / "references/sdd-config.template.yml").read_text(encoding="utf-8")
@@ -1143,11 +1508,27 @@ class GuideTest(unittest.TestCase):
                          r"aprov|approv")
         self.assertRegex(text, r"approve SPEC-\S+.*--via", "o comando que registra a aprovação, com o link")
 
+    def test_the_github_guide_closes_the_gaps(self):
+        """SPEC-0128:UT-08 — IDs fora do título e do corpo do PR, comentário feito por app não vale, `approvers` desde o começo."""
+        text = (SKILL / "references/approvals/github.md").read_text(encoding="utf-8")
+        self.assert_says(text, "IDs fora do título e do corpo do PR", r"\b(title|título)\b", r"\b(body|corpo)\b", r"\bIDs?\b",
+                         r"\b(out|never|don't|not|fora|não|nunca)\b")
+        self.assert_says(text, "comentário feito por um app não vale", r"\b(apps?|bots?)\b", r"\b(comment|comentário)")
+        self.assert_says(text, "declarar `approvers` desde o começo", r"\bapprovers\b",
+                         r"from the (start|beginning)|from day one|before the first|up front|desde o (começo|início)")
+
     def test_the_skill_points_to_the_commands(self):
         """SPEC-0128:UT-08 — o SKILL.md apresenta `brief`, `approve`, o guia e a opção que encerra a espera."""
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         for words in (r"\bbrief\b", r"\bapprove SPEC-", r"references/approvals/", r"--approvals-checked"):
             self.assertRegex(skill, words)
+
+    def test_the_guide_belongs_to_the_approval_by_comment(self):
+        """SPEC-0128:UT-08 — no SKILL.md, `references/approvals/` é da política `pr-comment`, e não de `pr-approval`."""
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        sentences = [text for text in re.split(r"(?<=[.;])\s+", skill) if "references/approvals/" in text]
+        self.assertTrue(any("pr-comment" in text for text in sentences), sentences)
+        self.assertEqual([text for text in sentences if "pr-approval" in text], [])
 
 
 # ---------------------------------------------------------------- IT-01
@@ -1190,6 +1571,7 @@ class ApprovalCycleTest(ApprovalTest):
 
         self.assert_checks(sid, p=p)
         self.assert_no_work(self.checked(p), sid)
+        self.assertEqual([path for path in (p.e.repo / ".git").rglob("*") if "sdd" in path.name], [], "nem na pasta do git do time")
         self.assert_no_work(self.next(p), sid)
         clean()
         self.approved(sid, p=p, via=LINK)
