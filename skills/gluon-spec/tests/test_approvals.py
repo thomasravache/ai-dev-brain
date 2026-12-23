@@ -1,0 +1,1165 @@
+"""Aprovação em lote e à distância (SPEC-0128): `brief`, `approve`, a impressão digital do contrato e a espera no mandato.
+
+Run: python3 -m unittest discover -s skills/gluon-spec/tests -p test_approvals.py
+
+O projeto, o relógio (`self.clock`, no lugar de `spec_graph.now()`) e os ajudantes do mandato são os do test_mandate.py:
+seis specs aprovadas à mão, sem `approved_contract`, das quais a SPEC-0004 é um épico com as filhas 0005 e 0006. Aqui,
+`wait` devolve uma spec à espera do H1 (proposta, com G0 PASS) e `draft` a devolve a rascunho (proposta, sem G0).
+
+O que o contrato não fixa e os testes combinam:
+- o G0 de um épico, que não tem Registro de Gates, é o `validate` sem erros; com G0 PASS na tabela e erro no `validate`
+  (uma questão reaberta, por exemplo), a spec também não é aprovada;
+- spec repetida no mesmo lote é recusada, e aprovar uma emenda não muda o status da spec;
+- só as specs do escopo do mandato contam como espera, e `check_approvals` e `write_spec` têm as chaves de um `continue`.
+"""
+import datetime as dt
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+import test_mandate
+from test_mandate import (
+    AS_ROOT,
+    CONTINUE_KEYS,
+    DEFAULT_SOURCES,
+    HOUR,
+    NOW,
+    SECOND,
+    MandateTest,
+    PrivateProject,
+    files,
+    git,
+    meta,
+    ready,
+    seen,
+)
+from test_properties import Repo, process
+from test_security_scans import pass_until
+from test_spec_graph import SKILL, sg
+
+LINK = "https://github.com/acme/loja/pull/12#issuecomment-345"
+APPROVERS = "approvers: [ana=github:ana-souza, bruno=github:bruno-lima]\n"
+MINUTE = dt.timedelta(minutes=1)
+SHA256_RE = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+FULL, EPIC = "SPEC-0001", "SPEC-0004"
+LITE = "SPEC-0007"  # criada por `lite()`
+
+# Trocas que mudam o que a pessoa aprovou: {tier: {o que muda: (de, para)}}.
+CONTRACT_EDITS = {
+    "full": {
+        "o bloco do contrato": ("Especificação no formato idiomático", "Outra especificação, no formato idiomático"),
+        "o recuo no bloco do contrato": ("\nEspecificação no formato", "\n    Especificação no formato"),
+        "o Mapa de Comportamentos": ("| entrada inválida |", "| entrada vazia |"),
+        "um caso de abuso": ("ex: 404 para B, sem nenhum dado", "ex: 200 para B"),
+        "um teste do plano": ("Dado contexto inválido, quando ação", "Dado contexto inválido, quando nada"),
+        "um teste a mais no plano": ("- **UT-02** — ", "- **UT-03** — Dado outro contexto.\n- **UT-02** — "),
+    },
+    "lite": {
+        "a Mudança Proposta": ("O que muda e o que explicitamente NÃO muda.", "Muda tudo."),
+        "o Plano de Testes": ("- **UT-01** — teste de regressão", "- **UT-01** — teste qualquer"),
+    },
+    "epic": {
+        "o Escopo": ("- O que o épico entrega", "- O que o épico entrega, e mais um tanto"),
+        "um critério de aceite": ("- [ ] critério", "- [ ] outro critério"),
+    },
+}
+
+# "Aprovado por" que não é a aprovação de uma pessoa.
+NOT_APPROVED = ("", "  ", "—", "pendente", "Pendente", "decidido pelo Architect", "DECIDIDO PELO ARCHITECT",
+                "decidido pelo Architect no modo autônomo, para a ana conferir")
+
+BAD_APPROVERS = {
+    "sem o sinal de igual": "approvers: [ana]\n",
+    "uma boa e uma sem o login": "approvers: [ana=github:ana-souza, bruno]\n",
+    "sem nome": "approvers: [=github:ana-souza]\n",
+    "sem login": "approvers: [ana=github:]\n",
+    "sem plataforma": "approvers: [ana=ana-souza]\n",
+    "texto no lugar da lista": "approvers: sim\n",
+    "mapa no lugar da lista": "approvers:\n  ana: github:ana-souza\n",
+    "sem espaço depois dos dois-pontos": "approvers:[ana=github:ana-souza]\n",
+    "chave entre aspas": '"approvers": [ana=github:ana-souza]\n',
+    "com recuo": "  approvers: [ana=github:ana-souza]\n",
+    "repetida": "approvers: [ana=github:ana-souza]\napprovers: [bruno=github:bruno-lima]\n",
+}
+
+BAD_MINUTES = ("0", "-5", "1.5", "trinta", "30m", "[30]", "true")
+
+
+def setUpModule():
+    test_mandate.setUpModule()
+
+
+def tearDownModule():
+    test_mandate.tearDownModule()
+
+
+# ---------------------------------------------------------------- apoio
+
+def change(p: Repo, sid: str, function):
+    """Reescreve a spec com `function(texto)`, que precisa mudar alguma coisa."""
+    path = p.path(sid)
+    text = path.read_text(encoding="utf-8")
+    changed = function(text)
+    assert changed != text, f"preparo do teste: nada mudou em {sid}"
+    path.write_text(changed, encoding="utf-8")
+
+
+def front(p: Repo, sid: str) -> dict:
+    return meta(p.path(sid).read_text(encoding="utf-8"))
+
+
+def body(p: Repo, sid: str) -> str:
+    return sg.split_frontmatter(p.path(sid).read_text(encoding="utf-8"))[1]
+
+
+def put_g0(p: Repo, sid: str, status: str):
+    change(p, sid, lambda text: re.sub(r"(?m)^\| (G0 [^|]*)\|.*$", rf"| \1| {status} | preparado pelo teste | 2026-01-01 |", text))
+
+
+def write_visible(p: Repo, sid: str, overview: str, contract: str):
+    """Troca a Visão Geral e o bloco de código do contrato de uma spec full."""
+    change(p, sid, lambda text: text.replace(
+        "Descrição curta da funcionalidade e do seu impacto no sistema e no usuário.", overview, 1))
+    change(p, sid, lambda text: re.sub(r"(?s)(\n```text\n).*?(\n```\n)", lambda m: m.group(1) + contract + m.group(2), text, count=1))
+
+
+class ApprovalTest(MandateTest):
+    def cli(self, p, *args):
+        """Roda a CLI; comando ou opção que não existe e traceback reprovam o teste com essa explicação."""
+        try:
+            out = p.run(*args)
+        except Exception as error:  # noqa: BLE001 — a pessoa veria um traceback, seja qual for a exceção
+            self.fail(f"`{' '.join(args)}` terminou com traceback, e não com uma mensagem: {error!r}")
+        missing = re.search(r"invalid choice: '(?:brief|approve)'|unrecognized arguments: --approvals-checked", out.stderr)
+        self.assertIsNone(missing, f"ainda não existe em spec_graph.py: {missing and missing.group()}")
+        self.assertNotIn("Traceback", out.stderr, seen(out))
+        return out
+
+    def approve(self, *ids, p=None, by="ana", via="chat"):
+        """`approve` com as opções do teste; um `None` tira a opção."""
+        options = [f"--{name}={value}" for name, value in (("by", by), ("via", via)) if value is not None]
+        return self.cli(p or self.p, "approve", *ids, *options)
+
+    def approved(self, *ids, p=None, **options):
+        out = self.approve(*ids, p=p, **options)
+        self.assertEqual(out.returncode, 0, f"um `approve` válido sai com 0{seen(out)}")
+        return out
+
+    def wait(self, *ids, p=None):
+        """As specs voltam a esperar o H1: propostas, com G0 PASS."""
+        for sid in ids:
+            (p or self.p).set(sid, status="proposed", approved_by="", approved_at="")
+
+    def draft(self, *ids):
+        self.wait(*ids)
+        for sid in ids:
+            pass_until(self.p.path(sid), "G0")
+
+    def lite(self) -> str:
+        """Uma spec lite que espera o H1."""
+        sid = self.p.new("lite", "Total errado")
+        self.assertEqual(sid, LITE, "preparo do teste")
+        ready(self.p, sid)
+        self.wait(sid)
+        return sid
+
+    def amend(self, sid: str, by: str, p=None, version="2"):
+        """Mais uma linha em Emendas, que é a última seção dos três modelos."""
+        change(p or self.p, sid, lambda text: f"{text.rstrip()}\n| {version} | 2026-03-10 | muda | motivo | nenhuma | {by} |\n")
+
+    def errors(self, p=None) -> list:
+        return [line for line in self.cli(p or self.p, "validate").stdout.splitlines() if line.startswith("ERROR")]
+
+    def assert_reproved(self, sid: str, msg="", p=None):
+        """O `validate` do projeto reprova só esta spec e fala do contrato aprovado."""
+        errors = self.errors(p)
+        self.assertTrue(errors, f"{msg}: o `validate` acusa a mudança depois do H1")
+        for line in errors:
+            self.assertIn(sid, line, f"{msg}: o achado é só da spec que mudou\n{errors}")
+            self.assertRegex(line, r"(?i)contrato|emenda|approved_contract", msg)
+        self.assertEqual(self.cli(p or self.p, "validate").returncode, 1, msg)
+
+    def assert_valid(self, msg="", p=None):
+        self.assertEqual(self.errors(p), [], msg)
+
+    # ------------------------------------------------------------ o mandato
+
+    def checked(self, p=None) -> dict:
+        """`mandate next --approvals-checked --json`, com o código de saída conferido contra a ação."""
+        out = self.cli(p or self.p, "mandate", "next", "--approvals-checked", "--json")
+        try:
+            data = json.loads(out.stdout)
+        except ValueError:
+            self.fail(f"o stdout tem que ser só o JSON{seen(out)}")
+        self.assertEqual(out.returncode, 0 if data["action"] == "continue" else 3, seen(out))
+        return data
+
+    def assert_checks(self, *ids, p=None, msg="") -> dict:
+        data = self.next(p)
+        self.assertEqual((data["action"], data.get("kind")), ("continue", "check_approvals"), f"{msg}\n{data}")
+        for sid in ids:
+            self.assertIn(sid, data["step"], f"{msg}: o passo diz quais specs esperam\n{data}")
+        return data
+
+    def assert_writes(self, sid: str, data: dict, msg="") -> dict:
+        self.assertEqual((data["action"], data.get("kind"), data.get("spec")), ("continue", "write_spec", sid), f"{msg}\n{data}")
+        return data
+
+    def assert_no_work(self, data: dict, *waiting, msg="") -> dict:
+        self.assertEqual((data["action"], data.get("reason")), ("stop", "no_work"), f"{msg}\n{data}")
+        for sid in waiting:
+            self.assertIn(sid, data["detail"], f"{msg}: `detail` diz quais specs esperam o H1\n{data}")
+        return data
+
+
+# ---------------------------------------------------------------- UT-01: brief
+
+class BriefTest(ApprovalTest):
+    def brief(self, *ids) -> str:
+        out = self.cli(self.p, "brief", *ids)
+        self.assertEqual(out.returncode, 0, seen(out))
+        return out.stdout
+
+    def blocks(self, text: str, *ids) -> dict:
+        """{spec: as linhas do bloco dela}; cada bloco começa na primeira linha que cita a spec."""
+        lines = text.splitlines()
+        starts = {}
+        for sid in ids:
+            found = [i for i, line in enumerate(lines) if sid in line]
+            self.assertTrue(found, f"{sid} tem um bloco no resumo\n{text}")
+            starts[sid] = found[0]
+        ends = [*sorted(starts.values()), len(lines)]
+        return {sid: lines[start:ends[ends.index(start) + 1]] for sid, start in starts.items()}
+
+    def test_only_specs_that_wait_for_the_person(self):
+        """SPEC-0128:UT-01 — três blocos, só das propostas com G0 PASS; rascunho, G0 FAIL e aprovada ficam de fora."""
+        self.wait("SPEC-0001", "SPEC-0003")
+        sid = self.lite()
+        self.draft("SPEC-0002")
+        self.wait("SPEC-0005")
+        put_g0(self.p, "SPEC-0005", "FAIL")
+        text = self.brief()
+        blocks = self.blocks(text, "SPEC-0001", "SPEC-0003", sid)
+        for spec, title in (("SPEC-0001", "Carrinho"), ("SPEC-0003", "Cupom"), (sid, "Total errado")):
+            self.assertIn(title, "\n".join(blocks[spec]))
+        for out in ("SPEC-0002", "SPEC-0004", "SPEC-0005", "SPEC-0006", "Frete", "Vitrine"):
+            self.assertNotIn(out, text)
+
+    def test_an_epic_that_waits_is_shown(self):
+        """SPEC-0128:UT-01 — o épico não tem gates: com o `validate` limpo, ele também espera o H1."""
+        self.wait(EPIC)
+        self.p.edit(EPIC, "- risco — mitigação | N/A", "- a vitrine atrasar — entregar por onda")
+        block = "\n".join(self.blocks(self.brief(), EPIC)[EPIC])
+        self.assertIn("Loja", block)
+        self.assertIn("a vitrine atrasar", block, "os riscos do épico estão no resumo")
+        self.p.edit(EPIC, "- O que o épico entrega", "- {{O que o épico entrega}}")
+        self.assertNotIn("Loja", self.brief(), "com marcador por preencher, o épico não passou do G0")
+
+    def test_each_block_has_what_the_person_decides_on(self):
+        """SPEC-0128:UT-01 — título, o que muda, contrato em até 5 linhas, nº de testes, riscos e ADRs novos."""
+        for title in ("Usar fila", "Usar cache"):
+            self.assertEqual(self.p.run("new-adr", "--title", title).returncode, 0, "preparo do teste")
+        self.p.set("ADR-0002", status="accepted")
+        self.p.set("SPEC-0001", adrs="[ADR-0001, ADR-0002]")
+        self.wait("SPEC-0001")
+        contract = [f"rota-{number:02d} do contrato" for number in range(12)]
+        write_visible(self.p, "SPEC-0001", "O carrinho passa a somar o frete.", "\n".join(contract))
+        sid = self.lite()
+        self.p.edit(sid, "O que muda e o que explicitamente NÃO muda.", "O total passa a arredondar para cima.")
+        blocks = {spec: "\n".join(lines) for spec, lines in self.blocks(self.brief(), "SPEC-0001", sid).items()}
+        full = blocks["SPEC-0001"]
+        self.assertIn("O carrinho passa a somar o frete.", full)
+        shown = [line for line in contract if line in full]
+        self.assertTrue(1 <= len(shown) <= 5, f"de 1 a 5 linhas do contrato: {shown}")
+        self.assertEqual(shown, contract[:len(shown)], "as primeiras linhas, na ordem")
+        self.assertRegex(full, r"(?im)^.*teste.*\b4\b|^.*\b4\b.*teste", "UT-01, UT-02, IT-01 e E2E-01")
+        self.assertIn("ADR-0001", full, "o ADR ainda proposto entra na mesma aprovação")
+        self.assertNotIn("ADR-0002", full, "o ADR já aceito não é novo")
+        self.assertRegex(full, r"(?i)\brisco")
+        self.assertIn("O total passa a arredondar para cima.", blocks[sid])
+
+    def test_the_blocks_are_short(self):
+        """SPEC-0128:UT-01 — texto enorme na spec não vira um resumo enorme: a pessoa lê no celular."""
+        self.wait("SPEC-0001", "SPEC-0002")
+        long = "palavra " * 2000
+        write_visible(self.p, "SPEC-0001", "\n".join([long] * 5), "\n".join([long] * 30))
+        block = self.blocks(self.brief(), "SPEC-0001", "SPEC-0002")["SPEC-0001"]
+        self.assertLessEqual(len(block), 20, "\n".join(line[:80] for line in block))
+        self.assertLessEqual(len("\n".join(block)), 4000)
+
+    def test_only_the_specs_asked_for(self):
+        """SPEC-0128:UT-01 — com IDs, só o bloco delas; a que não existe sai com 2; a que não espera o H1 é dita como tal."""
+        self.wait("SPEC-0001", "SPEC-0002", "SPEC-0003")
+        text = self.brief("SPEC-0003", "SPEC-0001")
+        self.blocks(text, "SPEC-0001", "SPEC-0003")
+        self.assertNotIn("SPEC-0002", text)
+        out = self.cli(self.p, "brief", "SPEC-0001", "SPEC-9999")
+        self.assertEqual(out.returncode, 2, seen(out))
+        self.assertIn("SPEC-9999", out.stderr)
+        write_visible(self.p, "SPEC-0005", "Resumo da vitrine.", "contrato da vitrine")
+        out = self.cli(self.p, "brief", "SPEC-0005")
+        self.assertIn("SPEC-0005", out.stdout + out.stderr, "a pessoa fica sabendo por que não há resumo")
+        self.assertNotIn("contrato da vitrine", out.stdout, "não se pede aprovação de spec já aprovada")
+
+    def test_with_nothing_to_approve_it_says_so(self):
+        """SPEC-0128:UT-01 — sem spec à espera, sai com 0 e diz que não há; e o comando só lê."""
+        self.assertTrue(self.brief().strip())
+        self.wait("SPEC-0001")
+        before = files(self.p.root)
+        self.brief()
+        self.assertEqual(files(self.p.root), before)
+
+    def test_the_text_of_a_spec_never_looks_like_the_summary(self):
+        """SPEC-0128:UT-01 — título, visão e contrato não imitam o bloco de outra spec nem outro campo, nem saem com controle."""
+        self.wait("SPEC-0001")
+        lines = self.blocks(self.brief(), "SPEC-0001")["SPEC-0001"]
+        header = lines[0].replace("SPEC-0001", "SPEC-0003").replace("Carrinho", "Cupom")
+        tests = next(line for line in lines if re.search("teste", line, re.IGNORECASE) and re.search(r"\b4\b", line))
+        fakes = [header, header.strip(), re.sub(r"\b4\b", "99", tests), re.sub(r"\b4\b", "99", tests).strip()]
+        for label, before in (("linha própria", "\n"), ("retorno de carro", "x\r"), ("separador do Unicode", "x\u2028"),
+                              ("quebra de linha do Latin-1", "x\x85"), ("cores do terminal", "x\x1b[2K\x1b[1A\r")):
+            for where in ("título", "visão", "contrato"):
+                with self.subTest(label, where=where):
+                    self.p = self.project()
+                    self.wait("SPEC-0001")
+                    words = "".join(before + fake for fake in fakes)
+                    if where == "título":
+                        change(self.p, "SPEC-0001", lambda text, words=words: text.replace(
+                            "title: Carrinho", f"title: {json.dumps('Carrinho' + words)}", 1))
+                    else:
+                        write_visible(self.p, "SPEC-0001", *(("Muda." + words, "x") if where == "visão" else ("Muda.", "x" + words)))
+                    text = self.brief()
+                    self.assertIn("SPEC-0001", text)
+                    self.assertEqual([c for c in text if c != "\n" and not c.isprintable()], [], repr(text))
+                    self.assertEqual([line for line in text.splitlines() if line in fakes], [], text)
+
+
+# ---------------------------------------------------------------- UT-02 e UT-03: approve
+
+class ApproveTest(ApprovalTest):
+    def test_two_specs_get_the_five_fields(self):
+        """SPEC-0128:UT-02 — as duas ficam aprovadas, com quem, quando, a origem e a impressão digital; o corpo não muda."""
+        for via in ("chat", LINK):
+            with self.subTest(via=via):
+                self.p = self.project()
+                self.wait("SPEC-0001", "SPEC-0002")
+                bodies = [body(self.p, sid) for sid in ("SPEC-0001", "SPEC-0002")]
+                days = {NOW.date().isoformat(), dt.date.today().isoformat()}
+                out = self.approved("SPEC-0001", "SPEC-0002", via=via)
+                days.add(dt.date.today().isoformat())
+                for sid, text in zip(("SPEC-0001", "SPEC-0002"), bodies):
+                    self.assertIn(sid, out.stdout)
+                    fields = front(self.p, sid)
+                    self.assertEqual((fields["status"], fields["approved_by"], fields.get("approved_via")), ("approved", "ana", via))
+                    self.assertIn(fields["approved_at"], days)
+                    self.assertRegex(str(fields.get("approved_contract")), SHA256_RE)
+                    self.assertEqual(body(self.p, sid), text, "só o frontmatter muda")
+                self.assertEqual(front(self.p, "SPEC-0003").get("approved_contract"), None, "a que não foi citada não muda")
+                self.assert_valid("a aprovação registrada é válida")
+
+    def test_every_tier_can_be_approved_together(self):
+        """SPEC-0128:UT-02 — full, lite e épico no mesmo lote; o épico, que não tem gates, vale pelo `validate` limpo."""
+        ids = (FULL, self.lite(), EPIC)
+        self.wait(FULL, EPIC)
+        self.approved(*ids)
+        for sid in ids:
+            with self.subTest(sid=sid):
+                self.assertEqual(front(self.p, sid)["status"], "approved")
+                self.assertRegex(str(front(self.p, sid).get("approved_contract")), SHA256_RE)
+
+    def test_the_name_is_kept_as_it_is(self):
+        """SPEC-0128:UT-02 — nome com aspas, dois-pontos e cerquilha volta igual, sem mudar outro campo."""
+        self.wait(FULL)
+        name = 'Ana "Lu": Souza #1'
+        self.approved(FULL, by=name)
+        self.assertEqual((front(self.p, FULL)["approved_by"], front(self.p, FULL)["status"]), (name, "approved"))
+
+    def test_the_new_adrs_are_listed_and_not_accepted(self):
+        """SPEC-0128:UT-02 — a saída lista os ADRs ainda propostos das specs aprovadas; o status deles não muda."""
+        for title in ("Usar fila", "Usar cache", "Usar outra coisa"):
+            self.assertEqual(self.p.run("new-adr", "--title", title).returncode, 0, "preparo do teste")
+        self.p.set("ADR-0002", status="accepted")
+        self.p.set(FULL, adrs="[ADR-0001, ADR-0002]")
+        self.wait(FULL)
+        adrs = {path.name: path.read_bytes() for path in (self.p.root / "docs/adr").glob("ADR-*.md")}
+        self.assertEqual(len(adrs), 3, "preparo do teste")
+        out = self.approved(FULL).stdout
+        self.assertIn("ADR-0001", out)
+        self.assertNotIn("ADR-0002", out, "já aceito")
+        self.assertNotIn("ADR-0003", out, "não é das specs aprovadas")
+        self.assertEqual({path.name: path.read_bytes() for path in (self.p.root / "docs/adr").glob("ADR-*.md")}, adrs)
+
+    def test_an_approved_amendment_is_recorded(self):
+        """SPEC-0128:UT-02 — em spec já aprovada, com linha nova aprovada em Emendas, atualiza a impressão digital e só."""
+        for status in ("approved", "in-progress"):
+            with self.subTest(status=status):
+                self.p = self.project()
+                self.wait(FULL, "SPEC-0002")
+                self.approved(FULL)
+                self.p.set(FULL, status=status)
+                old = front(self.p, FULL)
+                self.p.edit(FULL, *CONTRACT_EDITS["full"]["o bloco do contrato"])
+                self.amend(FULL, "ana, 2026-03-10")
+                text = body(self.p, FULL)
+                self.approved(FULL, "SPEC-0002", via=LINK)
+                new = front(self.p, FULL)
+                self.assertNotEqual(new["approved_contract"], old["approved_contract"])
+                self.assertEqual((new["status"], body(self.p, FULL)), (status, text), "o andamento da spec não volta atrás")
+                self.assertEqual(front(self.p, "SPEC-0002")["status"], "approved", "H1 e emenda no mesmo lote")
+                self.assert_valid()
+
+    def test_a_spec_that_went_back_to_proposed_can_be_approved_again(self):
+        """SPEC-0128:UT-02 — ajustada a pedido da pessoa, volta a proposta, muda e recebe um H1 novo, sem emenda."""
+        self.wait(FULL)
+        self.approved(FULL)
+        old = front(self.p, FULL)["approved_contract"]
+        self.wait(FULL)
+        self.p.edit(FULL, *CONTRACT_EDITS["full"]["o bloco do contrato"])
+        self.assert_valid("proposta ainda não tem contrato congelado")
+        self.approved(FULL, via=LINK)
+        new = front(self.p, FULL)
+        self.assertEqual((new["status"], new["approved_via"]), ("approved", LINK))
+        self.assertNotEqual(new["approved_contract"], old)
+        self.assert_valid()
+
+    def conflict(self, sid: str, old: str, new: str):
+        self.p.edit(sid, old, f"<<<<<<< HEAD\n{old}=======\n{new}>>>>>>> outra\n")
+
+    def bad_specs(self) -> dict:
+        """{por que não pode: (preparo, o ID inválido)}; a SPEC-0001 está sempre pronta para o H1."""
+        def on(function, *args):
+            def prepare():
+                self.wait("SPEC-0002")
+                function("SPEC-0002", *args)
+            return prepare, "SPEC-0002"
+
+        def approved_with(by=None, status="approved"):
+            def prepare():
+                self.wait("SPEC-0002")
+                self.approved("SPEC-0002")
+                self.p.set("SPEC-0002", status=status)
+                if by is not None:
+                    self.p.edit("SPEC-0002", *CONTRACT_EDITS["full"]["o bloco do contrato"])
+                    self.amend("SPEC-0002", by)
+            return prepare, "SPEC-0002"
+
+        def recorded():
+            approved_with("ana, 2026-03-10")[0]()
+            self.approved("SPEC-0002")
+
+        def epic():
+            self.wait(EPIC)
+            self.p.edit(EPIC, "- O que o épico entrega", "- {{O que o épico entrega}}")
+
+        def nothing():
+            pass
+
+        question = ("## 9. Questões em Aberto\n", "## 9. Questões em Aberto\n- [ ] Qual moeda? (ana)\n")
+        return {
+            "sem G0": on(self.draft),
+            "G0 FAIL": on(lambda sid: put_g0(self.p, sid, "FAIL")),
+            "G0 PASS e questão reaberta": on(self.p_edit, *question),
+            "conflito de merge no frontmatter": on(self.conflict, "status: proposed\n", "status: approved\n"),
+            "conflito de merge no contrato": on(self.conflict, "| Erro de validação | entrada inválida | ex: 400 + código CARD_INVALID; "
+                                                "mensagem no formulário | UT-02 |\n", ""),
+            "status repetido": on(self.p_edit, "status: proposed\n", "status: proposed\nstatus: proposed\n"),
+            "aprovada à mão, sem emenda": (nothing, "SPEC-0003"),
+            "aprovada, sem emenda": approved_with(),
+            "em andamento, sem emenda": approved_with(status="in-progress"),
+            "aprovada, emenda já registrada": (recorded, "SPEC-0002"),
+            **{f"aprovada, emenda com {by!r}": approved_with(by) for by in NOT_APPROVED},
+            "entregue": approved_with(status="implemented"),
+            "cancelada": approved_with(status="deprecated"),
+            "cancelada, com emenda": approved_with("ana, 2026-03-10", status="deprecated"),
+            "épico com erro no validate": (epic, EPIC),
+            "inexistente": (nothing, "SPEC-9999"),
+            "ADR": (nothing, "ADR-0001"),
+            "repetida no lote": (nothing, "SPEC-0001"),
+        }
+
+    def p_edit(self, sid: str, old: str, new: str):
+        self.p.edit(sid, old, new)
+
+    def test_one_invalid_spec_stops_the_whole_batch(self):
+        """SPEC-0128:UT-03 — uma spec inválida, em qualquer posição do lote: exit 2, diz qual, e nenhuma muda."""
+        for label in self.bad_specs():
+            with self.subTest(label):
+                self.p = self.project()
+                prepare, bad = self.bad_specs()[label]
+                prepare()
+                self.wait("SPEC-0001")
+                before = files(self.p.root)
+                for ids in (("SPEC-0001", bad), (bad, "SPEC-0001")):
+                    out = self.approve(*ids)
+                    self.assert_refused(out, before, msg=f"{label}, {ids}")
+                    self.assertIn(bad, out.stderr, "a recusa diz qual spec")
+                self.approved("SPEC-0001")  # o que foi recusado era só a outra
+
+    def test_without_who_or_where_nothing_is_approved(self):
+        """SPEC-0128:UT-03 — `--by` ou `--via` ausente, vazio, com quebra de linha ou fora do formato: exit 2, nada muda."""
+        self.wait("SPEC-0001", "SPEC-0002")
+        before = files(self.p.root)
+        cases = [("by", by) for by in (None, "", "  ", "ana\nstatus: x", "ana\u2028x", "ana\x1b[31m")]
+        cases += [("via", via) for via in (None, "", "  ", "sim", "PR #12", "http://exemplo.test/1", "ftp://exemplo.test/1",
+                                           "exemplo.test/pull/1", "https://", "https:// exemplo.test/1", "javascript:alert(1)",
+                                           f"veja {LINK}", f"{LINK}\nstatus: x", f"{LINK}\u2028x", f"{LINK}\x1b[31m", "chat\nchat")]
+        for name, value in cases:
+            with self.subTest(option=name, value=value):
+                self.assert_refused(self.approve("SPEC-0001", "SPEC-0002", **{name: value}), before)
+        self.assert_refused(self.approve(), before, msg="sem dizer quais specs")
+        self.approved("SPEC-0001", "SPEC-0002")
+
+    def test_only_a_declared_approver(self):
+        """SPEC-0128:UT-03 — com `approvers`, só o nome declarado aprova; sem a chave, vale qualquer nome."""
+        self.wait("SPEC-0001", "SPEC-0002")
+        for block in (APPROVERS, "approvers:\n  - ana=github:ana-souza\n  - bruno=github:bruno-lima\n"):
+            self.config(self.p, block)
+            before = files(self.p.root)
+            for name in ("carla", "an", "anabela", "ana=github:ana-souza", "ana, bruno", "Architect"):
+                with self.subTest(block=block, name=name):
+                    out = self.approve("SPEC-0001", "SPEC-0002", by=name)
+                    self.assert_refused(out, before)
+                    self.assertIn("approvers", out.stderr, "a recusa diz por quê")
+        self.approved("SPEC-0001", by="bruno")
+        self.config(self.p, "")
+        self.approved("SPEC-0002", by="carla")
+
+    def test_malformed_approvers_approve_nothing(self):
+        """SPEC-0128:UT-03 — `approvers` que o leitor não entende não vira "qualquer um": o `approve` recusa."""
+        for label, block in BAD_APPROVERS.items():
+            with self.subTest(label):
+                self.p = self.project()
+                self.wait("SPEC-0001")
+                self.config(self.p, block)
+                out = self.approve("SPEC-0001")
+                self.assert_refused(out, files(self.p.root), msg=label)
+                self.assertIn("approvers", out.stderr)
+                self.assertEqual(front(self.p, "SPEC-0001")["status"], "proposed")
+
+    @unittest.skipIf(AS_ROOT, "o root grava em qualquer arquivo")
+    def test_a_file_that_cannot_be_written_does_not_leave_half_a_batch(self):
+        """SPEC-0128:UT-03 — se uma spec do lote não pode ser gravada, ou todas são aprovadas ou nenhuma, sem traceback."""
+        for index in (0, 1):
+            with self.subTest(sem_escrita=index):
+                self.p = self.project()
+                ids = ("SPEC-0001", "SPEC-0002")
+                self.wait(*ids)
+                before = files(self.p.root)
+                self.deny(self.p.path(ids[index]), 0o444)
+                out = self.approve(*ids)
+                if out.returncode == 0:
+                    self.assertEqual([front(self.p, sid)["status"] for sid in ids], ["approved"] * 2, seen(out))
+                else:
+                    self.assertTrue(out.stderr.strip(), "a pessoa fica sabendo o que falhou")
+                    self.assertEqual(files(self.p.root), before, seen(out))
+
+
+# ---------------------------------------------------------------- UT-04 a UT-06: a impressão digital
+
+class FingerprintTest(ApprovalTest):
+    def all_tiers(self):
+        """[(tier, spec)] com as três recém-aprovadas pelo `approve`."""
+        self.wait(FULL, EPIC)
+        tiers = [("full", FULL), ("lite", self.lite()), ("epic", EPIC)]
+        self.approved(*(sid for _, sid in tiers))
+        self.assert_valid("preparo do teste")
+        return tiers
+
+    def test_a_contract_changed_after_h1_is_an_error(self):
+        """SPEC-0128:UT-04 — mudar o contrato ou o plano de testes depois do H1 reprova, em full, lite e épico."""
+        for tier, sid in self.all_tiers():
+            path = self.p.path(sid)
+            text = path.read_text(encoding="utf-8")
+            for label, (old, new) in CONTRACT_EDITS[tier].items():
+                with self.subTest(label, tier=tier):
+                    self.p.edit(sid, old, new)
+                    self.assert_reproved(sid, label)
+                path.write_text(text, encoding="utf-8")
+        self.assert_valid("desfeita a mudança, o achado some")
+
+    def test_it_holds_while_the_spec_moves(self):
+        """SPEC-0128:UT-04 — o achado vale também em andamento e depois de entregue."""
+        self.wait(FULL)
+        self.approved(FULL)
+        path = self.p.path(FULL)
+        for status in ("in-progress", "implemented"):
+            with self.subTest(status=status):
+                self.p.set(FULL, status=status)
+                text = path.read_text(encoding="utf-8")
+                before = set(self.errors())
+                self.p.edit(FULL, *CONTRACT_EDITS["full"]["o Mapa de Comportamentos"])
+                new = [line for line in self.errors() if line not in before]
+                self.assertEqual(len(new), 1, new)
+                self.assertRegex(new[0], rf"{FULL}.*(?i:contrato|emenda)")
+                path.write_text(text, encoding="utf-8")
+
+    def test_what_is_not_the_contract_can_change(self):
+        """SPEC-0128:UT-04 — checklist, gates, relatório, caixa marcada, fim de linha, espaço no fim e comentário não contam."""
+        def report(text):
+            return text.replace("### O que foi entregue\n", "### O que foi entregue\nO carrinho soma.\n", 1)
+
+        def inline_comment(text):
+            for line in ("## 6. Artefato A — Contrato\n", "## 7. Artefato B — Plano de Testes (TDD)\n"):
+                text = text.replace(line, f"{line}<!-- nota\nem duas linhas -->\n", 1)
+            return text.replace("**Interface:**", "**Interface:**<!-- nota -->", 1)
+
+        def without_comments(text):
+            return re.sub(r"(?s)<!--.*?-->\n?", "", text)
+
+        edits = {
+            "checklist": lambda text: text.replace("- [ ] Red\n", "- [x] Red\n- [ ] Green\n", 1),
+            "relatório": report,
+            "visão geral": lambda text: text.replace("Descrição curta da funcionalidade", "Descrição da funcionalidade", 1),
+            "impedimento e emenda pendente": lambda text: f"{text.rstrip()}\n| 2 | 2026-03-10 | nada | — | — | pendente |\n",
+            "espaço no fim da linha": lambda text: re.sub(r"(?m)$", "  ", text.split("## 6.", 1)[1]).join(
+                [text.split("## 6.", 1)[0] + "## 6.", ""]),
+            "comentário a mais": inline_comment,
+            "sem os comentários do modelo": without_comments,
+        }
+        self.all_tiers()
+        path = self.p.path(FULL)
+        good = path.read_text(encoding="utf-8")
+        for label, function in edits.items():
+            with self.subTest(label):
+                path.write_text(good, encoding="utf-8")
+                change(self.p, FULL, function)
+                self.assert_valid(label)
+        with self.subTest("gates"):
+            path.write_text(good, encoding="utf-8")
+            pass_until(path, "G3")
+            self.assert_valid()
+        for sid in (FULL, LITE, EPIC):
+            with self.subTest("fim de linha do Windows", sid=sid):
+                path = self.p.path(sid)
+                path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+                self.assert_valid()
+        with self.subTest("critério de aceite marcado"):
+            self.p.edit(EPIC, "- [ ] critério", "- [x] critério")
+            self.assert_valid()
+
+    def test_an_approved_amendment_allows_the_change(self):
+        """SPEC-0128:UT-05 — a mudança passa só com linha nova em Emendas aprovada por uma pessoa, em full, lite e épico."""
+        for tier, sid in self.all_tiers():
+            path = self.p.path(sid)
+            old, new = next(iter(CONTRACT_EDITS[tier].values()))
+            self.p.edit(sid, old, new)
+            changed = path.read_text(encoding="utf-8")
+            for by in NOT_APPROVED:
+                with self.subTest(tier=tier, by=by):
+                    self.amend(sid, by)
+                    self.assert_reproved(sid, by)
+                path.write_text(changed, encoding="utf-8")
+            with self.subTest("dentro de um comentário", tier=tier):
+                path.write_text(f"{changed.rstrip()}\n<!--\n| 2 | 2026-03-10 | muda | motivo | nenhuma | ana, 2026-03-10 |\n-->\n",
+                                encoding="utf-8")
+                self.assert_reproved(sid)
+            path.write_text(changed, encoding="utf-8")
+            with self.subTest("aprovada", tier=tier):
+                self.amend(sid, "decidido pelo Architect")
+                self.amend(sid, "ana, 2026-03-10")
+                self.assert_valid("a linha pendente ao lado não atrapalha a aprovada")
+
+    def test_with_approvers_the_amendment_names_one(self):
+        """SPEC-0128:UT-05 — com `approvers`, "Aprovado por" precisa citar um deles, pelo nome inteiro."""
+        self.config(self.p, APPROVERS)
+        self.wait(FULL)
+        self.approved(FULL)
+        self.p.edit(FULL, *CONTRACT_EDITS["full"]["o bloco do contrato"])
+        path = self.p.path(FULL)
+        changed = path.read_text(encoding="utf-8")
+        for by, valid in (("carla, 2026-03-10", False), ("anabela, 2026-03-10", False), ("mariana, 2026-03-10", False),
+                          ("decidido pelo Architect no modo autônomo, para a ana conferir", False), ("pendente", False),
+                          ("ana, 2026-03-10", True), ("2026-03-10, bruno", True)):
+            with self.subTest(by=by):
+                path.write_text(changed, encoding="utf-8")
+                self.amend(FULL, by)
+                if valid:
+                    self.assert_valid(by)
+                else:
+                    self.assert_reproved(FULL, by)
+
+    def test_an_amendment_is_used_once(self):
+        """SPEC-0128:UT-05 — registrada a emenda pelo `approve`, a mudança seguinte volta a reprovar até a próxima emenda."""
+        self.wait(FULL)
+        self.approved(FULL)
+        for number, label in enumerate(("o bloco do contrato", "o Mapa de Comportamentos", "um teste do plano"), start=2):
+            with self.subTest(number=number):
+                self.p.edit(FULL, *CONTRACT_EDITS["full"][label])
+                self.assert_reproved(FULL, "as emendas anteriores não cobrem a mudança nova")
+                self.amend(FULL, "ana, 2026-03-10", version=str(number))
+                self.assert_valid()
+                self.approved(FULL)
+                self.assert_valid()
+
+    def test_amendments_from_before_the_approval_do_not_count(self):
+        """SPEC-0128:UT-05 — linha aprovada que a spec já tinha no H1 não libera mudança feita depois dele."""
+        self.amend(FULL, "ana, 2026-01-02")
+        self.wait(FULL)
+        self.approved(FULL)
+        self.p.edit(FULL, *CONTRACT_EDITS["full"]["o bloco do contrato"])
+        self.assert_reproved(FULL)
+        self.amend(FULL, "ana, 2026-03-10", version="3")
+        self.assert_valid()
+
+    def test_a_spec_from_before_this_version_has_no_finding(self):
+        """SPEC-0128:UT-06 — (guarda) sem `approved_contract`, mudar o contrato não gera achado, em full, lite e épico."""
+        sid = self.lite()
+        self.p.set(sid, status="approved", approved_by="ana", approved_at="2026-01-02")
+        expected = self.p.run("validate").stdout
+        self.assert_valid("preparo do teste")
+        for tier, spec in (("full", FULL), ("lite", sid), ("epic", EPIC)):
+            with self.subTest(tier=tier):
+                self.p.edit(spec, *next(iter(CONTRACT_EDITS[tier].values())))
+                self.assertEqual(self.p.run("validate").stdout.replace("outro critério", "critério"), expected)
+        self.started()
+        self.assert_works_on(FULL, msg="e o mandato segue como antes")
+
+    def malformed(self, line: str) -> dict:
+        """{o que houve: o que fica no lugar da linha `approved_contract:` que o `approve` gravou}."""
+        digest = SHA256_RE.search(line).group()
+        return {
+            "texto": "approved_contract: sim",
+            "cortado": f"approved_contract: {digest[:40]}",
+            "lista": "approved_contract: [a, b]",
+            "mapa": f"approved_contract:\n  sha256: {digest}",
+            "sobra no fim": f"{line}zz",
+            "de outro contrato": line.replace(digest, "0" * 64),
+            "repetido": f"{line.replace(digest, '0' * 64)}\n{line}",
+        }
+
+    def test_a_malformed_fingerprint_is_an_error(self):
+        """SPEC-0128:UT-06 — `approved_contract` que não dá para conferir é erro no `validate` e não anda no mandato."""
+        self.wait(FULL)
+        self.approved(FULL)
+        path = self.p.path(FULL)
+        good = path.read_text(encoding="utf-8")
+        line = next(line for line in good.splitlines() if line.startswith("approved_contract:"))
+        self.started(scope=(FULL, "SPEC-0002"))
+        self.assert_works_on(FULL, msg="preparo do teste")
+        for label, broken in self.malformed(line).items():
+            with self.subTest(label):
+                path.write_text(good.replace(line, broken, 1), encoding="utf-8")
+                self.assert_reproved(FULL, label)
+                self.why(self.assert_works_on("SPEC-0002", msg=label), FULL)
+
+
+# ---------------------------------------------------------------- UT-07, UT-09 e UT-10: o mandato
+
+class QueueTest(ApprovalTest):
+    def test_specs_that_wait_are_to_be_checked(self):
+        """SPEC-0128:UT-07 — sem spec aprovada pronta e com specs à espera do H1, o passo é conferir as aprovações."""
+        self.wait("SPEC-0001", "SPEC-0002")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        data = self.assert_checks("SPEC-0001", "SPEC-0002")
+        self.assertEqual((set(data), data["mandate"]), (CONTINUE_KEYS, "MAND-0001"), "as chaves de um `continue`")
+        self.assertIn("--approvals-checked", data["step"], "sem isso o agente não sabe como sair da espera")
+        for sid in ("SPEC-0001", "SPEC-0002"):
+            self.assertRegex(self.why(data, sid), "H1")
+        out = self.cli(self.p, "mandate", "next")
+        self.assertEqual(out.returncode, 0, seen(out))
+        for words in ("SPEC-0001", "SPEC-0002", "--approvals-checked"):
+            self.assertIn(words, out.stdout, "o texto para leitura diz o mesmo")
+
+    def test_a_draft_of_the_scope_is_to_be_written(self):
+        """SPEC-0128:UT-07 — sem spec à espera, o passo é escrever o rascunho do escopo até o G0, sem aprovar."""
+        self.draft("SPEC-0001")
+        self.started()
+        data = self.assert_writes("SPEC-0001", self.next())
+        self.assertEqual((set(data), data["mandate"]), (CONTINUE_KEYS, "MAND-0001"))
+        self.assertIn("G0", data["step"])
+        self.assertRegex(data["step"], r"(?i)\b(nunca|não)\b.*aprov", "o passo lembra que o agente não aprova")
+        out = self.cli(self.p, "mandate", "next")
+        self.assertEqual(out.returncode, 0, seen(out))
+        self.assertIn("SPEC-0001", out.stdout)
+
+    def test_a_draft_with_placeholders_is_to_be_written(self):
+        """SPEC-0128:UT-07 — a spec recém-criada, ainda com os marcadores do modelo, é um rascunho como os outros."""
+        sid = self.p.new("full", "Avaliações")
+        change(self.p, sid, lambda text: text.replace("{{- [ ] dúvida que precisa de resposta e quem responde | Nenhuma}}", "Nenhuma"))
+        self.started(scope=(sid,))
+        self.assert_writes(sid, self.next())
+
+    def test_who_waits_comes_before_the_draft(self):
+        """SPEC-0128:UT-07 — com spec à espera e rascunho no escopo, primeiro conferir; conferido, escrever."""
+        self.wait("SPEC-0002")
+        self.draft("SPEC-0001")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        self.assert_checks("SPEC-0002")
+        self.assert_writes("SPEC-0001", self.checked())
+        self.assert_writes("SPEC-0001", self.next(), "também sem a opção")
+
+    def test_approved_work_always_comes_first(self):
+        """SPEC-0128:UT-07 — (guarda) com spec aprovada que pode andar, nem a espera nem o rascunho passam na frente."""
+        self.wait("SPEC-0001")
+        self.draft("SPEC-0002")
+        self.started(scope=("SPEC-0001", "SPEC-0002", "SPEC-0003"))
+        data = self.assert_works_on("SPEC-0003")
+        self.assertEqual(data["kind"], "spec")
+        self.assertRegex(self.why(data, "SPEC-0001"), "H1")
+
+    def test_with_the_option_approved_work_still_comes_first(self):
+        """SPEC-0128:UT-09 — `--approvals-checked` com spec aprovada que pode andar devolve essa spec."""
+        self.wait("SPEC-0001")
+        self.started(scope=("SPEC-0001", "SPEC-0003"))
+        data = self.checked()
+        self.assertEqual((data["action"], data["kind"], data["spec"]), ("continue", "spec", "SPEC-0003"), data)
+
+    def test_specs_out_of_the_scope_are_not_the_mandate(self):
+        """SPEC-0128:UT-07 — (guarda) espera e rascunho de fora do escopo não geram passo: escrever mais ampliaria o mandato."""
+        self.p.set("SPEC-0001", status="implemented")
+        self.wait("SPEC-0002")
+        self.draft("SPEC-0003")
+        self.started()
+        self.assert_no_work(self.next())
+
+    def test_what_depends_on_the_person_is_not_a_draft(self):
+        """SPEC-0128:UT-07 — (guarda) rascunho com questão em aberto, impedimento ou conflito vai para `skipped`: `no_work`."""
+        def question():
+            self.p.edit("SPEC-0001", "## 9. Questões em Aberto\n", "## 9. Questões em Aberto\n- [ ] Qual moeda? (ana)\n")
+
+        def conflict():
+            self.p.edit("SPEC-0001", "status: proposed\n", "<<<<<<< HEAD\nstatus: proposed\n=======\nstatus: approved\n>>>>>>> outra\n")
+
+        for label, prepare, reason in (("questão em aberto", question, r"(?i)quest|H1"),
+                                       ("impedimento", lambda: self.impede("SPEC-0001"), r"IMP-01"),
+                                       ("conflito de merge", conflict, r"(?i)conflito")):
+            with self.subTest(label):
+                self.p = self.project()
+                self.draft("SPEC-0001")
+                prepare()
+                self.started()
+                self.assertRegex(self.why(self.assert_no_work(self.next()), "SPEC-0001"), reason)
+
+    def test_an_approval_in_the_middle_of_the_mandate_becomes_work(self):
+        """SPEC-0128:UT-07 — spec do escopo que ganha o H1 vira trabalho, mesmo já conferida; a de fora continua de fora."""
+        self.wait("SPEC-0001", "SPEC-0002", "SPEC-0003")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        self.assert_no_work(self.checked(), "SPEC-0001", "SPEC-0002")
+        self.approved("SPEC-0003", via=LINK)
+        self.assertNotEqual(self.next().get("spec"), "SPEC-0003")
+        self.approved("SPEC-0002", via=LINK)
+        data = self.assert_works_on("SPEC-0002")
+        self.assertEqual((data["kind"], data["step"].strip()), ("spec", self.status_step("SPEC-0002")))
+
+    # ------------------------------------------------------------ UT-09: a anotação
+
+    def waiting(self, block="", scope=("SPEC-0001",)):
+        """Mandato só com specs à espera, já conferidas sem aprovação nova."""
+        self.config(self.p, block)
+        self.wait(*scope)
+        self.started(scope=scope)
+        self.assert_checks(*scope)
+        self.assert_no_work(self.checked(), *scope)
+
+    def test_checked_approvals_are_not_checked_again(self):
+        """SPEC-0128:UT-09 — depois de `--approvals-checked`, quem chama `next` sem a opção também recebe `no_work`."""
+        self.waiting(scope=("SPEC-0001", "SPEC-0002"))
+        data = self.assert_no_work(self.next(), "SPEC-0001", "SPEC-0002")
+        self.assertEqual({item["spec"] for item in data["skipped"]}, {"SPEC-0001", "SPEC-0002"})
+        self.clock = NOW + 30 * MINUTE - SECOND
+        self.assert_no_work(self.next(), msg="ainda dentro dos 30 minutos")
+
+    def test_the_note_expires(self):
+        """SPEC-0128:UT-09 — vence em 30 minutos, ou no prazo configurado; daí em diante manda conferir de novo."""
+        for block, minutes in (("", 30), ("autonomy:\n  doubt_sources: [adr]\n", 30),
+                               ("autonomy:\n  approvals_recheck_minutes: 5\n", 5),
+                               ("autonomy:\n  doubt_sources: [adr]\n  approvals_recheck_minutes: 90  # fim de semana\n", 90)):
+            with self.subTest(block=block):
+                self.p, self.clock = self.project(), NOW
+                self.waiting(block)
+                self.clock = NOW + minutes * MINUTE - SECOND
+                self.assert_no_work(self.next(), msg="um segundo antes")
+                self.clock = NOW + minutes * MINUTE + SECOND
+                self.assert_checks("SPEC-0001", msg="um segundo depois")
+                self.assert_no_work(self.checked(), msg="conferido outra vez")
+                self.clock += minutes * MINUTE - SECOND
+                self.assert_no_work(self.next(), msg="o prazo recomeça na nova conferência")
+
+    def test_a_change_in_who_waits_asks_for_a_new_check(self):
+        """SPEC-0128:UT-09 — espera que cresce ou diminui não é a que foi conferida."""
+        with self.subTest("uma a mais"):
+            self.waiting()
+            self.assertEqual(self.command(self.p, "stop", "--by", "ana").returncode, 0)
+            self.p.set("SPEC-0002", status="implemented")
+            self.started(scope=("SPEC-0001", "SPEC-0002"))
+            self.assert_no_work(self.checked(), "SPEC-0001")
+            self.wait("SPEC-0002")
+            self.assert_checks("SPEC-0001", "SPEC-0002")
+        with self.subTest("uma a menos"):
+            self.p = self.project()
+            self.waiting(scope=("SPEC-0001", "SPEC-0002"))
+            self.approved("SPEC-0001")
+            self.p.set("SPEC-0001", status="implemented")
+            self.assert_checks("SPEC-0002")
+
+    def test_the_note_belongs_to_one_mandate(self):
+        """SPEC-0128:UT-09 — a conferência feita num mandato não vale para o seguinte, com as mesmas specs."""
+        self.waiting()
+        self.assertEqual(self.command(self.p, "stop", "--by", "ana").returncode, 0)
+        self.assertEqual(self.checked()["reason"], "stopped", "sem mandato ativo, a opção não muda a resposta")
+        self.started()
+        self.assertEqual(self.assert_checks("SPEC-0001")["mandate"], "MAND-0002")
+
+    def tree(self, p: Repo) -> str:
+        return git(p.root, "status", "--porcelain", "--untracked-files=all")
+
+    def notes(self, before=()) -> list:
+        """Os arquivos novos na pasta do git, fora os que o próprio git atualiza ao ler o estado."""
+        root = self.p.root / ".git"
+        return sorted(path for path in root.rglob("*") if path.is_file() and path not in before and path.name != "index")
+
+    def test_the_note_stays_out_of_the_tree(self):
+        """SPEC-0128:UT-09 — a anotação fica em `sdd/`, na pasta do git: a árvore não muda, na principal e numa worktree."""
+        self.wait("SPEC-0001")
+        self.started()
+        git(self.p.root, "add", "-A")
+        git(self.p.root, "commit", "-qm", "docs(specs): mandato")
+        for label, p in (("principal", self.p), ("worktree", self.worktree(self.p, "entrega"))):
+            with self.subTest(label):
+                before, known = files(p.root), self.notes()
+                self.assert_checks("SPEC-0001", p=p)
+                self.assertEqual(self.notes(known), [], "o `next` sem a opção só lê")
+                self.assert_no_work(self.checked(p), "SPEC-0001")
+                self.assert_no_work(self.next(p), "SPEC-0001")
+                self.assertEqual((self.tree(p), files(p.root)), ("", before))
+                new = self.notes(known)
+                self.assertTrue(new, "a conferência ficou anotada na pasta do git")
+                for path in new:
+                    self.assertIn("sdd", path.relative_to(self.p.root / ".git").parts)
+                for path in new:  # a worktree seguinte começa sem anotação, seja ela da worktree ou do repositório
+                    path.unlink()
+
+    def test_a_damaged_note_counts_as_not_checked(self):
+        """SPEC-0128:UT-09 — anotação estragada: manda conferir de novo, sem traceback, e a próxima conferência vale."""
+        known = self.notes()
+        self.waiting()
+        new = [path for path in self.notes(known) if "sdd" in path.parts]
+        self.assertTrue(new, "preparo do teste: há uma anotação")
+        good = {path: path.read_bytes() for path in new}
+        contents = {"vazia": b"", "lixo": b"lixo\n", "não é texto": b"\xff\xfe\x00\x9d", "objeto vazio": b"{}", "lista": b"[]",
+                    "nulo": b"null", "número": b"7", "campos de outro tipo": b'{"mandate": 1, "specs": 2, "at": [], "until": {}}'}
+        for label, content in {**contents, "pela metade": None}.items():
+            with self.subTest(label):
+                for path, old in good.items():
+                    path.write_bytes(old[:len(old) // 2] if content is None else content)
+                self.assert_checks("SPEC-0001", msg=label)
+                self.assert_no_work(self.checked(), "SPEC-0001", msg=label)
+                self.assert_no_work(self.next(), "SPEC-0001", msg=label)
+
+    def test_without_a_place_for_the_note_it_still_answers(self):
+        """SPEC-0128:UT-09 — sem git, ou sem poder gravar nele, quem conferiu recebe a resposta, e a árvore não muda."""
+        def without_git():
+            (self.p.root / ".git").rename(self.p.root.parent / "sem-git")
+
+        def occupied():
+            (self.p.root / ".git/sdd").write_text("não é uma pasta\n", encoding="utf-8")
+
+        for label, prepare in (("sem git", without_git), ("sdd é um arquivo", occupied)):
+            with self.subTest(label):
+                self.p = self.project()
+                self.wait("SPEC-0001")
+                self.started()
+                prepare()
+                before = files(self.p.root)
+                self.assert_no_work(self.checked(), "SPEC-0001", msg=label)
+                self.assertEqual(files(self.p.root), before)
+
+    def test_an_agent_that_follows_the_answers_always_stops(self):
+        """SPEC-0128:UT-09 — com a pessoa em silêncio, quem segue `next` confere, escreve o rascunho, confere e para."""
+        self.wait("SPEC-0001")
+        self.draft("SPEC-0002")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        kinds = []
+        while len(kinds) < 10:
+            data = self.next()
+            kinds.append(data.get("kind", data["action"]))
+            if data["action"] == "stop":
+                break
+            if data["kind"] == "check_approvals":
+                self.checked()
+            elif data["kind"] == "write_spec":
+                pass_until(self.p.path(data["spec"]), "G1")
+        self.assertEqual(kinds, ["check_approvals", "write_spec", "check_approvals", "stop"])
+        self.assertEqual([front(self.p, sid)["status"] for sid in ("SPEC-0001", "SPEC-0002")], ["proposed"] * 2)
+
+    def test_the_time_can_be_configured(self):
+        """SPEC-0128:UT-09 — `approvals_recheck_minutes` sozinho vale, e a ordem das dúvidas segue a padrão."""
+        self.config(self.p, "autonomy:\n  approvals_recheck_minutes: 45\n")
+        self.assert_valid()
+        self.started()
+        self.assertEqual(self.assert_works_on("SPEC-0001")["doubts"]["sources"], DEFAULT_SOURCES)
+
+    def test_an_invalid_time_is_refused(self):
+        """SPEC-0128:UT-09 — tempo que não é um número inteiro de minutos acima de zero: exit 2 no `start`, erro no `validate`."""
+        for value in BAD_MINUTES:
+            with self.subTest(value=value):
+                self.p = self.project()
+                self.config(self.p, f"autonomy:\n  approvals_recheck_minutes: {value}\n")
+                out = self.start()
+                self.assert_refused(out, files(self.p.root))
+                self.assertIn("approvals_recheck_minutes", out.stderr)
+                errors = self.errors()
+                self.assertTrue(errors, "o `validate` reprova")
+                for line in errors:
+                    self.assertIn("approvals_recheck_minutes", line)
+                    self.assertNotIn("desconhecida", line, "a chave existe; o valor é que não vale")
+
+    # ------------------------------------------------------------ UT-10: contrato e mandato
+
+    def test_a_contract_changed_without_amendment_is_skipped(self):
+        """SPEC-0128:UT-10 — contrato diferente do aprovado vai para `skipped`; com a emenda aprovada, a spec volta."""
+        for status in ("approved", "in-progress"):
+            with self.subTest(status=status):
+                self.p = self.project()
+                self.wait("SPEC-0001")
+                self.approved("SPEC-0001")
+                self.p.set("SPEC-0001", status=status)
+                self.started(scope=("SPEC-0001", "SPEC-0002"))
+                self.assert_works_on("SPEC-0001", msg="contrato igual ao aprovado")
+                self.p.edit("SPEC-0001", *CONTRACT_EDITS["full"]["o Mapa de Comportamentos"])
+                self.assertRegex(self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"), r"(?i)contrato|emenda")
+                self.amend("SPEC-0001", "decidido pelo Architect")
+                self.assertRegex(self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"), r"(?i)contrato|emenda")
+                self.amend("SPEC-0001", "ana, 2026-03-10")
+                self.assertEqual(self.assert_works_on("SPEC-0001")["skipped"], [])
+
+    def test_alone_in_the_scope_it_stops(self):
+        """SPEC-0128:UT-10 — se só há a spec com contrato alterado, `no_work`: ela não é espera de H1 nem rascunho."""
+        self.wait("SPEC-0001")
+        self.approved("SPEC-0001")
+        self.p.edit("SPEC-0001", *CONTRACT_EDITS["full"]["um teste do plano"])
+        self.started()
+        self.assertRegex(self.why(self.assert_no_work(self.next()), "SPEC-0001"), r"(?i)contrato|emenda")
+
+
+# ---------------------------------------------------------------- UT-02 e UT-03: a configuração
+
+class ConfigTest(ApprovalTest):
+    def test_the_policies_of_today_do_not_change(self):
+        """SPEC-0128:UT-03 — (guarda) `chat` é o padrão e `pr-approval` só avisa de quem falta `approved_via`; outra é erro."""
+        expected = self.p.run("validate").stdout
+        self.config(self.p, "h1_policy: chat\n")
+        self.assertEqual(self.p.run("validate").stdout, expected)
+        self.p.set("SPEC-0002", approved_via='PR #12')
+        self.config(self.p, "h1_policy: pr-approval\n")
+        out = self.p.run("validate").stdout
+        self.assert_valid()
+        warned = re.findall(r"(?m)^WARN +(SPEC-\d{4}): .*approved_via", out)
+        self.assertEqual(warned, ["SPEC-0001", "SPEC-0003", "SPEC-0004", "SPEC-0005", "SPEC-0006"])
+        self.config(self.p, "h1_policy: silencio\n")
+        self.assertRegex("\n".join(self.errors()), "h1_policy.*silencio")
+
+    def test_the_approval_by_comment_is_a_policy(self):
+        """SPEC-0128:UT-02 — `pr-comment` com `approvers` é aceito pelo `validate`, e o link do comentário fica gravado."""
+        self.config(self.p, f"h1_policy: pr-comment\n{APPROVERS}")
+        self.assert_valid()
+        self.wait("SPEC-0001")
+        self.approved("SPEC-0001", via=LINK)
+        self.assertEqual(front(self.p, "SPEC-0001")["approved_via"], LINK)
+        self.assert_valid()
+
+    def test_malformed_approvers_are_an_error(self):
+        """SPEC-0128:UT-03 — `approvers` malformado é erro do sdd-config no `validate`, que diz a chave."""
+        for label, block in BAD_APPROVERS.items():
+            with self.subTest(label):
+                self.config(self.p, block)
+                errors = self.errors()
+                self.assertTrue(errors, "o `validate` reprova")
+                for line in errors:
+                    self.assertRegex(line, r"sdd-config.*approvers")
+
+    def test_the_template_shows_the_new_keys(self):
+        """SPEC-0128:UT-09 — o modelo do sdd-config explica `pr-comment`, `approvers` e o tempo de 30 minutos."""
+        template = (SKILL / "references/sdd-config.template.yml").read_text(encoding="utf-8")
+        for words in (r"\bpr-comment\b", r"\bapprovers\b", r"\bapprovals_recheck_minutes: 30\b"):
+            self.assertRegex(template, words)
+        self.assertEqual(sg.parse_yaml_subset(template)["h1_policy"], "chat", "o padrão não muda")
+
+
+# ---------------------------------------------------------------- UT-08: o guia
+
+class GuideTest(unittest.TestCase):
+    def assert_says(self, text: str, what: str, *words):
+        """Todas as palavras num mesmo parágrafo ou item de lista."""
+        blocks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.) )", text)
+        self.assertTrue(any(all(re.search(word, block, re.IGNORECASE) for word in words) for block in blocks), f"falta: {what}")
+
+    def test_the_github_guide_has_the_conditions(self):
+        """SPEC-0128:UT-08 — o guia traz as três condições do comentário que vale, a proibição e o registro com o link."""
+        path = SKILL / "references/approvals/github.md"
+        self.assertTrue(path.is_file(), "o guia do GitHub existe")
+        text = path.read_text(encoding="utf-8")
+        never = r"\b(never|nunca|must not|não)\b"
+        self.assert_says(text, "quem comenta está em `approvers`", r"\bapprovers\b", r"\b(author|autor|login|quem|who)")
+        self.assert_says(text, "o texto exato, com a spec", r"\b(exact|exato|exatamente|exactly)", r"Aprovado SPEC-")
+        self.assert_says(text, "só `Aprovado` quando o PR tem uma spec só", r"[`\"]Aprovado[`\"]", r"\b(one|single|uma|única)\b")
+        self.assert_says(text, "posterior ao último commit da spec", r"\b(after|later|newer|posterior|depois)", r"\b(last|latest|último)\b",
+                         r"\bcommit")
+        self.assert_says(text, "o agente nunca escreve a aprovação", never, r"\b(write|post|comment|escrev|comenta|public)", r"\b(agente?|you|você)\b",
+                         r"aprov|approv")
+        self.assertRegex(text, r"approve SPEC-\S+.*--via", "o comando que registra a aprovação, com o link")
+
+    def test_the_skill_points_to_the_commands(self):
+        """SPEC-0128:UT-08 — o SKILL.md apresenta `brief`, `approve`, o guia e a opção que encerra a espera."""
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        for words in (r"\bbrief\b", r"\bapprove SPEC-", r"references/approvals/", r"--approvals-checked"):
+            self.assertRegex(skill, words)
+
+
+# ---------------------------------------------------------------- IT-01
+
+class ApprovalCycleTest(ApprovalTest):
+    def test_only_the_changed_contract_is_accused(self):
+        """SPEC-0128:IT-01 — em processos de verdade: aprova duas, muda o contrato de uma, e o `validate` acusa só ela."""
+        self.wait("SPEC-0001", "SPEC-0002")
+        root = self.p.root
+        out = process(root, "brief")
+        self.assertEqual(out.returncode, 0, seen(out))
+        for sid in ("SPEC-0001", "SPEC-0002"):
+            self.assertIn(sid, out.stdout)
+        out = process(root, "approve", "SPEC-0001", "SPEC-0002", "--by", "ana", "--via", LINK)
+        self.assertEqual(out.returncode, 0, seen(out))
+        out = process(root, "validate")
+        self.assertEqual(out.returncode, 0, seen(out))
+        self.p.edit("SPEC-0002", *CONTRACT_EDITS["full"]["o Mapa de Comportamentos"])
+        out = process(root, "validate")
+        self.assertEqual(out.returncode, 1, seen(out))
+        errors = [line for line in out.stdout.splitlines() if line.startswith("ERROR")]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("SPEC-0002", errors[0])
+        self.assertEqual(process(root, "validate", "SPEC-0001").returncode, 0)
+        self.assertEqual(process(root, "validate", "SPEC-0002").returncode, 1)
+
+    def test_in_private_mode_nothing_reaches_the_team_repository(self):
+        """SPEC-0128:IT-01 — no modo privado, a aprovação é versionada no spec_root e nada aparece no repositório do time."""
+        p = PrivateProject(self.tmp / "privado")
+        sid = p.new("full", "Carrinho")
+        ready(p, sid)
+        self.wait(sid, p=p)
+        self.assertIn(sid, self.cli(p, "brief").stdout)
+        until = dt.datetime.now(dt.timezone.utc).replace(microsecond=0) + 2 * HOUR
+        self.assertEqual(self.start(p, until=until).returncode, 0, "preparo do teste")
+
+        def clean():
+            self.assertEqual(git(p.e.spec_root, "status", "--porcelain"), "", "nada solto no spec_root")
+            self.assertEqual((p.e.repo_status(), sorted(files(p.e.repo))), ("", ["README.md"]), "nada no repositório do time")
+
+        self.assert_checks(sid, p=p)
+        self.assert_no_work(self.checked(p), sid)
+        self.assert_no_work(self.next(p), sid)
+        clean()
+        self.approved(sid, p=p, via=LINK)
+        clean()
+        self.assertEqual((front(p, sid)["status"], front(p, sid)["approved_via"]), ("approved", LINK))
+        self.assert_works_on(sid, p)
+        p.edit(sid, *CONTRACT_EDITS["full"]["o Mapa de Comportamentos"])
+        self.assertEqual(p.run("validate", sid).returncode, 1)
+        self.assertRegex(self.why(self.next(p), sid), r"(?i)contrato|emenda")
+
+
+if __name__ == "__main__":
+    unittest.main()
