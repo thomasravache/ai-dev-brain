@@ -4,7 +4,7 @@ title: "gluon-spec: PRs sem conflito de índice e versão"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -173,8 +173,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -188,7 +188,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — aced9bc | 2026-12-23 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-23 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-23 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — bf63e1e | 2026-12-23 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 9e31f57, 4 majors e 6 minors (ACH-01 a ACH-10) — 9e31f57
@@ -274,7 +274,7 @@ N/A — `type: feature`. Red em 2762c03 e 9801d1a (G1), ebe50f5, 952e0cd e 7397d
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -285,7 +285,7 @@ N/A — `type: feature`. Red em 2762c03 e 9801d1a (G1), ebe50f5, 952e0cd e 7397d
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em aced9bc.
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em aced9bc; CI verde no PR #107 em 61b0697 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51429266898/51429266991).
 
 ### Pendências
 - No primeiro PR de versão, completar à mão as seções da boson-atlas e da neutrino-vault, que saem vazias.
