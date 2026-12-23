@@ -159,8 +159,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_properties.py`, com a tag `SPEC-0135:<ID>`, falhando pelo motivo certo
-- [ ] Green: `properties` e `test_property`, tabela nos modelos, `testing.md` e ADR de base `testes`
-- [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
+- [x] Green: `properties` e `test_property`, tabela nos modelos, `testing.md` e ADR de base `testes`
+- [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
