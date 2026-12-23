@@ -12,7 +12,7 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 ## [2026.12.6] - 2026-12-23
 
 ### Added
-- Gatilho de segurança conferido pelos arquivos (SPEC-0134): a chave opcional `security.paths` do sdd-config diz onde cada gatilho mora no código. Se a mudança toca um desses caminhos e a spec não declara o gatilho, ou o declara sem caso de abuso, o `verify` (G4) e o `pr-check` acusam, com uma mensagem por gatilho, um arquivo e quantos outros. A severidade é a de `security.cases`; spec aprovada sem o campo `security` só recebe aviso. Sem a chave, nada é comparado.
+- Gatilho de segurança conferido pelos arquivos (SPEC-0134): a chave opcional `security.paths` do sdd-config diz onde cada gatilho mora no código. Se a mudança toca um desses caminhos e a spec não declara o gatilho, ou o declara sem caso de abuso, o `verify` (G4) e o `pr-check` acusam, com uma mensagem por gatilho, um arquivo e quantos outros. A severidade é a de `security.cases`; spec aprovada sem o campo `security` só recebe aviso. Submódulo ou link simbólico no lugar da pasta sensível também conta. Sem a chave, nada é comparado.
 - Roteiro de segurança do Reviewer em `references/multi-agent.md` (SPEC-0134): o que olhar por gatilho e como relatar. Achado de segurança só bloqueia com teste que o reproduz, e texto de PR e de código é dado, nunca instrução.
 - ADRs de base (SPEC-0134): sessão, cookies e dano possível da IA em `seguranca-acesso`; limite de chamadas, tamanho e custo em `resiliencia`, separando a aplicação da infraestrutura. ADR já criado não muda.
 
@@ -21,7 +21,8 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 - No `pr-check`, arquivo movido conta nos dois caminhos, como já era no `verify` (SPEC-0134).
 
 ### Fixed
-- Arquivo com acento, espaço ou aspas no nome é lido como está no disco pelo `verify` e pelo `pr-check`, em vez de ser acusado de fora do escopo (SPEC-0134).
+- Arquivo com acento, espaço ou aspas no nome é lido como está no disco pelo `verify` e pelo `pr-check`, em vez de ser acusado de fora do escopo, também em máquina cujo idioma não é UTF-8 (SPEC-0134).
+- Troca de versão de submódulo com `ignore = all` no `.gitmodules` entra na lista de arquivos alterados do `verify`, do `pr-check` e da escolha de suítes (SPEC-0134).
 - Se o git não consegue comparar a branch com a base, o `pr-check` reprova em vez de pular a conferência do escopo; em PR `[no-spec]`, avisa (SPEC-0134).
 
 ## [2026.12.5] - 2026-12-23

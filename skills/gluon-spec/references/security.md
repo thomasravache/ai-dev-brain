@@ -195,7 +195,8 @@ Whoever writes the spec may forget a trigger. With `security.paths`, `verify` (G
 [G4] FAIL  src/billing/cupom.py é 'dinheiro', e a spec não tem caso de abuso para ele
 ```
 
-- One message per trigger. A file may match more than one, and each trigger counts. A moved file counts in the old and in the new path.
+- One message per trigger. A file may match more than one, and each trigger counts. A moved file counts in the old and in the new path. A submodule or symbolic link in the place of the folder counts as the folder.
+- Paths are case-sensitive, as in `touches`: `src/Billing/**` doesn't match `src/billing/cupom.py`.
 - `security: none` counts as not declared. A trigger in `waived` and the files in `scope_exempt` are ignored.
 - A spec approved before the field existed, without `security` in the frontmatter, only gets a warning.
 - To fix it, amend the spec: the trigger, the abuse case and its test.

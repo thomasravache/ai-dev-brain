@@ -2139,7 +2139,8 @@ def security_path_results(project: Project, doc: Doc, files) -> list:
     declared = doc.list("security")
     covered = {dict(zip([norm(c) for c in header], row)).get("gatilho") for header, rows in abuse_cases(doc)[1] for row in rows}
     for trigger, patterns in settings["paths"].items():
-        found = [f for f in files if matches_any(f, patterns)]
+        # Com a barra: submódulo ou link no lugar da pasta aparece no git só com o nome dela.
+        found = [f for f in files if matches_any(f, patterns) or matches_any(f + "/", patterns)]
         if not found or trigger in settings["waived"] or (trigger in declared and trigger in covered):
             continue
         more = f" (e mais {len(found) - 1})" if len(found) > 1 else ""
@@ -3032,12 +3033,12 @@ def cmd_index(project: Project, stdout: bool):
     return 0
 
 
-def run_git(root: Path, *args, input=None, env=None, errors=None):
+def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
     """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro).
-    errors: tratamento de bytes fora da codificação na saída (padrão: exceção)."""
+    encoding: codificação da saída (padrão: a da máquina); errors: o que fazer com bytes fora dela (padrão: exceção)."""
     full_env = dict(os.environ, **env) if env else None
     result = subprocess.run(["git", *args], check=False, cwd=root, capture_output=True, text=True, input=input,
-                            env=full_env, errors=errors)
+                            env=full_env, encoding=encoding, errors=errors)
     return result.returncode, result.stdout, result.stderr
 
 
@@ -3652,7 +3653,8 @@ def diff_files(root: Path, *args):
     """Caminhos de um `git diff-tree`, como estão no disco (sem as aspas e os escapes do git); None se o git falhar.
     Arquivo movido conta nos dois caminhos. Byte fora da codificação e caractere de controle (ex.: quebra de linha) no nome
     viram o caractere de substituição: os padrões de pasta continuam casando, e o nome cabe numa linha da saída."""
-    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", *args, errors="replace")
+    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", *args,
+                           encoding="utf-8", errors="replace")
     return [re.sub(r"[\x01-\x1f\x7f]", "\ufffd", f) for f in out.split("\0") if f] if code == 0 else None
 
 
