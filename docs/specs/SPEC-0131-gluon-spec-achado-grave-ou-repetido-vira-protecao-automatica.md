@@ -219,10 +219,10 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-16 e IT-01 em `skills/gluon-spec/tests/test_findings.py`, com a tag `SPEC-0131:<ID>`, falhando pelo motivo certo
-- [ ] Red (Emenda 4): UT-17 a UT-20 no mesmo arquivo, falhando pelo motivo certo
-- [ ] Green (Emenda 4): ordem por data e hora, prova em checkouts limpos, `--red` ancestral e morte por sinal
-- [ ] Green: `finding`, `guard`, `guardrails`, a cobrança no G4, `validate` e `pr-check`, e `references/guardrails.md`
-- [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
+- [x] Red (Emenda 4): UT-17 a UT-20 no mesmo arquivo, falhando pelo motivo certo
+- [x] Green (Emenda 4): ordem por data e hora, prova em checkouts limpos, `--red` ancestral e morte por sinal
+- [x] Green: `finding`, `guard`, `guardrails`, a cobrança no G4, `validate` e `pr-check`, e `references/guardrails.md`
+- [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
