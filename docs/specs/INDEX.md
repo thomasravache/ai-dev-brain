@@ -5,7 +5,7 @@
 ## Saúde
 
 - Validação (G0): **12 erro(s), 28 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 10, approved 4, in-progress 1, implemented 99
+- Specs: proposed 10, approved 4, implemented 100
 - Impedimentos: **2 aberto(s)**, 32 resolvido(s)
 
 ## Impedimentos Abertos
@@ -30,27 +30,26 @@ Perfil: **minimo**
 
 ## Plano de Execução
 
-**Em andamento:** SPEC-0126  
+**Em andamento:** —  
 **Paradas por impedimento:** —  
-**Próximo lote:** —
+**Próximo lote:** SPEC-0108
 
 | Onda | Spec | Título | Tier/Tam. | Status | Prontidão | Observação |
 |---|---|---|---|---|---|---|
-| 1 | SPEC-0126 | gluon-spec: só os testes afetados até o G5 | full/M | in-progress | 🔄 em andamento |  |
-| 1 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) |  |
-| 2 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 36d) | saiu da onda 1: arquivos em comum com SPEC-0126 |
-| 3 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0126; saiu da onda 2: arquivos em comum com SPEC-0073 |
-| 4 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
-| 5 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0126; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113 |
+| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 36d) |  |
+| 2 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073 |
+| 3 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
+| 4 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
+| 5 | SPEC-0028 | second-brain: padrões de cópia de conflito reais por provedor | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118 |
+| 5 | SPEC-0119 | neutrino-vault: store, copy e find recusam nome e termo que começam com hífen | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118 |
 | 6 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo |
 | 7 | SPEC-0085 | boson-atlas: guardar o que o agente descobre (notas propostas e confirmadas) e cobertura do atlas | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo |
-| 8 | SPEC-0119 | neutrino-vault: store, copy e find recusam nome e termo que começam com hífen | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0126; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085 |
-| 9 | SPEC-0120 | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0126, SPEC-0028; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0119 |
-| 10 | SPEC-0125 | gluon-spec: PRs sem conflito de índice e versão | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0126; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0119; saiu da onda 9: arquivos em comum com SPEC-0120 |
-| 11 | SPEC-0127 | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0126; saiu da onda 2: arquivos em comum com SPEC-0073; saiu da onda 3: arquivos em comum com SPEC-0108; saiu da onda 4: arquivos em comum com SPEC-0113; saiu da onda 5: arquivos em comum com SPEC-0118; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0119; saiu da onda 9: arquivos em comum com SPEC-0120; saiu da onda 10: arquivos em comum com SPEC-0125 |
-| 12 | SPEC-0128 | gluon-spec: fila de specs, aprovação em lote e pelo celular | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
-| 13 | SPEC-0129 | gluon-spec: relatório de volta e decisões a confirmar | full/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 12: arquivos em comum com SPEC-0128 |
-| 14 | SPEC-0130 | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 12: arquivos em comum com SPEC-0128; saiu da onda 13: arquivos em comum com SPEC-0129 |
+| 8 | SPEC-0120 | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118; saiu da onda 5: arquivos em comum com SPEC-0028, SPEC-0119; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085 |
+| 9 | SPEC-0125 | gluon-spec: PRs sem conflito de índice e versão | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118; saiu da onda 5: arquivos em comum com SPEC-0119; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0120 |
+| 10 | SPEC-0127 | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118; saiu da onda 5: arquivos em comum com SPEC-0119; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0120; saiu da onda 9: arquivos em comum com SPEC-0125 |
+| 11 | SPEC-0128 | gluon-spec: fila de specs, aprovação em lote e pelo celular | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
+| 12 | SPEC-0129 | gluon-spec: relatório de volta e decisões a confirmar | full/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 11: arquivos em comum com SPEC-0128 |
+| 13 | SPEC-0130 | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 11: arquivos em comum com SPEC-0128; saiu da onda 12: arquivos em comum com SPEC-0129 |
 
 ## Épicos
 
@@ -70,7 +69,7 @@ Perfil: **minimo**
 | SPEC-0093 | photon-brain: uso pelo conector e em sessão na nuvem (listas, achar o vault, fuso e sessão sem a pasta) | in-progress | 5/7 implementadas |
 | SPEC-0095 | boson-atlas: verificação completa depois do deploy — dependências, sinais e funcional | implemented | 11/11 implementadas |
 | SPEC-0114 | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | approved | 3/5 implementadas |
-| SPEC-0124 | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | proposed | 0/6 implementadas |
+| SPEC-0124 | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | proposed | 1/6 implementadas |
 
 ## Grafo de Dependências
 
@@ -105,7 +104,6 @@ flowchart LR
   end
   subgraph E0124["SPEC-0124 · gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora"]
     S0125["SPEC-0125<br/>gluon-spec: PRs sem conflito de índice …"]:::proposed
-    S0126["SPEC-0126<br/>gluon-spec: só os testes afetados até o…"]:::inprogress
     S0127["SPEC-0127<br/>gluon-spec: mandato e laço, o que fazer…"]:::proposed
     S0128["SPEC-0128<br/>gluon-spec: fila de specs, aprovação em…"]:::proposed
     S0129["SPEC-0129<br/>gluon-spec: relatório de volta e decisõ…"]:::proposed
@@ -265,7 +263,7 @@ flowchart LR
 | [SPEC-0123](SPEC-0123-fermion-o-que-e-o-conjunto-e-seus-principios-com-agnostico-e.md) | Fermion: o que é o conjunto e seus princípios, com agnóstico em primeiro | lite | feature | implemented | 2026-12-23 | — | — | — |
 | [SPEC-0124](SPEC-0124-gluon-spec-modo-autonomo-o-trabalho-segue-dentro-de-um-manda.md) | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | epic | feature | proposed | 2026-12-23 | — | — | — |
 | [SPEC-0125](SPEC-0125-gluon-spec-prs-sem-conflito-de-indice-e-versao.md) | gluon-spec: PRs sem conflito de índice e versão | full | feature | proposed | 2026-12-23 | SPEC-0124 | — | — |
-| [SPEC-0126](SPEC-0126-gluon-spec-so-os-testes-afetados-ate-o-g5.md) | gluon-spec: só os testes afetados até o G5 | full | feature | in-progress | 2026-12-23 | SPEC-0124 | — | — |
+| [SPEC-0126](SPEC-0126-gluon-spec-so-os-testes-afetados-ate-o-g5.md) | gluon-spec: só os testes afetados até o G5 | full | feature | implemented | 2026-12-23 | SPEC-0124 | — | — |
 | [SPEC-0127](SPEC-0127-gluon-spec-mandato-e-laco-o-que-fazer-agora-ou-por-que-parar.md) | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full | feature | proposed | 2026-12-23 | SPEC-0124 | — | — |
 | [SPEC-0128](SPEC-0128-gluon-spec-fila-de-specs-aprovacao-em-lote-e-pelo-celular.md) | gluon-spec: fila de specs, aprovação em lote e pelo celular | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
 | [SPEC-0129](SPEC-0129-gluon-spec-relatorio-de-volta-e-decisoes-a-confirmar.md) | gluon-spec: relatório de volta e decisões a confirmar | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
