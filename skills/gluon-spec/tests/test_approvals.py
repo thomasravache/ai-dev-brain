@@ -722,6 +722,9 @@ class FingerprintTest(ApprovalTest):
         """{o que houve: o que fica no lugar da linha `approved_contract:` que o `approve` gravou}."""
         digest = SHA256_RE.search(line).group()
         return {
+            "vazio": "approved_contract:",
+            "vazio entre aspas": 'approved_contract: ""',
+            "nulo": "approved_contract: null",
             "texto": "approved_contract: sim",
             "cortado": f"approved_contract: {digest[:40]}",
             "lista": "approved_contract: [a, b]",
@@ -816,6 +819,19 @@ class QueueTest(ApprovalTest):
         self.started()
         self.assert_no_work(self.next())
 
+    def test_an_epic_that_waits_is_to_be_checked(self):
+        """SPEC-0128:UT-07 — épico proposto com o `validate` limpo também é espera; aprovado, o trabalho são as filhas."""
+        self.wait(EPIC)
+        self.p.set("SPEC-0005", status="implemented")
+        self.started(scope=(EPIC,))
+        self.assertRegex(self.why(self.assert_works_on("SPEC-0006", msg="a filha aprovada vem antes"), EPIC), "H1")
+        self.p.set("SPEC-0006", status="implemented")
+        self.assert_checks(EPIC)
+        self.assert_no_work(self.checked(), EPIC)
+        self.assert_no_work(self.next(), EPIC)
+        self.approved(EPIC)
+        self.assertEqual(self.assert_no_work(self.next())["skipped"], [])
+
     def test_what_depends_on_the_person_is_not_a_draft(self):
         """SPEC-0128:UT-07 — (guarda) rascunho com questão em aberto, impedimento ou conflito vai para `skipped`: `no_work`."""
         def question():
@@ -873,8 +889,9 @@ class QueueTest(ApprovalTest):
                 self.waiting(block)
                 self.clock = NOW + minutes * MINUTE - SECOND
                 self.assert_no_work(self.next(), msg="um segundo antes")
-                self.clock = NOW + minutes * MINUTE + SECOND
-                self.assert_checks("SPEC-0001", msg="um segundo depois")
+                for late in (SECOND, 0 * SECOND):  # por último, o instante exato em que o prazo se completa
+                    self.clock = NOW + minutes * MINUTE + late
+                    self.assert_checks("SPEC-0001", msg=f"{late} depois do prazo")
                 self.assert_no_work(self.checked(), msg="conferido outra vez")
                 self.clock += minutes * MINUTE - SECOND
                 self.assert_no_work(self.next(), msg="o prazo recomeça na nova conferência")
@@ -1061,6 +1078,29 @@ class ConfigTest(ApprovalTest):
         self.approved("SPEC-0001", via=LINK)
         self.assertEqual(front(self.p, "SPEC-0001")["approved_via"], LINK)
         self.assert_valid()
+
+    def test_the_approval_by_comment_needs_approvers(self):
+        """SPEC-0128:UT-03 — `pr-comment` sem `approvers`, ou com a lista vazia, é erro: nenhum comentário poderia valer."""
+        for label, block in (("sem a chave", ""), ("lista vazia", "approvers: []\n"), ("chave sem valor", "approvers:\n")):
+            with self.subTest(label):
+                self.config(self.p, f"h1_policy: pr-comment\n{block}")
+                errors = self.errors()
+                self.assertTrue(errors, "o `validate` reprova")
+                for line in errors:
+                    self.assertRegex(line, r"sdd-config.*approvers", "o erro é a falta de `approvers`, e não a política")
+
+    def test_an_empty_list_is_the_same_as_no_list(self):
+        """SPEC-0128:UT-03 — nas outras políticas, `approvers: []` vale como não declarada: qualquer nome aprova."""
+        for policy in ("", "h1_policy: chat\n", "h1_policy: pr-approval\n"):
+            with self.subTest(policy=policy):
+                self.p = self.project()
+                self.config(self.p, f"{policy}approvers: []\n")
+                self.assert_valid()
+                self.wait("SPEC-0001")
+                self.approved("SPEC-0001", by="carla", via=LINK)
+                self.p.edit("SPEC-0001", *CONTRACT_EDITS["full"]["o bloco do contrato"])
+                self.amend("SPEC-0001", "carla, 2026-03-10")
+                self.assert_valid("na emenda também")
 
     def test_malformed_approvers_are_an_error(self):
         """SPEC-0128:UT-03 — `approvers` malformado é erro do sdd-config no `validate`, que diz a chave."""
