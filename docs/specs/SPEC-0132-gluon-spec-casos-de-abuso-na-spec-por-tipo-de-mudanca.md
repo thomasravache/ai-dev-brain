@@ -201,16 +201,33 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=108, skipped=1)) — 9cc5c38 | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
-| G4 Review | PENDING | | |
+| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 48a0864 — 3 major (configuração inválida desliga a cobrança no validate por spec e no G0; dois testes do catálogo não provam o bloqueio) e 7 minor | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
 
+### Histórico de reprovações
+- G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 48a0864 — 3 major (configuração inválida desliga a cobrança no validate por spec e no G0; dois testes do catálogo não provam o bloqueio) e 7 minor — 48a0864
+
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-23T12:33:27Z | review | major | configuracao-invalida-falha-aberta | 48a0864: security.cases escrito errado vira warn no validate por spec e no gate G0, sem aviso |  |  |  |
+| ACH-02 | 2026-12-23T12:33:27Z | review | major | teste-nao-prova-o-bloqueio | 48a0864: catálogo: o teste de segredo-no-repositorio passa com uma chave real commitada em outro arquivo |  |  |  |
+| ACH-03 | 2026-12-23T12:33:28Z | review | major | teste-nao-prova-o-bloqueio | 48a0864: catálogo: o teste de instrucao-injetada não cobre a ação grave que a pessoa pode fazer |  |  |  |
+| ACH-04 | 2026-12-23T12:33:28Z | review | minor | linha-de-tabela-ignorada | 48a0864: linha da tabela sem a barra final, ou depois de linha em branco, some em silêncio |  |  |  |
+| ACH-05 | 2026-12-23T12:33:28Z | review | minor | motivo-vazio-aceito | 48a0864: security: none aceita N/A dentro de uma célula e o texto literal do modelo |  |  |  |
+| ACH-06 | 2026-12-23T12:33:28Z | review | minor | dispensa-de-gatilho-inexistente | 48a0864: security.waived com gatilho que não existe é aceito |  |  |  |
+| ACH-07 | 2026-12-23T12:33:28Z | review | minor | regra-sem-teste | 48a0864: oito regras quebradas de propósito não eram pegas por test_abuse_cases.py |  |  |  |
+| ACH-08 | 2026-12-23T12:33:28Z | review | minor | requisito-nao-corresponde | 48a0864: catálogo: AISVS 2.1.3 trata de filtro, que o próprio texto diz não ser o bloqueio |  |  |  |
+| ACH-09 | 2026-12-23T12:33:28Z | review | minor | bloqueio-incompleto | 48a0864: catálogo: arquivo-gigante, arquivo-disfarcado, abuso-de-recurso e chave-no-navegador cobrem só parte do ataque |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
