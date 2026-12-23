@@ -86,7 +86,7 @@ python3 -m unittest discover -s skills/gluon-spec/tests       # suíte da gluon-
 python3 -m unittest discover -s skills/photon-brain/tests     # suíte da photon-brain, inclui os testes de arquitetura
 python3 -m unittest discover -s skills/boson-atlas/tests      # suíte da boson-atlas, inclui os testes de arquitetura
 python3 -m unittest discover -s skills/neutrino-vault/tests   # suíte da neutrino-vault, inclui os testes de arquitetura
-python3 -m unittest discover -s tests/plugin                  # plugin e marketplace (SPEC-0053) e nomes das skills (SPEC-0055)
+python3 -m unittest discover -s tests/plugin                  # plugin e marketplace (SPEC-0053), nomes das skills (SPEC-0055) e identidade do Fermion (SPEC-0123)
 uvx ruff check                                                 # lint (Ruff 0.17, configurado em ruff.toml)
 ```
 
@@ -102,11 +102,11 @@ O conjunto usa a marca **Fermion** (`fermion-lab` no marketplace e, no futuro, n
 
 | Nome | Antes | Por quê |
 |---|---|---|
-| **Fermion** (`fermion-lab`, futuro) | ai-dev-brain | os férmions são as partículas de matéria (quarks e elétrons): o conjunto é a matéria em que os agentes trabalham, e as skills são bósons, as forças que a mantêm junta; "lab" é o lugar de experimento e construção |
+| **Fermion** (`fermion-lab`, futuro) | ai-dev-brain | os férmions são as partículas de matéria (quarks e elétrons): o conjunto é a matéria em que os agentes trabalham, e as skills são bósons, as forças que a mantêm junta (menos o neutrino, que também é férmion); "lab" é o lugar de experimento e construção |
 | `gluon-spec` | `sdd-management` | o glúon segura os quarks dentro de prótons e nêutrons, como specs, gates e aprovações seguram a entrega |
 | `photon-brain` | `second-brain` | olhar uma estrela é ver a luz do passado: o fóton é memória viajando |
 | `boson-atlas` | `org-atlas` | os bósons carregam as interações entre partículas; o atlas mapeia as interações entre os sistemas |
 | `neutrino-vault` | (nome original) | o neutrino atravessa a matéria quase sem interagir, como o segredo atravessa o agente sem ser visto |
-| **Muon** (futuro) | probes | múons "radiografaram" a Grande Pirâmide sem mover uma pedra: ver por dentro sem alterar |
+| **Muon** (nome reservado) | probes | múons "radiografaram" a Grande Pirâmide sem mover uma pedra: ver por dentro sem alterar; as probes já estão na `boson-atlas` (`atlas.py probe`) |
 
 Alternativas descartadas e a checagem de disponibilidade dos nomes (2026-11-12): SPEC-0031, seção "Nomes e por quê".
