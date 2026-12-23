@@ -261,7 +261,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-01 | 2026-12-23T11:30:44Z | review | major | repeticao-ordem-ambigua | 556a332: achados da mesma classe no mesmo dia cobravam a spec errada, porque a tabela só guardava o dia |  |  |  |
 | ACH-02 | 2026-12-23T11:30:44Z | review | major | prova-com-arquivo-fora-do-git | 556a332: o guard rodava o HEAD na pasta da pessoa, e arquivo não versionado fazia a prova passar |  |  |  |
 | ACH-03 | 2026-12-23T11:30:44Z | review | major | prova-com-arquivo-fora-do-git | 556a332: dependência ignorada pelo git fazia o --red falhar pelo ambiente, e não pela regra |  |  |  |
-| ACH-04 | 2026-12-23T11:30:45Z | review | major | id-de-outra-spec-no-plano | 34898fe: citar SPEC-0078:CH-02 na seção 7 faz o verify cobrar CH-02 desta spec |  |  |  |
+| ACH-04 | 2026-12-23T11:30:45Z | review | major | id-de-outra-spec-no-plano | 34898fe: citar SPEC-0078:CH-02 na seção 7 faz o verify cobrar CH-02 desta spec | spec:SPEC-0136 | — | — |
 | ACH-05 | 2026-12-23T11:30:45Z | review | major | prova-fora-do-projeto | 34898fe: com o projeto numa subpasta do repositório, o guard roda o comando na raiz do git |  |  |  |
 | ACH-06 | 2026-12-23T11:30:45Z | review | minor | repeticao-ordem-ambigua | 34898fe: dois finding no mesmo segundo podem cobrar o achado anterior |  |  |  |
 | ACH-07 | 2026-12-23T11:30:45Z | review | minor | limpeza-incompleta | 34898fe: hook post-checkout que falha deixa registro de worktree |  |  |  |

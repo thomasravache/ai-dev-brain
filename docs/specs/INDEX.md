@@ -4,8 +4,8 @@
 
 ## Saúde
 
-- Validação (G0): **10 erro(s), 28 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 10, approved 8, in-progress 2, implemented 99
+- Validação (G0): **10 erro(s), 29 aviso(s)** — rode `spec_graph.py validate`
+- Specs: proposed 11, approved 8, in-progress 2, implemented 99
 - Impedimentos: **2 aberto(s)**, 34 resolvido(s)
 
 ## Impedimentos Abertos
@@ -56,6 +56,7 @@ Perfil: **minimo**
 | 17 | SPEC-0128 | gluon-spec: fila de specs, aprovação em lote e pelo celular | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
 | 18 | SPEC-0129 | gluon-spec: relatório de volta e decisões a confirmar | full/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 17: arquivos em comum com SPEC-0128 |
 | 19 | SPEC-0130 | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 17: arquivos em comum com SPEC-0128; saiu da onda 18: arquivos em comum com SPEC-0129 |
+| 20 | SPEC-0136 | gluon-spec: o plano de testes pode citar teste de outra spec | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 3: arquivos em comum com SPEC-0073; saiu da onda 4: arquivos em comum com SPEC-0108; saiu da onda 5: arquivos em comum com SPEC-0113; saiu da onda 6: arquivos em comum com SPEC-0118; saiu da onda 7: arquivos em comum com SPEC-0132; saiu da onda 8: arquivos em comum com SPEC-0133; saiu da onda 9: arquivos em comum com SPEC-0134; saiu da onda 10: arquivos em comum com SPEC-0135; saiu da onda 11: arquivos em comum com SPEC-0083; saiu da onda 12: arquivos em comum com SPEC-0085; saiu da onda 13: arquivos em comum com SPEC-0119; saiu da onda 14: arquivos em comum com SPEC-0120; saiu da onda 15: arquivos em comum com SPEC-0125; saiu da onda 16: arquivos em comum com SPEC-0127; saiu da onda 17: arquivos em comum com SPEC-0128; saiu da onda 18: arquivos em comum com SPEC-0129; saiu da onda 19: arquivos em comum com SPEC-0130 |
 
 ## Épicos
 
@@ -87,6 +88,7 @@ flowchart LR
   S0083["SPEC-0083<br/>boson-atlas: coletor de infraestrutura …"]:::proposed
   S0085["SPEC-0085<br/>boson-atlas: guardar o que o agente des…"]:::proposed
   S0120["SPEC-0120<br/>photon-brain e neutrino-vault: detector…"]:::proposed
+  S0136["SPEC-0136<br/>gluon-spec: o plano de testes pode cita…"]:::proposed
   subgraph E0016["SPEC-0016 · Second brain: skill de segundo cérebro no Obsidian"]
     S0023["SPEC-0023<br/>second-brain: manutenção do vault (lint)"]:::implemented
   end
@@ -148,6 +150,7 @@ flowchart LR
   S0131 --> S0134
   S0132 --> S0134
   S0132 --> S0135
+  S0131 --> S0136
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -293,6 +296,7 @@ flowchart LR
 | [SPEC-0133](SPEC-0133-gluon-spec-varreduras-de-seguranca-por-camada-com-ausencia-v.md) | gluon-spec: varreduras de segurança por camada, com ausência visível | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0132 | — |
 | [SPEC-0134](SPEC-0134-gluon-spec-gatilho-de-seguranca-conferido-pelos-arquivos-e-r.md) | gluon-spec: gatilho de segurança conferido pelos arquivos e roteiro do revisor | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0131, SPEC-0132 | — |
 | [SPEC-0135](SPEC-0135-gluon-spec-propriedades-testadas-com-muitas-entradas.md) | gluon-spec: propriedades testadas com muitas entradas | full | feature | approved | 2026-12-23 | SPEC-0065 | SPEC-0132 | — |
+| [SPEC-0136](SPEC-0136-gluon-spec-o-plano-de-testes-pode-citar-teste-de-outra-spec.md) | gluon-spec: o plano de testes pode citar teste de outra spec | lite | fix | proposed | 2026-12-23 | — | SPEC-0131 | — |
 
 ## ADRs
 
