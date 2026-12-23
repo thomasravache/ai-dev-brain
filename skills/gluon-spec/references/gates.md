@@ -110,7 +110,8 @@ affected_gates: [G1, G2]         # default; [] turns the selection off; only G1 
 - **When in doubt, everything runs:** a changed file without a suite, only suites with an empty `run`, no merge-base or an invalid configuration → the complete `test`. `gate SPEC-X G1|G2 --run --full` forces it.
 - One failing suite doesn't stop the others: the evidence names each one. In G1, one red suite is enough for red.
 - **`paths` lists everything the suite's tests depend on,** not only its own folder: shared code, fixtures, files the tests read. The tool doesn't infer dependencies. A missing path hides a failure until G5; an extra one only costs time.
-- `validate` reports an ERROR for a suite without `paths` or without the `run` key, another gate in `affected_gates`, or `test_suites` without `test`.
+- **`sdd-config.yml` is a file like any other:** if it falls in a suite with an empty `run` (e.g. `docs/**`), changing it triggers no suite. List it in the suite that tests the configuration, if there is one.
+- `validate` reports an ERROR for a suite without `paths` or without the `run` key, another gate in `affected_gates`, or `test_suites` without `test`. It also rejects, with the line, anything in the block the tool can't read whole: a suite name outside letters, digits, `_` and `-`, a repeated name, a `[...]` list split across lines (use one `- item` per line), or a comma inside a path (`{a,b}` isn't supported: one item per path).
 - Evidence: `suítes afetadas 1/4: api exit 0 (OK)` (suites run / suites with a command) or `suíte completa (scripts/x.sh sem suíte): test exit 0 (OK)`.
 
 ## G3 — Architecture
