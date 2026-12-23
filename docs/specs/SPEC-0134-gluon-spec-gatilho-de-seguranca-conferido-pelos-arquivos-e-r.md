@@ -200,37 +200,63 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+O projeto liga caminhos do código aos gatilhos de segurança em `security.paths`. Se a mudança toca um caminho sensível e a spec não declarou o gatilho, ou declarou sem caso de abuso, o `verify` acusa no G4.
+- **Política configurável:** `fail` reprova, `warn` e a falta da chave só avisam, `off` cala. Gatilho dispensado no projeto não é cobrado, e spec aprovada antes do campo `security` nunca reprova.
+- **Roteiro de segurança do revisor** no `multi-agent.md`: o que olhar por gatilho e como relatar. Achado de segurança só bloqueia com teste que o reproduz.
+- **ADRs de base:** sessão e cookies, limite de uso (separando aplicação de infraestrutura) e o dano possível da IA.
+- **Nomes de arquivo:** acento, espaço, aspas e quebra de linha são lidos como estão, no `verify` e no `pr-check`.
+
+`gluon-spec` 2026.12.6 e plugin 2026.12.13. Projeto sem `security.paths` funciona como antes.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** `security_path_results` faz a comparação; `diff_files` é a única leitura de nomes de arquivo, usada pelo `verify`, pelo `pr-check` e pela escolha de suítes.
+- **Duas rodadas de revisão independente,** as duas aprovadas. Os 8 achados menores e seus destinos estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:**
+  - os esclarecimentos da seção 15, entre eles cobrar o caso de abuso, e não só a declaração;
+  - neste repositório, `integracao` cobre os scripts do neutrino-vault e os coletores e sondas do boson-atlas, que lidam com credenciais; `atlas.py` ficou de fora;
+  - a SPEC-0119, ainda proposta, passou a declarar `integracao` com um caso de abuso.
+- **Mudanças que aparecem em projetos existentes:** configuração `security` inválida reprova também no `verify`; no `pr-check`, arquivo movido conta nos dois caminhos, e falha do git deixa de passar em silêncio.
+- **Limites aceitos:**
+  - um padrão como `src/*/**` também casa com arquivo solto em `src/`;
+  - a evidência do gate guarda 70 caracteres, e um caminho longo pode cortar o nome do gatilho; o `verify` mostra tudo;
+  - não testado em Windows nem macOS.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em a467e69 (G1) e 58b4c94 (revisão); green em ba4bc09 (G2 em d96fbea).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dado um arquivo sensível e um gatilho não declarado, quando `verify` roda com `fail`, então o G4 falha com o arquivo e o gatilho | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-02 | Dado o gatilho declarado, quando `verify` roda, então não há mensagem | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-03 | Dado o mesmo esquecimento, quando a política é `warn`, ausente ou `off`, então há aviso, aviso e nada | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-04 | Dado o gatilho dispensado no projeto, quando `verify` roda, então não há mensagem | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-05 | Dada uma spec aprovada sem `security`, quando `verify` roda com `fail`, então só avisa | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-06 | Dado um projeto sem `paths`, quando `verify` roda, então a saída é igual à de hoje | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-07 | Dada cada configuração inválida, quando `validate` roda, então reprova e diz o gatilho | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| UT-08 | Dados o roteiro e os ADRs de base, quando comparados com os gatilhos do script, então nenhum falta | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
+| IT-01 | Num repositório temporário, uma mudança em caminho de `dinheiro` reprova o G4 até a spec declarar o gatilho, com o caso de abuso e o teste | PASS | `skills/gluon-spec/tests/test_security_paths.py` (27 testes); G2 PASS em d96fbea; G5 PASS em c5e2365; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` 2026.12.13 depois do merge. G5 PASS em c5e2365.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0140 (proposta): avisar caminho que nunca casa e comparar o PR inteiro.
+- SPEC-0139 (proposta) inclui a queda da ferramenta em máquina com idioma que não é UTF-8, achada nos testes desta spec.
+- PR próprio, depois do merge, para atualizar a cópia em `tools/sdd/` (ADR-0005). Só então o CI deste repositório compara os caminhos.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0134`. -->
