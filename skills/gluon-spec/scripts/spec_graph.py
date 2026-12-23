@@ -1208,6 +1208,9 @@ def validate(project: Project, only=None):
     for aid in sorted(project.adrs):
         if only is None or aid in only:
             validate_adr(project, project.adrs[aid], add)
+    if only and not only.isdisjoint(project.specs):  # sem `only`, o validate_config já confere
+        for problem in security_settings(project)[1]:
+            add("ERROR", "sdd-config", problem)
     if only is None:
         validate_config(project, add)
         validate_change_flow(project, add)
@@ -2089,8 +2092,11 @@ def security_settings(project: Project):
             settings[key] = value
         elif value not in ("", "{}"):
             problems.append(f"security.{key} precisa ser um mapa, com um gatilho por linha (gatilho: \"texto\")")
+    known = [*SECURITY_TRIGGERS, *settings["extra"]]
     unexplained = [t for t, reason in settings["waived"].items() if not isinstance(reason, str) or not reason.strip()]
     problems += [f"security.waived.{t}: dispensa sem motivo" for t in unexplained]
+    problems += [f"security.waived.{t}: gatilho desconhecido (use {', '.join(known)})"
+                 for t in settings["waived"] if t not in known]
     settings["waived"] = {t: reason for t, reason in settings["waived"].items() if t not in unexplained}
     return settings, problems
 
@@ -2102,6 +2108,22 @@ def abuse_cases(doc: Doc):
     return text, [(h, rows) for h, rows in parse_tables(text) if {"caso", "gatilho"} & {norm(c) for c in h}]
 
 
+def unread_rows(text: str) -> list:
+    """Linhas começadas com `|` que o parse_tables não lê: sem a barra final, ou em bloco sem cabeçalho e separadora."""
+    unread, block = [], []
+    for line in [*text.split("\n"), ""]:
+        line = line.strip()
+        if line.startswith("|") and line.endswith("|") and len(line) > 1:
+            block.append(line)
+            continue
+        if not parse_tables("\n".join(block)):
+            unread += block
+        block = []
+        if line.startswith("|"):
+            unread.append(line)
+    return [line for line in unread if re.search(r"\w", line)]
+
+
 def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     """A tabela é conferida sempre que existe; a falta de declaração ou de caso, só em spec `proposed` (security.cases)."""
     sid, settings = doc.id, security_settings(project)[0]
@@ -2109,6 +2131,10 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     unknown = f"desconhecido (use {', '.join(known)}, ou declare em security.extra)"
     text, tables = abuse_cases(doc)
     seen, covered = set(), set()
+    for line in unread_rows(text):
+        cid = ABUSE_ID_RE.search(line)
+        add("ERROR", sid, f"{ABUSE_SECTION}: linha fora da tabela ({cid.group() if cid else line[:60]}) — confira a barra "
+                          "final, a linha separadora e linhas em branco no meio")
     for header, rows in tables:
         cols = [norm(c) for c in header]
         for number, row in enumerate(rows, start=1):
@@ -2139,8 +2165,10 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     if not declared:
         add(level, sid, f"security não declarado: liste os gatilhos da mudança ({', '.join(known)}) ou use none")
     elif declared == ["none"]:
-        reason = re.search(r"N/A[ \t]*(.*)", text)
-        if not reason or not reason.group(1).strip(" .:;—–-"):
+        reasons = [r.strip(" \t.:;—–-") for r in re.findall(r"^[ \t]*N/A\b(.*)", text, re.MULTILINE)]
+        if seen:
+            add(level, sid, f"security: none junto de casos em {ABUSE_SECTION}: declare os gatilhos deles ou tire os casos")
+        elif not any(r and norm(r) != "motivo" for r in reasons):
             add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <por que nada sensível muda>\"")
     else:
         for trigger in declared:
@@ -3733,9 +3761,10 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
         die(f"há alterações não commitadas em {workdir}: a evidência precisa apontar um commit (commite ou use --allow-dirty)")
     parts, notices, ok = [], [], True
     if gate == "G0":
-        errors = [m for lvl, s, m in validate(project, {spec_id}) if lvl == "ERROR" and s == spec_id]
+        errors = [m for lvl, s, m in validate(project, {spec_id}) if lvl == "ERROR" and s in (spec_id, "sdd-config")]
         ok = not errors
         parts.append(f"validate: {len(errors)} erro(s)")
+        parts += security_settings(project)[1][:1]
     elif gate in ("G1", "G4"):
         # No checkout temporário o verify olha o repositório inteiro: os testes podem ficar fora da pasta do projeto.
         top = run_git(workdir, "rev-parse", "--show-toplevel")[1].strip() if workdir != branch_dir else workdir
@@ -5419,6 +5448,7 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
         ids = {d.id for d in docs}
         guardrails, problems = guardrail_settings(project)
         results += [("FAIL", "ACH", problem) for problem in problems]
+        results += [("FAIL", "G0", problem) for problem in security_settings(project)[1]]
         for level, subject, msg in validate(project, ids):
             if level == "ERROR" and subject in ids:
                 results.append(("FAIL", "G0", f"{subject}: {msg}"))

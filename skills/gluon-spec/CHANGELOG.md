@@ -13,8 +13,8 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 
 ### Added
 - Casos de abuso na spec (SPEC-0132): `security` no frontmatter diz o que a mudança toca (`acesso`, `dinheiro`, `dados-usuario`, `upload`, `integracao`, `ia`, `recurso-caro`, ou `none` com motivo), e a tabela `Casos de Abuso` dos modelos `full` (seção 6.2) e `lite` (dentro de Mudança Proposta) liga cada tentativa ao teste que prova o bloqueio. Perguntas e casos prontos por gatilho em `references/security.md`, com o requisito do ASVS 5.0.0 ou do AISVS 1.0.
-- Chave opcional `security` no sdd-config (SPEC-0132): `cases` (`off`, `warn` ou `fail`) decide se o `validate` cobra a spec `proposed` sem `security`, com `none` sem motivo ou com gatilho sem caso; `extra` cria gatilhos do projeto e `waived` dispensa um gatilho, com motivo. Sem a chave vale `warn`, e projeto novo nasce com `fail`. Spec já aprovada não é cobrada.
-- Erros da tabela valem sempre que ela existe: ID repetido ou fora de `AB-NN`, gatilho desconhecido, caso sem teste ou com teste fora do plano (SPEC-0132).
+- Chave opcional `security` no sdd-config (SPEC-0132): `cases` (`off`, `warn` ou `fail`) decide se o `validate` cobra a spec `proposed` sem `security`, com `none` sem motivo ou com gatilho sem caso; `extra` cria gatilhos do projeto e `waived` dispensa um gatilho, com motivo. Sem a chave vale `warn`, e projeto novo nasce com `fail`. Spec já aprovada não é cobrada. Configuração inválida (valor ou chave errada, dispensa sem motivo ou de gatilho que não existe) reprova o `validate`, também por spec, o G0 e o `pr-check`, e diz a chave.
+- Erros da tabela valem sempre que ela existe: ID repetido ou fora de `AB-NN`, gatilho desconhecido, caso sem teste ou com teste fora do plano, e linha com `|` que ficou fora da tabela (SPEC-0132).
 
 ### Changed
 - G0 e G4 conferem os casos de abuso: cada negação tem o par que mostra o acesso permitido, e o caso é da funcionalidade, não genérico (SPEC-0132).
