@@ -4,7 +4,7 @@ title: "gluon-spec: PRs sem conflito de índice e versão"
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -12,11 +12,11 @@ consumes_contract: []
 contract_version: 1
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, docs/adr/**, tests/plugin/**, scripts/**, .github/workflows/ci.yml, AGENTS.md, README.md, .claude-plugin/plugin.json]
-adrs: [ADR-0029]
+adrs: [ADR-0001, ADR-0005, ADR-0031]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0125 — gluon-spec: PRs sem conflito de índice e versão
@@ -48,13 +48,18 @@ Vários PRs abertos ao mesmo tempo deixam de conflitar por causa do `INDEX.md`, 
 
 **Decisão:** tirar dos PRs comuns tudo o que é gerado ou é contador global e concentrar num PR de versão, montado só com o que já está nas specs (`report --changelog`).
 
-**Justificativa:** é o modelo de "PR de versão" conhecido de ferramentas como Changesets e release-please (não verificado nas documentações; conferir antes do G0). A spec já guarda o texto da mudança, então não é preciso um arquivo novo por PR.
+**Justificativa:** é o modelo de "PR de versão" usado no mercado (documentações lidas em 2026-12-23):
+- O [release-please](https://github.com/googleapis/release-please) mantém um PR com a versão e o CHANGELOG e o atualiza conforme o trabalho entra.
+- O [Changesets](https://github.com/changesets/action/blob/main/version/README.md) cria ou atualiza um PR com as versões.
+- O [towncrier](https://towncrier.readthedocs.io/en/stable/) nasceu para evitar conflito no arquivo único de mudanças: cada mudança tem o seu fragmento, e o arquivo final é montado na versão.
 
-**Desvio do padrão existente:** muda a regra de versão do ADR-0005 e a SPEC-0056; precisa de um ADR próprio, aprovado junto com esta spec.
+Aqui a spec já guarda o texto da mudança e faz o papel do fragmento. Não adotamos as ferramentas porque duas exigem Node e as três trazem um formato próprio; quem já usa uma delas pode chamá-la em `release_prepare`.
+
+**Desvio do padrão existente:** muda a regra de versão do ADR-0005 e a SPEC-0056; decidido no ADR-0031, aprovado junto com esta spec.
 
 **Alternativas descartadas:** `merge=union` no `.gitattributes` (duplica linhas e não resolve número de versão); não versionar o índice (some da leitura no site do repositório); robô que commita na `main` (fere o mandato 7).
 
-**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0029.
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0031 (PR de versão).
 
 ## 5. Requisitos Não-Funcionais
 - **Desempenho e escala:** N/A — comando local e raro.
@@ -70,13 +75,15 @@ Vários PRs abertos ao mesmo tempo deixam de conflitar por causa do `INDEX.md`, 
 ```text
 sdd-config.yml
   index_policy: commit | release        # padrão: commit
+  release_marker: "<arquivo>"           # o último commit que mudou este arquivo marca a última versão
   release_prepare: "<comando>"          # opcional; recebe SDD_RELEASE_SPECS="SPEC-0125 SPEC-0126"
 
 spec_graph.py release [--dry-run]
   exit 0  índice regenerado, entradas de CHANGELOG impressas ou gravadas, release_prepare executado
   exit 1  release_prepare falhou (nada é commitado)
   exit 3  nenhuma spec fechada desde a última versão
-  exit 2  árvore suja ou index_policy inválida
+  exit 2  árvore suja, index_policy inválida, ou release_marker ausente ou fora do git
+specs da versão = as que passaram a `implemented` depois do commit do release_marker
 index_policy: release → set, gate e index não tocam no INDEX.md fora do release; `index --stdout` mostra o atual
 ```
 
@@ -91,6 +98,7 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 | Compatibilidade | sem a chave | comportamento de hoje | UT-02 |
 | Versão | specs fechadas desde a última | índice, entradas e `release_prepare` com a lista de specs | UT-03, IT-01 |
 | Nada a versionar | nenhuma spec nova | exit 3, nada gravado | UT-04 |
+| Marcador inválido | sem `release_marker` ou arquivo fora do git | exit 2, diz a chave | UT-06 |
 | Falha | `release_prepare` com exit diferente de 0 | exit 1 e arquivos restaurados | UT-05 |
 | Dois PRs | duas branches com specs diferentes | as duas entram na base sem conflito | IT-02 |
 
@@ -105,6 +113,7 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 - **UT-03** — Dadas duas specs fechadas desde a última versão, quando `release --dry-run` roda, então lista as duas e não grava nada.
 - **UT-04** — Dado nenhum fechamento novo, quando `release` roda, então sai com 3.
 - **UT-05** — Dado `release_prepare` que falha, quando `release` roda, então sai com 1 e os arquivos voltam ao estado anterior.
+- **UT-06** — Dado um projeto sem `release_marker` ou com um arquivo fora do git, quando `release` roda, então sai com 2 e diz a chave.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Num repositório git temporário, `release` grava índice e CHANGELOG e chama o comando com `SDD_RELEASE_SPECS`.
@@ -132,20 +141,29 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] Quem usa o plugin só recebe a mudança quando o PR de versão entra. Tudo bem? Recomendado: sim, com o agente abrindo esse PR no fim de cada leva (thomas)
-- [ ] Como marcar a última versão: tag do git ou a versão do manifesto no histórico? Recomendado: o commit que mudou a versão, para não depender de tag (thomas)
+- [x] Quem usa o plugin só recebe a mudança quando o PR de versão entra. Tudo bem? — Sim, com o agente abrindo esse PR no fim de cada leva (thomas, 2026-12-23)
+- [x] Como marcar a última versão: tag do git ou o histórico? — O commit que mudou a versão, sem depender de tag (thomas, 2026-12-23)
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-06, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
+- [ ] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
+- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PENDING | | |
+| G0 Spec | PASS | validate: 0 erro(s) — 31f6748 | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |

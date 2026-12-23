@@ -1,0 +1,248 @@
+---
+id: SPEC-0137
+title: "fermion: máquina ativa, vigiada e com retomada no modo autônomo"
+tier: full
+type: feature
+user_facing: false
+status: approved
+created: 2026-12-23
+parent: SPEC-0124
+depends_on: [SPEC-0129]
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/**, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, .claude-plugin/plugin.json]
+adrs: [ADR-0029]
+external: []
+size: M
+approved_by: thomas
+approved_at: 2026-12-23
+---
+
+# SPEC-0137 — fermion: máquina ativa, vigiada e com retomada no modo autônomo
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+Durante um mandato, a máquina não suspende, o que costuma derrubar o trabalho é conferido antes de cada passo, e, se o agente cair, ele é chamado de novo e continua de onde parou.
+
+## 2. Motivação & Escopo
+**Motivação:** o trabalho sem a pessoa por perto morre por motivos que não têm a ver com o código: a máquina suspende, a memória acaba e o sistema mata o processo, o disco enche, a bateria acaba, a API falha ou o limite de uso é atingido. Em 2026-12-23 esta máquina tinha cerca de 5 GB livres e o swap cheio.
+
+**Objetivos (dentro do escopo):**
+- `machine.py keep-awake`: impede a suspensão até o prazo ou o fim do mandato, com um adaptador por sistema (Linux, macOS e Windows).
+- `machine.py check`: mede memória, swap, disco, energia e reinício pendente. O que o sistema não informa aparece como "não medido".
+- `machine.py supervise`: roda o comando do agente que a pessoa configurou e o chama de novo se ele cair com o mandato ativo, com espera crescente e limite de tentativas sem progresso.
+- Chave `health_command`: antes de cada passo, o `mandate next` roda esse comando e reduz o ritmo ou manda esperar.
+- Regras no `SKILL.md` para poupar a máquina: uma suíte pesada por vez, commit a cada passo, nunca encerrar processo que não iniciou.
+- Paradas e retomadas no relatório de volta (SPEC-0129).
+
+**Não-objetivos (fora do escopo):**
+- Encerrar programas da pessoa para liberar memória.
+- Mudar configurações de energia do sistema de forma permanente.
+- Evitar queda de energia, atualização forçada do sistema ou desligamento pela pessoa: nesses casos vale a retomada.
+- Contornar limite de uso ou permissão do agente.
+- Religar uma sessão aberta num aplicativo: o `supervise` só cuida de agente chamado por comando.
+
+## 3. Dependências
+- **Implementações necessárias:** SPEC-0129, que traz o relatório; por ela, a SPEC-0127 (`mandate next`).
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** o estado do trabalho já está nos arquivos e commits, então retomar é só perguntar de novo ao `mandate next`. O núcleo não pode conhecer o sistema operacional (ADR-0029).
+
+**Decisão:** um script separado, `machine.py`, com os adaptadores por sistema. O núcleo só conhece um comando declarado no `sdd-config.yml` e o código de saída dele.
+
+**Justificativa:** quem usa outro monitor troca o comando, e sem a chave o modo funciona. A retomada depende só dos arquivos, por isso serve para qualquer agente de linha de comando.
+
+**Desvio do padrão existente:** um segundo script na pasta da gluon-spec, fora da regra de arquivo único do ADR-0001; o ADR-0029 cobre.
+
+**Alternativas descartadas:** medir dentro do `spec_graph.py` (prende o núcleo ao sistema); usar um serviço do sistema (instalação, permissão e um formato por sistema); matar processos para liberar memória (perigoso).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0029.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** `check` responde em até 2 s.
+- **Segurança:** `supervise` roda só o comando que a pessoa configurou, sem acrescentar opção que afrouxe permissão; `machine.py` nunca encerra processo que não iniciou.
+- **Privacidade e dados pessoais:** o registro guarda horário, medida e motivo, sem conteúdo da conversa.
+- **Disponibilidade e resiliência:** falha ao medir conta como "não medido" e nunca para o trabalho; o inibidor de suspensão é encerrado mesmo com erro.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `machine.py keep-awake | check | supervise; sdd-config.yml: health_command, machine, agent_command`
+
+```text
+sdd-config.yml
+  health_command: "python3 <pasta da skill>/scripts/machine.py check"   # vazio = não confere
+  agent_command: ""                 # usado só pelo supervise
+  machine:                          # 0 desliga o item
+    min_free_memory_mb: 1024
+    max_swap_pct: 90
+    min_free_disk_mb: 2048
+    min_battery_pct: 30             # só quando está na bateria
+
+machine.py check [--json]     mede e compara; cada item: valor | "não medido"
+  exit 0  tudo certo
+  exit 1  atenção: um item passou do limite
+  exit 2  crítico: memória ou disco abaixo da metade do mínimo, ou bateria abaixo da metade
+mandate next, com health_command:
+  0 → normal | 1 → acrescenta "parallel": 1 e "health": "<motivo>"
+  2 → "kind": "wait", com o motivo e "rode de novo em 5 minutos"
+  outro código, erro ou mais de 5 s → normal, com aviso
+
+machine.py keep-awake --until <ISO> [--mandate MAND-NNNN]
+  Linux: systemd-inhibit | macOS: caffeinate | Windows: SetThreadExecutionState
+  exit 0 terminou no prazo ou com o mandato | exit 4 sistema sem adaptador (avisa; o trabalho segue)
+
+machine.py supervise --mandate MAND-NNNN
+  enquanto o mandate next disser continue: liga o keep-awake e roda agent_command
+  o processo terminou: espera 1, 5 e depois 15 minutos e chama de novo; commit novo zera a contagem
+  5 chamadas seguidas sem commit novo → para e registra
+  exit 0 mandato acabou | exit 2 sem agent_command | exit 5 parou sem progresso
+registro: <pasta do git>/sdd/machine.log, fora da árvore, para não sujar os gates
+mandate report: bloco "Paradas da máquina ou do agente", lido desse registro
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| Manter ligada | sistema com adaptador | comando certo por sistema, encerrado no prazo ou no fim do mandato | UT-01, IT-01 |
+| Sistema sem adaptador | desconhecido | exit 4 com mensagem | UT-02 |
+| Medir | cada item dentro, acima e muito acima do limite | exit 0, 1 e 2, com o item e o valor | UT-03 |
+| Não medido ou desligado | sistema não informa; limite 0 | aparece como "não medido"; não é conferido | UT-04 |
+| Reduzir o ritmo | `health_command` sai com 1 | `parallel: 1` e motivo | UT-05 |
+| Esperar | `health_command` sai com 2 | `kind: wait` com o motivo | UT-06 |
+| Conferência quebrada | erro, demora ou chave vazia | segue normal; com aviso nos dois primeiros | UT-07 |
+| Agente caiu | comando termina com o mandato ativo | chama de novo com espera crescente | UT-08, IT-02 |
+| Sem progresso | 5 chamadas sem commit novo | para, exit 5, registra | UT-09 |
+| Mandato acabou | `mandate next` diz stop | não chama de novo, exit 0 | UT-10 |
+| Relatório | registro com paradas; sem registro | bloco com horário e motivo; "nada" | UT-11 |
+| Configuração inválida | limite negativo ou `supervise` sem comando | `validate` reprova; exit 2 | UT-12 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — O comando montado para cada um dos três sistemas é o esperado.
+- **UT-02** — Sistema desconhecido sai com 4 e mensagem.
+- **UT-03** — Com medidas simuladas, cada item sai com 0, 1 ou 2 conforme o limite, e a saída diz item e valor.
+- **UT-04** — Item que o sistema não informa aparece como "não medido"; com limite 0, não é conferido.
+- **UT-05** — Com `health_command` saindo com 1, `mandate next` traz `parallel: 1` e o motivo.
+- **UT-06** — Com `health_command` saindo com 2, `mandate next` traz `kind: wait` e o motivo.
+- **UT-07** — Com erro, demora ou chave vazia, `mandate next` segue como sem a chave, com aviso quando houve falha.
+- **UT-08** — Quando o comando do agente termina com o mandato ativo, ele é chamado de novo depois da espera (relógio injetado).
+- **UT-09** — Depois de 5 chamadas sem commit novo, o `supervise` para com 5; um commit no meio zera a contagem.
+- **UT-10** — Com o mandato encerrado ou vencido, o `supervise` sai com 0 sem nova chamada.
+- **UT-11** — O `mandate report` lista as paradas do registro na ordem, e diz "nada" sem registro.
+- **UT-12** — Limite inválido reprova no `validate`, e `supervise` sem `agent_command` sai com 2.
+
+### 7.3 Testes de Integração
+- **IT-01** — No Linux, `keep-awake` com prazo curto inicia e encerra o processo do sistema (comando falso no PATH), também quando é interrompido.
+- **IT-02** — Num repositório temporário, um agente falso é morto no meio do trabalho; o `supervise` o chama de novo, ele continua na mesma spec e a mudança sem commit não é descartada.
+
+### 7.4 Testes de Contrato
+- N/A — nenhum contrato entre specs é consumido.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** sem `health_command` e sem usar os comandos, nada muda.
+- **Observabilidade:** `machine.log` e o bloco de paradas no relatório.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+Nenhuma
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-12, IT-01 e IT-02, com a tag `SPEC-0137:<ID>`, falhando pelo motivo certo
+- [ ] Green: `machine.py` com `keep-awake`, `check` e `supervise`, e `health_command` no `mandate next`
+- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PASS | validate: 0 erro(s) — d02d3c3 | 2026-12-23 |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0137`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|

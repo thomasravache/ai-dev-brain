@@ -4,7 +4,7 @@ title: "gluon-spec: fila de specs, aprovação em lote e pelo celular"
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0127]
@@ -15,8 +15,8 @@ touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, s
 adrs: [ADR-0029]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0128 — gluon-spec: fila de specs, aprovação em lote e pelo celular
@@ -81,6 +81,8 @@ sdd-config.yml
   approvers: [thomas=github:<login>]
 validate: contrato diferente do approved_contract, sem linha nova aprovada em Emendas → ERRO
   spec sem approved_contract (anterior a esta versão) → nada muda
+mandate next, sem spec aprovada pronta: "kind": "check_approvals" (há spec esperando H1) ou "write_spec" (não há);
+  em "write_spec" o agente escreve até o G0 e para: nunca aprova
 Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 ```
 
@@ -140,19 +142,28 @@ Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] O agente usa a sua conta do GitHub, então o comentário não prova sozinho que foi você. Aceita com o link registrado, ou prefere uma conta separada para o agente? Recomendado: aceitar agora, porque o chat tem a mesma confiança, e avaliar a conta separada depois (thomas)
+- [x] O agente usa a conta do GitHub da pessoa, então o comentário não prova sozinho quem escreveu. Aceita com o link registrado? — Sim, por agora; avaliar uma conta separada depois (thomas, 2026-12-23)
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-08 e IT-01, com a tag `SPEC-0128:<ID>`, falhando pelo motivo certo
+- [ ] Green: `brief`, `approve`, impressão digital do contrato, `h1_policy: pr-comment` e guia do GitHub
+- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PENDING | | |
+| G0 Spec | PASS | validate: 0 erro(s) — 7512946 | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
