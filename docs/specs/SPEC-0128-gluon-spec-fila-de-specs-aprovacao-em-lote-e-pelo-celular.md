@@ -4,12 +4,12 @@ title: "gluon-spec: fila de specs, aprovação em lote e pelo celular"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0127]
 consumes_contract: []
-contract_version: 1
+contract_version: 2
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, .claude-plugin/plugin.json]
 adrs: [ADR-0029]
@@ -83,6 +83,12 @@ validate: contrato diferente do approved_contract, sem linha nova aprovada em Em
   spec sem approved_contract (anterior a esta versão) → nada muda
 mandate next, sem spec aprovada pronta: "kind": "check_approvals" (há spec esperando H1) ou "write_spec" (não há);
   em "write_spec" o agente escreve até o G0 e para: nunca aprova
+  "write_spec" só para rascunho do escopo: proposed sem G0 PASS e sem questão em aberto
+mandate next --approvals-checked: o agente já conferiu e não há aprovação nova; anota isso em <pasta do git>/sdd/,
+  fora da árvore, e responde "write_spec" ou "stop" (no_work, com as specs que esperam H1 em detail)
+  a anotação vale para o mandato e as specs em espera daquele momento, por autonomy.approvals_recheck_minutes (30)
+approve em spec já aprovada: só com linha nova aprovada em Emendas; atualiza approved_contract
+mandate next pula a spec cujo contrato não bate com approved_contract
 Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 ```
 
@@ -100,6 +106,8 @@ Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 | Emenda aprovada | mudança com linha em Emendas | `validate` passa | UT-05 |
 | Spec antiga | sem `approved_contract` | como hoje | UT-06 |
 | Fila vazia | mandato ativo sem spec aprovada | `next` manda conferir aprovações ou escrever a próxima | UT-07 |
+| Sem laço | conferiu e não há aprovação nova | não repete `check_approvals` até a espera mudar ou o prazo passar | UT-09 |
+| Mandato e contrato | contrato mudou depois do H1, sem emenda | `mandate next` pula a spec com o motivo | UT-10 |
 | Guia | `references/approvals/github.md` | diz as três condições e que o agente nunca comenta a aprovação | UT-08 |
 
 ## 7. Artefato B — Plano de Testes (TDD)
@@ -116,6 +124,9 @@ Comentário que vale: "Aprovado SPEC-0126" ou "Aprovado" num PR com uma spec só
 - **UT-06** — Spec sem `approved_contract` não gera achado.
 - **UT-07** — Sem spec aprovada, `mandate next` devolve `check_approvals` se há spec esperando H1 e `write_spec` se não há.
 - **UT-08** — O guia do GitHub traz as condições e a proibição.
+
+- **UT-09** — Dado `check_approvals`, quando o agente roda `next --approvals-checked`, então a resposta passa a ser `write_spec` ou `stop`, também para quem chama `next` sem a opção, até mudar a espera ou vencer o prazo.
+- **UT-10** — Dada uma spec do escopo com contrato diferente do aprovado, quando `mandate next` roda, então ela vai para `skipped`; com emenda aprovada, volta.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Num repositório temporário: aprovar duas, mudar o contrato de uma, `validate` acusa só ela.
@@ -149,9 +160,9 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-08 e IT-01, com a tag `SPEC-0128:<ID>`, falhando pelo motivo certo
+- [ ] Red: UT-01 a UT-10 e IT-01, com a tag `SPEC-0128:<ID>`, falhando pelo motivo certo
 - [ ] Green: `brief`, `approve`, impressão digital do contrato, `h1_policy: pr-comment` e guia do GitHub
-- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+- [ ] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
@@ -218,3 +229,5 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0128`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 2 | 2026-12-23 | `mandate next --approvals-checked` e `autonomy.approvals_recheck_minutes`; `write_spec` só para rascunho que já está no escopo; `approve` também registra a emenda aprovada; `mandate next` pula spec com contrato diferente do aprovado. UT-09 e UT-10 novos | Sem a anotação, `next` responderia "conferir aprovações" para sempre enquanto a pessoa não respondesse, e o hook da SPEC-0130 não deixaria o agente parar. Escrever spec nova por conta própria ampliaria o mandato (ADR-0029) | nenhuma (ninguém consome este contrato) | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 2 (esclarecimento, sem mudar o contrato) | 2026-12-23 | (a) Entram na impressão digital: full, seções 6 e 7; lite, "Mudança Proposta" e "Plano de Testes"; épico, "Escopo" e "Critérios de Aceite". Fim de linha, espaço no fim, comentário HTML e caixa marcada não contam. (b) `approved_contract` guarda também quantas linhas aprovadas havia em Emendas. Linha vazia, "pendente" ou "decidido pelo Architect" em "Aprovado por" não conta; com `approvers` declarado, precisa citar um deles. (c) `approve` só aceita `proposed` com G0 PASS, ou a emenda da v2; qualquer spec inválida no lote impede todas, e nada é gravado. (d) `--via` aceita `chat` ou link `https://`. (e) `approve` lista os ADRs ainda propostos das specs aprovadas e não muda o status deles. (f) Spec que já estava no escopo e ganha H1 no meio do mandato vira trabalho; spec criada depois, só no mandato seguinte (SPEC-0127, letra g). | Casos que o contrato deixava em aberto | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
