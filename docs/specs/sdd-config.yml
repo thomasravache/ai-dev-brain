@@ -207,5 +207,10 @@ root_docs:
   - README.md
   - AGENTS.md
 changelog: skills/gluon-spec/CHANGELOG.md
+# PR de versão (SPEC-0125, ADR-0031): o PR comum não muda INDEX.md, CHANGELOG nem versão; o `release` muda os três.
+index_policy: release
+# O commit que mudou este arquivo por último marca a última versão: fora do PR de versão, não mexa nele.
+release_marker: ".claude-plugin/plugin.json"
+release_prepare: "python3 scripts/release_version.py"
 # Itens extras de Definição de Pronto do projeto, anexados a cada spec no PLAN.
 dod_extra: []

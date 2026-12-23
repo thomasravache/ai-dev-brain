@@ -1,6 +1,9 @@
-"""Checagem da versão do plugin fermion (SPEC-0056).
+"""Checagem da versão do plugin fermion (SPEC-0056, SPEC-0125).
 
-Um PR que muda `skills/**`, `hooks/**`, `commands/**`, `mcp/**` ou `scripts/**` (SPEC-0058) precisa subir a
+Com `index_policy: release` no docs/specs/sdd-config.yml da HEAD (ADR-0031), o PR comum passa sem subir a versão, e o PR
+que muda a versão é um PR de versão: ela tem de ser maior que a da base, e ele só leva o que o `release` gera.
+
+Sem essa política, um PR que muda `skills/**`, `hooks/**`, `commands/**`, `mcp/**` ou `scripts/**` (SPEC-0058) precisa subir a
 `version` do `.claude-plugin/plugin.json` (`AAAA.MM.N`, comparada como tupla de inteiros), senão `claude plugin update` não traz a mudança: o Claude Code usa a versão como chave do cache.
 
 Uso, na raiz do repositório: python3 tests/plugin/check_plugin_version.py --base origin/main
@@ -13,10 +16,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / "scripts"), str(REPO / "skills/gluon-spec/scripts")]
+from fermion_doctor import SKILL_SCRIPTS
+from spec_graph import VENDORED_TOOL, release_config
+
 PLUGIN_JSON = ".claude-plugin/plugin.json"
 # Pastas que a cópia instalada do plugin usa: mudança nelas sem subir a versão não chega com `claude plugin update`.
 VERSIONED_PREFIXES = ("skills/", "hooks/", "commands/", "mcp/", "scripts/")
 VERSION_RE = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d+)$")
+CONFIG = "docs/specs/sdd-config.yml"
+# O que o `release` gera: arquivos inteiros e, nos scripts das skills, só a linha da versão (script -> constante).
+RELEASE_FILES = {"docs/specs/INDEX.md", VENDORED_TOOL, *(f"skills/{skill}/CHANGELOG.md" for skill in SKILL_SCRIPTS)}
+RELEASE_SCRIPTS = {f"skills/{skill}/scripts/{script}": constant for skill, (script, constant) in SKILL_SCRIPTS.items()}
 
 
 def parse_version(version):
@@ -51,21 +63,68 @@ class PluginJsonError(Exception):
     """plugin.json ilegível: vira achado, não traceback."""
 
 
-def read_version(text, where):
-    """`version` de um plugin.json; PluginJsonError se o JSON é inválido ou não é um objeto."""
+def read_plugin(text, where):
+    """O objeto de um plugin.json; PluginJsonError se o JSON é inválido ou não é um objeto."""
     try:
         data = json.loads(text)
     except ValueError as error:
         raise PluginJsonError(f"plugin-json: {PLUGIN_JSON} {where} não é JSON válido: {error}") from None
     if not isinstance(data, dict):
         raise PluginJsonError(f"plugin-json: {PLUGIN_JSON} {where} não é um objeto JSON")
-    return data.get("version")
+    return data
+
+
+def read_version(text, where):
+    return read_plugin(text, where).get("version")
 
 
 def base_plugin_text(base):
     """Conteúdo do plugin.json na base, ou None se o arquivo não existe lá."""
     result = subprocess.run(["git", "show", f"{base}:{PLUGIN_JSON}"], check=False, capture_output=True, text=True)
     return result.stdout if result.returncode == 0 else None
+
+
+def content(ref, path):
+    """Bytes do arquivo em `ref`, ou None se ele não existe lá."""
+    result = subprocess.run(["git", "show", f"{ref}:{path}"], check=False, capture_output=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def only_version(path, start):
+    """O arquivo é o script de uma skill e, desde `start`, só o número da versão mudou nele."""
+    if path not in RELEASE_SCRIPTS:
+        return False
+    line = re.compile(rf'^({RELEASE_SCRIPTS[path]} = )"\d{{4}}\.\d{{1,2}}\.\d+"'.encode(), re.MULTILINE)
+    old, new = (line.sub(rb"\1", content(ref, path) or b"") for ref in (start, "HEAD"))
+    return old == new
+
+
+def release_findings(base, base_version):
+    """Achados com `index_policy: release` (lista vazia = ok). O que o PR muda é contado de onde a branch saiu: a base pode
+    ter subido a versão depois."""
+    start = git("merge-base", base, "HEAD").strip()
+    old = read_plugin(content(start, PLUGIN_JSON) or "{}", f"onde a branch saiu da base ({start[:7]})")
+    new = read_plugin(content("HEAD", PLUGIN_JSON) or "{}", "na HEAD")
+    version = new.get("version")
+    if old.get("version") == version:
+        if old != new:
+            print(f"aviso: este PR muda {PLUGIN_JSON} sem subir a versão. O commit dele passa a marcar a última versão, e as "
+                  "specs fechadas antes ficam fora da próxima: faça o PR de versão antes")
+        return []
+    findings = []
+    head, previous = parse_version(version), parse_version(base_version)
+    if head is None or (previous is not None and head <= previous):
+        findings.append(f"plugin-version: a versão de {PLUGIN_JSON} no PR de versão ({version}) precisa ser AAAA.MM.N maior "
+                        f"que a da base ({base_version})")
+    fields = sorted(key for key in {*old, *new} - {"version"} if key not in old or key not in new or old[key] != new[key])
+    if fields:
+        findings.append(f"plugin-version: o PR de versão só muda `version` em {PLUGIN_JSON}, e este muda {', '.join(fields)}")
+    changed = [path for path in git("diff", "--name-only", "--no-renames", "-z", start, "HEAD").split("\0") if path]
+    others = [path for path in changed if path != PLUGIN_JSON and path not in RELEASE_FILES and not only_version(path, start)]
+    if others:
+        findings.append(f"plugin-version: o PR de versão não leva outra mudança, e este muda {', '.join(others)}; "
+                        "ponha essa mudança num PR comum, sem subir a versão")
+    return findings
 
 
 def main(argv=None):
@@ -85,14 +144,30 @@ def main(argv=None):
     except PluginJsonError as error:
         print(error)
         return 1
+    try:
+        settings, problems = release_config((content("HEAD", CONFIG) or b"").decode("utf-8"))
+    except UnicodeDecodeError as error:
+        settings, problems = {}, [f"não é UTF-8: {error}"]
+    if problems:  # sem saber a política, não dá para dizer qual regra vale
+        print("\n".join(f"plugin-version: {CONFIG}: {problem}" for problem in problems))
+        return 1
+    policy = settings["index_policy"]
 
     if parse_version(base_version) is None:
         print(f"aviso: versão da base {base_version!r} em {PLUGIN_JSON} fora de AAAA.MM.N; "
               f"só a versão da HEAD é conferida")
-    findings = version_findings(changed, base_version, head_version)
+    if policy == "release":
+        try:
+            findings = release_findings(args.base, base_version)
+        except PluginJsonError as error:
+            findings = [str(error)]
+    else:
+        findings = version_findings(changed, base_version, head_version)
     for finding in findings:
         print(finding)
-    if not findings:
+    if not findings and policy == "release":
+        print("ok: segue a regra do PR de versão (index_policy: release)")
+    elif not findings:
         print(f"ok: versão do plugin {base_version} -> {head_version}")
     return 1 if findings else 0
 
