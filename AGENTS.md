@@ -28,4 +28,6 @@ Mudança que fere um destes princípios precisa de ADR aprovado.
 
 ## Versão do plugin
 
-Um PR que muda `skills/**` precisa subir a `version` do `.claude-plugin/plugin.json` (`AAAA.MM.N` maior que a da `main`), para que `claude plugin update` traga a mudança; a CI confere isso com `python3 tests/plugin/check_plugin_version.py --base origin/main` (SPEC-0056).
+O PR comum não muda `docs/specs/INDEX.md`, CHANGELOG nem versão (`index_policy: release`, ADR-0031): assim, PRs abertos ao mesmo tempo não conflitam. Também não mexa no `.claude-plugin/plugin.json` fora do PR de versão, porque o último commit que o mudou marca a última versão.
+
+No fim de cada leva, numa branch nova a partir da `main` atualizada, rode `python3 skills/gluon-spec/scripts/spec_graph.py release` e abra o PR de versão só com o que ele mudou. Quem usa o plugin recebe as mudanças quando esse PR entra. A CI confere a regra com `python3 tests/plugin/check_plugin_version.py --base origin/main` (SPEC-0056, SPEC-0125).

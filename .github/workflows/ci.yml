@@ -67,8 +67,8 @@ jobs:
       - name: Testes do plugin e dos nomes das skills
         run: python -m unittest discover -s tests/plugin -v
 
-      # Um PR que muda skills/** sobe a versão do plugin.json, senão `claude plugin update` não traz a mudança (SPEC-0056).
-      - name: Versão do plugin sobe com as skills
+      # PR comum passa sem subir a versão do plugin; PR de versão precisa subir e não leva outra mudança (SPEC-0125, ADR-0031).
+      - name: Regra da versão do plugin
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
