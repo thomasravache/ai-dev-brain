@@ -41,7 +41,8 @@ An instruction in a document (`AGENTS.md`, a guide) is not a destination: it dep
 
 - **`--run <key>`** (preferred): the tool runs the project's command for that key at `--red`, in a temporary worktree, and at the `HEAD` of the current checkout (or of `--cwd`). It must fail in the first and pass in the second, and the `--rule` file must be the same in both: what changed was the code, not the rule. Accepted keys: `build`, `test`, `lint`, `coverage`, `arch_test`, `test_integration`, `test_e2e`, `security_scan`. A free command is never accepted.
 - **Order of commits:** rule (the command fails) → fix (it passes). `--red` is the rule commit, never the `HEAD`. `--rule` is the path from the repository root.
-- **Commit before `guard --run`.** `finding` changes the spec, so in the same checkout the tree is dirty and the proof is refused: commit the record first. With the code in another worktree, use `--cwd <worktree>`: only that folder needs to be clean, and the record still goes to the spec of the current checkout.
+- **The tool cannot tell whether `--rule` is really the file of the rule**: it only checks that the file exists and is the same in both commits. The Reviewer checks that this file defines the rule the destination names, and that the rule is what made the red run fail.
+- **Commit before `guard --run`.** `finding` changes the spec, so in the same checkout the tree is dirty and the proof is refused: commit the record first. With the code in another worktree, use `--cwd <worktree>`: only that folder needs to be clean, and the record still goes to the spec of the current checkout. It must be a worktree of the same repository, and only makes sense with `--run`.
 - **Read the output of the red run**, which the command prints: it must fail because of the rule. The temporary worktree has only versioned files; a missing dependency also fails, and that proves nothing.
 - **`--proof "..."`** for what no command shows (e.g. "no longer compiles with a negative value"). It is recorded with the mark `(manual)`.
 - `guard` on a finding that already has a destination replaces it, with a new date. The previous one stays in git.
@@ -72,7 +73,7 @@ The new rule usually finds old violations. Don't fix everything at once, and don
 
 ## Reviewing and retiring
 
-Every protection gets a `Revisar em` date (`review_days` after the `guard`), except `spec:`. `guardrails --due` lists the overdue ones. For each one, a person decides:
+Every protection gets a `Revisar em` date (`review_days` after the `guard`), except `spec:`. `guardrails --due` lists the overdue ones. With `--json`, `findings` has only those, while `count` is still the total of the class. For each one, a person decides:
 
 - **Still useful** → run `guard` again; the proof and the date are renewed.
 - **Noisy or replaced** → fix it or move up in the order of preference (a lint rule that became a type), and record the new destination.
@@ -95,6 +96,8 @@ guardrails:
 | `fail` | G4 = FAIL, `pr-check` fails, and `validate` gives an ERROR when the spec is `implemented` (a warning before that) |
 | `warn` | warning in the three; the default without the key |
 | `off` | nothing is required or warned; the table is still validated |
+
+`validate` rejects an unknown key or an invalid value in `guardrails`; until it is fixed, `gate G4 --run` and `pr-check` fail and `guard` refuses.
 
 `validate` also warns when an open spec has a G4 FAIL in its history and no finding recorded. Specs without the section stay as they are.
 

@@ -18,6 +18,11 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 - Tabela de testes de arquitetura do `gates.md`: ArchUnitNET antes do NetArchTest, que não tem release no GitHub desde 2021 (SPEC-0131).
 - O Reviewer sugere a classe de cada achado; quem registra é o Architect (SPEC-0131).
 
+### Fixed
+- Texto com `{{...}}` em `impede`, `resolve` e na evidência do `gate` não faz mais o `validate` acusar marcador não preenchido (SPEC-0131).
+- `resolve` numa tabela sem uma das colunas diz qual falta, sem traceback (SPEC-0131).
+- `gate G1 --at` interrompido por SIGTERM ou SIGHUP remove a worktree temporária (SPEC-0131).
+
 ## [2026.12.2] - 2026-12-23
 
 ### Added
