@@ -24,7 +24,7 @@ approved_at:
 
 ## 1. Problema
 A SPEC-0134 compara os arquivos alterados com `security.paths`. A revisão dela achou duas situações em que a proteção fica desligada sem ninguém saber:
-- **Caminho que nunca casa:** um padrão com erro de digitação, começando com `/`, com `\\` ou com `//` passa no `validate` e nunca casa com nada.
+- **Caminho que nunca casa:** um padrão com erro de digitação, começando com `/`, com `\` ou com `//` passa no `validate` e nunca casa com nada.
 - **Arquivo fora da conta:** arquivo sensível alterado dentro de um commit de merge, num commit sem `Refs` ou num commit de spec que o PR não cita não é comparado, nem no `verify` nem no `pr-check`.
 
 O esperado é avisar sobre o padrão que não casa e comparar o PR inteiro.
