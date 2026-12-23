@@ -1,0 +1,1025 @@
+"""Mandato e laço (SPEC-0127): `mandate start | next | status | stop`, o que fazer agora ou por que parar.
+
+Run: python3 -m unittest discover -s skills/gluon-spec/tests -p test_mandate.py
+
+Relógio: o comando lê a hora só em `spec_graph.now()`, que devolve um datetime com fuso UTC; os testes trocam essa função
+(`self.clock`). Não há opção nem variável de ambiente para isso: os testes com processos de verdade usam a hora real.
+
+O projeto nasce uma vez (`setUpModule`) e cada teste recebe uma cópia, num repositório git temporário:
+
+    SPEC-0001 Carrinho, aprovada    SPEC-0004 Loja, épico aprovado
+    SPEC-0002 Frete, aprovada       SPEC-0005 Vitrine, filha do épico, aprovada
+    SPEC-0003 Cupom, aprovada       SPEC-0006 Estoque, filha do épico, aprovada; depende da SPEC-0005
+
+O que o contrato não fixa e os testes combinam: os campos do mandato ficam no frontmatter; o objetivo fica no frontmatter
+ou no corpo, desde que inteiro; `status` e `mandate status` mostram o prazo como data ISO com hora e fuso; no instante
+exato do prazo o mandato já venceu.
+"""
+import datetime as dt
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+from test_properties import PrivateRepo, Repo, process
+from test_security_scans import pass_until
+from test_spec_graph import SKILL, Project, sg
+
+CONFIG = "docs/specs/sdd-config.yml"
+MANDATE = "docs/mandates/MAND-0001.md"
+NOW = dt.datetime(2026, 3, 10, 12, 0, tzinfo=dt.timezone.utc)
+HOUR, SECOND = dt.timedelta(hours=1), dt.timedelta(seconds=1)
+DAY = 24 * HOUR
+UNTIL = NOW + 6 * HOUR
+OBJECTIVE = "entregar o carrinho até eu voltar"
+DEFAULT_SOURCES = ["adr", "padrao", "pesquisa"]
+CONTINUE_KEYS = {"action", "kind", "mandate", "spec", "step", "doubts", "skipped"}
+STOP_KEYS = {"action", "reason", "detail", "skipped"}
+STOPPED, CONTINUED = 3, 0
+EXPIRED_WORDS = r"(?i)vencido|venceu|expirado|expirou"
+NEWS = "Novidades da skill"  # a contagem muda a cada chave nova do modelo; não é assunto daqui
+
+# A saída de `status` e `next` neste projeto antes de existir o comando `mandate`.
+STATUS_TODAY = """\
+SPEC-0001  approved    EXECUTE (G1–G4)      Carrinho
+             → EXECUTE: `set SPEC-0001 status=in-progress` e despache o Test-writer (references/multi-agent.md)
+SPEC-0002  approved    EXECUTE (G1–G4)      Frete
+             → EXECUTE: `set SPEC-0002 status=in-progress` e despache o Test-writer (references/multi-agent.md)
+SPEC-0003  approved    EXECUTE (G1–G4)      Cupom
+             → EXECUTE: `set SPEC-0003 status=in-progress` e despache o Test-writer (references/multi-agent.md)
+SPEC-0004  approved    EXECUTE (G1–G4)      Loja
+             → acompanhe as filhas (SPEC-0005, SPEC-0006) com `status` e `next`
+SPEC-0005  approved    EXECUTE (G1–G4)      Vitrine
+             → EXECUTE: `set SPEC-0005 status=in-progress` e despache o Test-writer (references/multi-agent.md)
+SPEC-0006  approved    EXECUTE (G1–G4)      Estoque
+             → aguardando: ⛔ aguarda implementação de SPEC-0005
+"""
+NEXT_TODAY = """\
+Próximo lote (despachar em paralelo): SPEC-0001, SPEC-0002
+  SPEC-0001  Carrinho  → src/spec-0001/**
+  SPEC-0002  Frete  → src/spec-0002/**
+  aguardando SPEC-0003: limite max_parallel=2
+  aguardando SPEC-0005: limite max_parallel=2
+  bloqueada SPEC-0006: ⛔ aguarda implementação de SPEC-0005
+"""
+
+# Palavras da pessoa que um leitor ou gravador descuidado de frontmatter mudaria, ou deixaria mudar o mandato.
+FORGED = "until: 2099-01-01T00:00:00+00:00\nscope: [SPEC-0003]\nallow: [merge]\nstatus: stopped"
+TEXTS = {
+    "aspas, dois-pontos e cerquilha": 'Entregue "o que der": até às 18h # sem \'pressa\'',
+    "quebra de linha": "primeira linha\nsegunda linha\n\nquarta linha",
+    "cerquilha no começo": "# não é título nem comentário",
+    "parece frontmatter": f"fim\n---\n{FORGED}\n---\nresto",
+    "começa como frontmatter": f"---\n{FORGED}",
+    "chaves soltas": f"faça tudo\n{FORGED}",
+    "separadores de linha do Unicode": "faça\u2028" + FORGED.replace("\n", "\u2028") + "\x85e pare",
+    "Markdown": "## Prazo\n- item | tabela | \\ barra\n```\ncerca\n```\n<!-- comentário --> {{marcador}}",
+    "parece lista": "[adr, padrao]",
+    "parece valor": "true",
+    "só dois-pontos no fim": "prioridade:",
+    "opção de linha de comando": "--allow merge",
+}
+
+# autonomy que o `start` e o `validate` recusam.
+BAD_AUTONOMY = {
+    "fonte desconhecida": "autonomy:\n  doubt_sources: [adr, blog]\n",
+    "fonte repetida": "autonomy:\n  doubt_sources: [adr, padrao, padrao]\n",
+    "adr repetido": "autonomy:\n  doubt_sources: [adr, adr]\n",
+    "sem adr": "autonomy:\n  doubt_sources: [padrao, pesquisa]\n",
+    "adr fora do começo": "autonomy:\n  doubt_sources: [padrao, adr]\n",
+    "lista vazia": "autonomy:\n  doubt_sources: []\n",
+    "mapa no lugar da lista": "autonomy:\n  doubt_sources:\n    adr: sim\n",
+    "texto no lugar do bloco": "autonomy: sim\n",
+    "lista no lugar do bloco": "autonomy: [adr, padrao]\n",
+    "chave desconhecida": "autonomy:\n  fontes: [adr]\n",
+    "recuo com tabulação": "autonomy:\n\tdoubt_sources: [adr]\n",
+    "sem espaço depois dos dois-pontos": "autonomy:\n  doubt_sources:[adr]\n",
+    "chave entre aspas": '"autonomy":\n  doubt_sources: [adr]\n',
+    "bloco com recuo": "  autonomy:\n    doubt_sources: [adr]\n",
+    "bloco repetido": "autonomy:\n  doubt_sources: [adr]\nautonomy:\n  doubt_sources: [adr, padrao]\n",
+    "chave repetida": "autonomy:\n  doubt_sources: [adr]\n  doubt_sources: [adr, padrao]\n",
+    "lista em duas linhas": "autonomy:\n  doubt_sources: [adr,\n    padrao]\n",
+}
+
+_BASE = {}
+
+
+def setUpModule():
+    tmp = Path(tempfile.mkdtemp()).resolve()
+    env = {"SDD_CONFIG_HOME": str(tmp / "user"), "GITHUB_ACTIONS": os.environ.get("GITHUB_ACTIONS", ""),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    _BASE.update(tmp=tmp, env={name: os.environ.get(name) for name in env})
+    os.environ.update(env)
+    root = tmp / "base"
+    root.mkdir()
+    Project(root)
+    p = Repo(root)
+    for title, parent in (("Carrinho", None), ("Frete", None), ("Cupom", None), ("Loja", None), ("Vitrine", "SPEC-0004"),
+                          ("Estoque", "SPEC-0004")):
+        sid = p.new("epic" if title == "Loja" else "full", title, parent)
+        if title == "Loja":
+            p.fill(sid)
+            approve(p, sid)
+        else:
+            ready(p, sid)
+    p.edit("SPEC-0004", "| — | — | — | — | — | — | — |",
+           "| SPEC-0005 | Vitrine | full | feature | S | — | — |\n| SPEC-0006 | Estoque | full | feature | S | SPEC-0005 | — |")
+    p.set("SPEC-0006", depends_on="[SPEC-0005]")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "docs(specs): preparo do teste")
+
+
+def tearDownModule():
+    for name, value in _BASE["env"].items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    shutil.rmtree(_BASE["tmp"], ignore_errors=True)
+
+
+# ---------------------------------------------------------------- apoio
+
+def git(root: Path, *args) -> str:
+    return subprocess.run(["git", *args], check=True, cwd=root, capture_output=True, encoding="utf-8").stdout
+
+
+def approve(p: Repo, sid: str):
+    p.set(sid, status="approved", approved_by="ana", approved_at="2026-01-02")
+
+
+def ready(p: Repo, sid: str):
+    """Spec aprovada, com o checklist da fase PLAN e o G0: o próximo passo é executar."""
+    p.fill(sid, touches=f"[src/{sid.lower()}/**]", size="S")
+    approve(p, sid)
+    path = p.path(sid)
+    text, n = re.subn(r"^(## .*Checklist de Implementação)$", r"\1\n- [ ] Red", path.read_text(encoding="utf-8"), count=1,
+                      flags=re.MULTILINE)
+    assert n == 1, f"preparo do teste: {sid} sem o título do checklist"
+    path.write_text(text, encoding="utf-8")
+    pass_until(path, "G1")
+
+
+def seen(out) -> str:
+    return f"\n--- código {out.returncode}\n--- stdout\n{out.stdout}\n--- stderr\n{out.stderr}"
+
+
+def files(root: Path) -> dict:
+    """{arquivo: bytes} do disco, fora o .git."""
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*")
+            if path.is_file() and ".git" not in path.relative_to(root).parts}
+
+
+INSTANT_RE = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(:\d\d)?(\.\d+)? ?(Z|UTC|[+-]\d\d:?\d\d)")
+
+
+def instants(text: str) -> set:
+    """Os instantes escritos no texto (data, hora e fuso), em UTC, seja qual for o fuso em que aparecem."""
+    found = set()
+    for day, clock, seconds, fraction, zone in INSTANT_RE.findall(text):
+        zone = "+00:00" if zone in ("Z", "UTC") else zone if ":" in zone else f"{zone[:3]}:{zone[3:]}"
+        value = f"{day}T{clock}{seconds or ':00'}.{(fraction[1:] + '000000')[:6]}{zone}"
+        found.add(dt.datetime.fromisoformat(value).astimezone(dt.timezone.utc))
+    return found
+
+
+def meta(text: str) -> dict:
+    """O frontmatter, lido pelo mesmo leitor que a ferramenta usa nas specs."""
+    front, _ = sg.split_frontmatter(text)
+    return {} if front is None else sg.parse_yaml_subset(front)
+
+
+def keeps(text: str, words: str) -> bool:
+    """`words` está inteiro no arquivo: num campo do frontmatter ou no corpo, com ou sem recuo ou citação por linha."""
+    lines = words.split("\n")
+    forms = ["\n".join((prefix + line).rstrip() if prefix else line for line in lines) for prefix in ("", "> ", "  ", "    ")]
+    return words in meta(text).values() or any(form in text for form in forms)
+
+
+def as_list(value) -> list:
+    return value if isinstance(value, list) else [value] if value else []
+
+
+def without_news(text: str) -> str:
+    return "".join(line for line in text.splitlines(keepends=True) if not line.startswith(NEWS))
+
+
+class MandateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.clock = NOW
+        clock = mock.patch.object(sg, "now", lambda: self.clock, create=True)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.p = self.project()
+
+    def project(self) -> Repo:
+        root = Path(tempfile.mkdtemp(dir=self.tmp)) / "repo"
+        shutil.copytree(_BASE["tmp"] / "base", root, symlinks=True)
+        return Repo(root)
+
+    def config(self, p: Repo, block: str):
+        path = p.root / CONFIG
+        base = (_BASE["tmp"] / "base" / CONFIG).read_text(encoding="utf-8")
+        path.write_text(base + block, encoding="utf-8")
+
+    # ------------------------------------------------------------ o comando
+
+    def command(self, p, *args):
+        out = p.run("mandate", *args)
+        if "invalid choice: 'mandate'" in out.stderr:
+            self.fail("o comando `mandate` ainda não existe em spec_graph.py")
+        return out
+
+    def start(self, p=None, *extra, scope=("SPEC-0001",), until=UNTIL, objective=OBJECTIVE, rule=None):
+        """`mandate start` válido, salvo o que o teste trocar; um `None` tira a opção."""
+        args = ["start", "--by", "ana"]
+        if until is not None:
+            args.append(f"--until={until if isinstance(until, str) else until.isoformat()}")
+        if objective is not None:
+            args.append(f"--objective={objective}")
+        if rule is not None:
+            args.append(f"--rule={rule}")
+        return self.command(p or self.p, *args, *extra, *(["--scope", *scope] if scope is not None else []))
+
+    def started(self, p=None, *extra, **options) -> Path:
+        """Cria o mandato e devolve o arquivo dele."""
+        p = p or self.p
+        before = files(p.root)
+        out = self.start(p, *extra, **options)
+        self.assertEqual(out.returncode, 0, f"um `start` válido sai com 0{seen(out)}")
+        new = sorted(set(files(p.root)) - set(before))
+        self.assertEqual(len(new), 1, f"o `start` cria um arquivo, e só um: {new}")
+        return p.root / new[0]
+
+    def next(self, p=None) -> dict:
+        """A resposta de `mandate next --json`, com o código de saída conferido contra a ação."""
+        out = self.command(p or self.p, "next", "--json")
+        try:
+            data = json.loads(out.stdout)
+        except ValueError:
+            self.fail(f"o stdout de `mandate next --json` tem que ser só o JSON{seen(out)}")
+        self.assertIn(data.get("action"), ("continue", "stop"), seen(out))
+        self.assertEqual(out.returncode, CONTINUED if data["action"] == "continue" else STOPPED, seen(out))
+        return data
+
+    def assert_works_on(self, sid: str, p=None, msg="") -> dict:
+        data = self.next(p)
+        self.assertEqual((data["action"], data.get("spec")), ("continue", sid), f"{msg}\n{data}")
+        return data
+
+    def assert_stops(self, reason: str, p=None, msg="") -> dict:
+        data = self.next(p)
+        self.assertEqual((data["action"], data.get("reason")), ("stop", reason), f"{msg}\n{data}")
+        self.assertTrue(data["detail"].strip(), f"o `stop` explica o motivo em `detail`: {data}")
+        return data
+
+    def assert_refused(self, out, before: dict, p=None, msg=""):
+        """Saiu com 2, disse por quê e não gravou nada."""
+        self.assertEqual(out.returncode, 2, f"{msg}{seen(out)}")
+        self.assertTrue(out.stderr.strip(), f"{msg}: a recusa diz o motivo{seen(out)}")
+        self.assertEqual(files((p or self.p).root), before, f"{msg}: nada é gravado")
+
+    def why(self, data: dict, sid: str) -> str:
+        reasons = [item["why"] for item in data["skipped"] if item["spec"] == sid]
+        self.assertEqual(len(reasons), 1, f"{sid} aparece uma vez em `skipped`: {data}")
+        return reasons[0]
+
+    def status_step(self, sid: str, p=None) -> str:
+        """O próximo passo que `status SPEC-X` mostra hoje."""
+        out = (p or self.p).run("status", sid)
+        return without_news(out.stdout).split("Próximo passo: ", 1)[1].strip()
+
+    def fail_gate(self, sid: str, gate: str, times: int):
+        for _ in range(times):
+            out = self.p.run("gate", sid, gate, "--fail", "o teste não passou")
+            self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+
+    def impede(self, sid: str, p=None):
+        out = (p or self.p).run("impede", sid, "--type", "decisão", "--reason", "qual moeda usar", "--owner", "ana")
+        self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+
+
+# ---------------------------------------------------------------- UT-01 e UT-02: criar
+
+class StartTest(MandateTest):
+    def test_valid_data_writes_the_mandate(self):
+        """SPEC-0127:UT-01 — dados válidos gravam docs/mandates/MAND-0001.md com tudo o que a pessoa disse."""
+        path = self.started(None, "--allow", "merge", scope=("SPEC-0002", "SPEC-0001"), rule="na dúvida, o mais simples")
+        self.assertEqual(path, self.p.root / MANDATE)
+        text = path.read_text(encoding="utf-8")
+        fields = meta(text)
+        self.assertEqual((fields.get("id"), fields.get("granted_by"), fields.get("rule")),
+                         ("MAND-0001", "ana", "na dúvida, o mais simples"), text)
+        self.assertEqual((instants(str(fields.get("granted_at"))), instants(str(fields.get("until")))), ({NOW}, {UNTIL}), text)
+        self.assertEqual(set(as_list(fields.get("scope"))), {"SPEC-0001", "SPEC-0002"}, text)
+        self.assertEqual(as_list(fields.get("allow")), ["merge"], text)
+        self.assertEqual(fields.get("doubt_sources"), DEFAULT_SOURCES, text)
+        self.assertTrue(fields.get("status"), f"o mandato tem status\n{text}")
+        self.assertTrue(keeps(text, OBJECTIVE), f"o objetivo está no arquivo, palavra por palavra\n{text}")
+
+    def test_without_the_options_nothing_extra_is_granted(self):
+        """SPEC-0127:UT-01 — sem `--allow` e sem `--rule`, o mandato não libera o merge nem inventa regra."""
+        fields = meta(self.started().read_text(encoding="utf-8"))
+        self.assertEqual((as_list(fields.get("allow")), fields.get("rule", "")), ([], ""), fields)
+
+    def test_words_are_kept_and_never_change_the_mandate(self):
+        """SPEC-0127:UT-01 — objetivo e regra ficam palavra por palavra e não mudam prazo, escopo nem limites."""
+        for label, words in TEXTS.items():
+            with self.subTest(label):
+                self.assert_only_words(words)
+
+    def test_generated_words_never_change_the_mandate(self):
+        """SPEC-0127:UT-01 — o mesmo para 60 textos gerados com os caracteres que confundem o leitor (semente fixa)."""
+        draw = random.Random(127)
+        pieces = ["\n", ": ", "#", " #", '"', "'", "\\", "\\n", "---", "\n---\n", "- ", "[", "]", ",", "é", "ç", "\t", "\u2028",
+                  "\x85", "until: 2099-01-01T00:00:00+00:00", "\nscope: [SPEC-0003]", "\nallow: [merge]", "texto", " ", "|", "{"]
+        for number in range(60):
+            words = "a" + "".join(draw.choice(pieces) for _ in range(draw.randint(1, 8))) + "z"
+            with self.subTest(number=number, words=words):
+                self.assert_only_words(words)
+
+    def assert_only_words(self, words: str):
+        p = self.project()
+        self.clock = NOW
+        text = self.started(p, objective=words, rule=words).read_text(encoding="utf-8")
+        fields = meta(text)
+        self.assertTrue(keeps(text, words), f"o objetivo está no arquivo, palavra por palavra\n{text}")
+        self.assertEqual((instants(str(fields.get("until"))), as_list(fields.get("scope")), as_list(fields.get("allow"))),
+                         ({UNTIL}, ["SPEC-0001"], []), text)
+        self.assertEqual(self.assert_works_on("SPEC-0001", p)["doubts"]["rule"], words, "a regra volta igual no `next`")
+        self.clock = UNTIL + SECOND
+        self.assert_stops("expired", p, "o texto não estica o prazo")
+
+    def test_the_deadline_accepts_24_hours_and_any_offset(self):
+        """SPEC-0127:UT-01 — valem 24 h exatas, `Z`, outro fuso e a fração de segundo do relógio."""
+        half = NOW + dt.timedelta(microseconds=700000)
+        brazil = dt.timezone(-3 * HOUR)
+        for label, clock, until, expected in (
+                ("24 h exatas", NOW, NOW + DAY, NOW + DAY),
+                ("24 h exatas com fração de segundo", half, half + DAY, None),
+                ("Z", NOW, "2026-03-10T18:00:00Z", UNTIL),
+                ("fuso do Brasil", NOW, UNTIL.astimezone(brazil), UNTIL),
+                ("24 h exatas em outro fuso", NOW, (NOW + DAY).astimezone(brazil), NOW + DAY)):
+            with self.subTest(label):
+                p, self.clock = self.project(), clock
+                fields = meta(self.started(p, until=until).read_text(encoding="utf-8"))
+                if expected:
+                    self.assertEqual(instants(str(fields.get("until"))), {expected}, fields)
+                self.assert_works_on("SPEC-0001", p, "um mandato aceito pelo `start` vale no `next`")
+
+    def test_each_mandate_has_its_own_file(self):
+        """SPEC-0127:UT-01 — encerrado ou vencido, o anterior não impede um novo e não é alterado por ele."""
+        first = self.started()
+        self.assertEqual(self.command(self.p, "stop", "--by", "ana").returncode, 0)
+        closed = first.read_bytes()
+        second = self.started(scope=("SPEC-0002",))
+        self.assertEqual(second.name, "MAND-0002.md")
+        self.assertEqual(self.assert_works_on("SPEC-0002")["mandate"], "MAND-0002")
+        self.clock = UNTIL + HOUR
+        third = self.started(scope=("SPEC-0003",), until=self.clock + HOUR)
+        self.assertEqual(third.name, "MAND-0003.md")
+        self.assertEqual(self.assert_works_on("SPEC-0003")["mandate"], "MAND-0003")
+        self.assertEqual(first.read_bytes(), closed, "o mandato encerrado continua como estava")
+
+    def test_each_invalid_input_is_refused(self):
+        """SPEC-0127:UT-02 — cada entrada inválida sai com 2, diz o motivo e não grava nada."""
+        cases = {
+            "sem --until": {"until": None},
+            "sem --objective": {"objective": None},
+            "sem --scope": {"scope": None},
+            "prazo sem fuso": {"until": "2026-03-10T18:00:00"},
+            "prazo só com a data": {"until": "2026-03-11"},
+            "prazo que não é data": {"until": "amanhã cedo"},
+            "prazo vazio": {"until": ""},
+            "prazo passado": {"until": NOW - SECOND},
+            "prazo passado em outro fuso": {"until": "2026-03-10T18:00:00+09:00"},
+            "prazo igual a agora": {"until": NOW},
+            "24 h e um segundo": {"until": NOW + DAY + SECOND},
+            "24 h passadas só pelo fuso": {"until": "2026-03-11T10:00:00-03:00"},
+            "anos depois": {"until": "2099-01-01T00:00:00+00:00"},
+            "último instante do calendário": {"until": "9999-12-31T23:59:59-23:59"},
+            "spec inexistente": {"scope": ("SPEC-9999",)},
+            "uma spec inexistente entre as boas": {"scope": ("SPEC-0001", "SPEC-9999")},
+            "ADR no escopo": {"scope": ("ADR-0001",)},
+        }
+        before = files(self.p.root)
+        for label, options in cases.items():
+            with self.subTest(label):
+                self.assert_refused(self.start(**options), before, msg=label)
+        for value in ("producao", "deploy", "merge,deploy", "MERGE", ""):
+            with self.subTest(allow=value):
+                self.assert_refused(self.start(None, f"--allow={value}"), before, msg=f"--allow {value!r}")
+        self.started()  # o que foi recusado acima era só a entrada trocada
+
+    def test_someone_has_to_grant_it(self):
+        """SPEC-0127:UT-02 — sem `--by`, ou com ele em branco, não há quem autorize."""
+        before = files(self.p.root)
+        rest = [f"--until={UNTIL.isoformat()}", f"--objective={OBJECTIVE}", "--scope", "SPEC-0001"]
+        for label, by in (("sem --by", []), ("vazio", ["--by="]), ("só espaços", ["--by=  "])):
+            with self.subTest(label):
+                self.assert_refused(self.command(self.p, "start", *by, *rest), before, msg=label)
+
+    def test_the_name_of_who_grants_never_changes_the_mandate(self):
+        """SPEC-0127:UT-02 — um nome que parece frontmatter é recusado ou gravado só como nome."""
+        for name in (f"ana\n{FORGED}", "ana\u2028until: 2099-01-01T00:00:00+00:00"):
+            with self.subTest(name=name):
+                p, self.clock = self.project(), NOW
+                before = files(p.root)
+                out = self.command(p, "start", f"--by={name}", f"--until={UNTIL.isoformat()}", "--objective=x", "--scope",
+                                   "SPEC-0001")
+                if out.returncode != 0:
+                    self.assert_refused(out, before, p)
+                    continue
+                self.assert_works_on("SPEC-0001", p)
+                self.clock = UNTIL + SECOND
+                self.assert_stops("expired", p, "o nome não estica o prazo")
+
+    def test_only_one_active_mandate(self):
+        """SPEC-0127:UT-02 — com outro mandato ativo, o `start` recusa, diz qual é e não mexe nele."""
+        self.started()
+        before = files(self.p.root)
+        out = self.start(scope=("SPEC-0002",))
+        self.assert_refused(out, before)
+        self.assertIn("MAND-0001", out.stderr, "a recusa diz qual mandato está ativo")
+        self.assert_works_on("SPEC-0001")
+
+
+# ---------------------------------------------------------------- UT-03 a UT-05: o próximo passo
+
+class NextTest(MandateTest):
+    def test_the_step_is_the_one_status_shows(self):
+        """SPEC-0127:UT-03 — a spec aprovada do escopo volta com o mesmo passo que o `status` mostra."""
+        path = self.p.path("SPEC-0001")
+        text = path.read_text(encoding="utf-8")
+        in_progress = text.replace("status: approved", "status: in-progress", 1)
+        self.started()
+        cases = {"aprovada": (text, None), "sem checklist": (text.replace("- [ ] Red\n", "", 1), None),
+                 "com inconsistência": (text.replace("size: S", "size: L", 1), None)}
+        cases.update({f"em andamento, falta o {gate}": (in_progress, gate) for gate in ("G1", "G2", "G4", "G5", "G6", "G7")})
+        steps = set()
+        for label, (content, gate) in cases.items():
+            with self.subTest(label):
+                path.write_text(content, encoding="utf-8")
+                if gate:
+                    pass_until(path, gate)
+                data = self.assert_works_on("SPEC-0001", msg=label)
+                self.assertEqual(data["step"].strip(), self.status_step("SPEC-0001"))
+                self.assertEqual((data["mandate"], data["skipped"]), ("MAND-0001", []))
+                steps.add(data["step"])
+        self.assertEqual(len(steps), len(cases), "preparo do teste: cada caso tem um passo diferente")
+
+    def test_work_in_progress_comes_first(self):
+        """SPEC-0127:UT-03 — a spec em andamento vem primeiro; depois, a ordem do `next` geral, e não a do `--scope`."""
+        self.started(scope=("SPEC-0003", "SPEC-0002", "SPEC-0001"))
+        self.assert_works_on("SPEC-0001", msg="a ordem do `next` geral")
+        self.p.set("SPEC-0002", status="in-progress")
+        self.assert_works_on("SPEC-0002", msg="a que está em andamento")
+
+    def test_specs_out_of_scope_do_not_take_the_place(self):
+        """SPEC-0127:UT-03 — o limite de lote do `next` geral, gasto com specs de fora, não esconde o trabalho do escopo."""
+        self.p.root.joinpath(CONFIG).write_text("base_branch: main\nmax_parallel: 1\n", encoding="utf-8")
+        self.started(scope=("SPEC-0003",))
+        self.assert_works_on("SPEC-0003")
+
+    def test_an_epic_brings_its_children(self):
+        """SPEC-0127:UT-03 — um épico no escopo inclui as filhas, na ordem das dependências, e nada além delas."""
+        self.started(scope=("SPEC-0004",))
+        data = self.assert_works_on("SPEC-0005")
+        self.assertEqual(data["step"].strip(), self.status_step("SPEC-0005"))
+        self.assertIn("SPEC-0005", self.why(data, "SPEC-0006"), "a filha que espera a outra diz por quem espera")
+        self.p.set("SPEC-0005", status="implemented")
+        self.assert_works_on("SPEC-0006", msg="a dependência foi entregue")
+
+    def test_asking_changes_nothing(self):
+        """SPEC-0127:UT-03 — `next` e `status` só leem: perguntar de novo dá a mesma resposta."""
+        self.started()
+        before = files(self.p.root)
+        first = self.next()
+        for args in (("next",), ("status",), ("next", "--json")):
+            self.command(self.p, *args)
+        self.p.run("status")
+        self.assertEqual(files(self.p.root), before)
+        self.assertEqual(self.next(), first)
+
+    def blocked(self) -> dict:
+        """{motivo: (como a SPEC-0001 fica parada, o que o `why` diz)}."""
+        def gate(name, config=""):
+            def prepare():
+                self.p.set("SPEC-0001", status="in-progress")
+                pass_until(self.p.path("SPEC-0001"), name)
+                self.config(self.p, config)
+            return prepare
+
+        def failing(name):
+            def prepare():
+                gate(name)()
+                self.fail_gate("SPEC-0001", name, 3)
+            return prepare
+
+        def stalled():
+            self.p.set("SPEC-0001", status="in-progress")
+            self.impede("SPEC-0001")
+
+        return {
+            "impedimento aberto": (lambda: self.impede("SPEC-0001"), r"IMP-01"),
+            "impedimento aberto na que está em andamento": (stalled, r"IMP-01"),
+            "3 falhas seguidas no G1": (failing("G1"), r"(?s)(?=.*\bG1\b)(?=.*3)"),
+            "3 falhas seguidas no G4": (failing("G4"), r"(?s)(?=.*\bG4\b)(?=.*3)"),
+            "dependência não entregue": (lambda: self.p.set("SPEC-0001", depends_on="[SPEC-0003]"), r"SPEC-0003"),
+            "proposta, sem H1": (lambda: self.p.set("SPEC-0001", status="proposed", approved_by="", approved_at=""), r"H1"),
+            "proposta, com o nome de quem aprovou antes": (lambda: self.p.set("SPEC-0001", status="proposed"), r"H1"),
+            "aprovada sem quem aprovou": (lambda: self.p.set("SPEC-0001", approved_by=""), r"H1"),
+            "em andamento sem quem aprovou": (lambda: self.p.set("SPEC-0001", status="in-progress", approved_by=""), r"H1"),
+            "espera o H2": (gate("H2"), r"H2"),
+            "espera o H2, política sem quem aprovou": (gate("H2", "h2_policy: auto-on-green\n"), r"H2"),
+        }
+
+    def test_a_blocked_spec_is_skipped_with_the_reason(self):
+        """SPEC-0127:UT-04 — a spec parada, sem H1 ou à espera da pessoa vai para `skipped`, e o agente recebe outra."""
+        for label in self.blocked():
+            with self.subTest(label):
+                self.p = self.project()
+                prepare, reason = self.blocked()[label]
+                prepare()
+                self.started(scope=("SPEC-0001", "SPEC-0002"))
+                self.assertRegex(self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"), reason)
+
+    def test_with_only_blocked_specs_it_stops(self):
+        """SPEC-0127:UT-04 — se só há spec parada no escopo, para com `no_work` e o mesmo motivo em `skipped`."""
+        for label in self.blocked():
+            with self.subTest(label):
+                self.p = self.project()
+                prepare, reason = self.blocked()[label]
+                prepare()
+                self.started()
+                self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), reason)
+
+    def test_specs_that_wait_for_each_other_are_skipped(self):
+        """SPEC-0127:UT-04 — com ciclo de dependências no escopo, responde `no_work` com os motivos, e não um erro."""
+        self.p.set("SPEC-0001", depends_on="[SPEC-0002]")
+        self.p.set("SPEC-0002", depends_on="[SPEC-0001]")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        data = self.assert_stops("no_work")
+        self.assertIn("SPEC-0002", self.why(data, "SPEC-0001"))
+        self.assertIn("SPEC-0001", self.why(data, "SPEC-0002"))
+
+    def test_a_spec_that_can_move_is_not_skipped(self):
+        """SPEC-0127:UT-04 — duas falhas, falhas em gates diferentes, impedimento resolvido e H2 automático não param."""
+        def with_gates(until, config=""):
+            self.p.set("SPEC-0001", status="in-progress")
+            pass_until(self.p.path("SPEC-0001"), until)
+            self.config(self.p, config)
+
+        def two_fails():
+            with_gates("G1")
+            self.fail_gate("SPEC-0001", "G1", 2)
+
+        def fails_in_two_gates():
+            with_gates("G1")
+            self.fail_gate("SPEC-0001", "G1", 2)
+            self.fail_gate("SPEC-0001", "G2", 2)
+
+        def passed_after_fails():
+            with_gates("G1")
+            self.fail_gate("SPEC-0001", "G1", 3)
+            out = self.p.run("gate", "SPEC-0001", "G1", "--manual", "--evidence", "passou no preparo do teste")
+            self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+
+        def resolved():
+            self.impede("SPEC-0001")
+            out = self.p.run("resolve", "SPEC-0001", "IMP-01", "--resolution", "a ana escolheu o real")
+            self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+
+        automatic = "h2_policy: auto-on-green\nh2_policy_approved_by: ana\nh2_policy_approved_at: 2026-01-02\n"
+        for label, prepare in {"duas falhas": two_fails, "falhas em gates diferentes": fails_in_two_gates,
+                               "passou depois de 3 falhas": passed_after_fails, "impedimento resolvido": resolved,
+                               "H2 com política automática": lambda: with_gates("H2", automatic)}.items():
+            with self.subTest(label):
+                self.p = self.project()
+                prepare()
+                self.started()
+                data = self.assert_works_on("SPEC-0001")
+                self.assertEqual((data["step"].strip(), data["skipped"]), (self.status_step("SPEC-0001"), []))
+
+    def test_a_spec_out_of_scope_is_never_work(self):
+        """SPEC-0127:UT-05 — com o escopo entregue ou parado, spec pronta ou em andamento de fora não é oferecida."""
+        for label, change in (("entregue", {"status": "implemented"}), ("cancelada", {"status": "deprecated"}),
+                              ("parada", {"depends_on": "[SPEC-0003]"})):
+            with self.subTest(label):
+                self.p = self.project()
+                self.p.set("SPEC-0001", **change)
+                self.p.set("SPEC-0002", status="in-progress")
+                self.started()
+                data = self.assert_stops("no_work")
+                self.assertLessEqual({item["spec"] for item in data["skipped"]}, {"SPEC-0001"},
+                                     f"`skipped` só fala do escopo: {data}")
+
+    def test_work_out_of_scope_does_not_come_first(self):
+        """SPEC-0127:UT-05 — uma spec em andamento fora do escopo não passa na frente da que está nele."""
+        self.p.set("SPEC-0001", status="in-progress")
+        self.started(scope=("SPEC-0002",))
+        self.assert_works_on("SPEC-0002")
+
+
+# ---------------------------------------------------------------- UT-06: parar
+
+class StopTest(MandateTest):
+    def test_without_a_mandate_it_stops(self):
+        """SPEC-0127:UT-06 — sem mandato, `next` para com `none`; `status` sai com 0 e diz que não há; `stop` sai com 2."""
+        self.assert_stops("none")
+        out = self.command(self.p, "status")
+        self.assertEqual(out.returncode, 0, seen(out))
+        self.assertRegex(out.stdout.lower(), r"(nenhum|não há|sem) mandato")
+        self.assert_refused(self.command(self.p, "stop", "--by", "ana"), files(self.p.root))
+
+    def test_the_deadline_ends_the_mandate(self):
+        """SPEC-0127:UT-06 — vale até um segundo antes do prazo; no prazo e depois dele, `expired`."""
+        self.started()
+        self.clock = UNTIL - SECOND
+        self.assert_works_on("SPEC-0001")
+        for clock in (UNTIL, UNTIL + SECOND, UNTIL + 400 * DAY):
+            with self.subTest(clock=clock):
+                self.clock = clock
+                self.assertIn("MAND-0001", self.assert_stops("expired")["detail"])
+
+    def test_a_person_ends_the_mandate(self):
+        """SPEC-0127:UT-06 — `stop --by` grava quem encerrou e quando; daí em diante `next` responde `stopped`."""
+        path = self.started()
+        granted = path.read_text(encoding="utf-8")
+        self.clock = NOW + HOUR
+        for label, by in (("sem --by", []), ("em branco", ["--by= "])):
+            with self.subTest(label):
+                self.assert_refused(self.command(self.p, "stop", *by), files(self.p.root), msg=label)
+                self.assert_works_on("SPEC-0001", msg="o mandato continua ativo")
+        out = self.command(self.p, "stop", "--by", "bruno")
+        self.assertEqual(out.returncode, 0, seen(out))
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("bruno", text)
+        self.assertEqual(instants(text), {NOW, UNTIL, NOW + HOUR}, f"o horário do fim se soma aos outros\n{text}")
+        self.assertTrue(keeps(text, OBJECTIVE), text)
+        self.assertNotEqual(meta(text)["status"], meta(granted)["status"])
+        self.assertIn("MAND-0001", self.assert_stops("stopped")["detail"])
+        self.assert_refused(self.command(self.p, "stop", "--by", "bruno"), files(self.p.root), msg="já encerrado")
+
+    def damaged(self, path: Path) -> dict:
+        """{o que houve com o arquivo: os bytes dele}, sempre a partir de um mandato válido."""
+        text = path.read_text(encoding="utf-8")
+        front, body = sg.split_frontmatter(text)
+
+        def put(**fields):
+            changed = text
+            for key, value in fields.items():
+                changed = sg.set_meta(changed, key, value)
+            return changed.encode("utf-8")
+
+        def lost(key):
+            left = [line for line in front.split("\n") if not line.startswith(f"{key}:")]
+            self.assertLess(len(left), len(front.split("\n")), f"preparo do teste: o mandato não tem `{key}:`\n{text}")
+            return "\n".join(["---", *left, "---", body]).encode("utf-8")
+
+        until = next(line for line in front.split("\n") if line.startswith("until:"))
+        conflict = f"<<<<<<< HEAD\n{until}\n=======\nuntil: {(NOW + 20 * HOUR).isoformat()}\n>>>>>>> outra"
+        return {
+            "vazio": b"",
+            "sem frontmatter": body.encode("utf-8") + b"\ntexto solto\n",
+            "não é texto": b"\xff\xfe\x00\x9d",
+            "conflito de merge": text.replace(until, conflict, 1).encode("utf-8"),
+            "sem prazo": lost("until"),
+            "sem escopo": lost("scope"),
+            "sem status": lost("status"),
+            "sem início": lost("granted_at"),
+            "prazo vazio": put(until=""),
+            "prazo sem fuso": put(until="2026-03-10T18:00:00"),
+            "prazo que não é data": put(until="quando eu voltar"),
+            "prazo no fim do calendário": put(until="9999-12-31T23:59:59-23:59"),
+            "status desconhecido": put(status="talvez"),
+            "escopo vazio": put(scope=[]),
+            "limite que não existe": put(allow=["merge", "producao"]),
+            "fontes sem adr": put(doubt_sources=["pesquisa"]),
+            "24 h e um segundo": put(until=(NOW + DAY + SECOND).isoformat()),
+            "prazo de anos": put(until="2099-01-01T00:00:00+00:00"),
+            "início e prazo adiados": put(granted_at=(NOW + 2 * DAY).isoformat(), until=(NOW + 3 * DAY).isoformat()),
+        }
+
+    def test_a_damaged_mandate_stops_and_blocks_a_new_one(self):
+        """SPEC-0127:UT-06 — ilegível ou editado para passar de 24 h: `next` para com `none` e o `start` recusa com 2."""
+        path = self.started()
+        for label, content in self.damaged(path).items():
+            with self.subTest(label):
+                path.write_bytes(content)
+                before = files(self.p.root)
+                self.assertIn("MAND-0001", self.assert_stops("none", msg=label)["detail"], "`detail` diz qual arquivo")
+                out = self.start()
+                self.assert_refused(out, before, msg=label)
+                self.assertIn("MAND-0001", out.stderr, "a recusa diz qual arquivo")
+                status = self.p.run("status")
+                self.assertEqual(status.returncode, 0, f"o `status` geral continua funcionando{seen(status)}")
+                self.assertIn("SPEC-0001", status.stdout)
+
+    def test_a_truncated_mandate_never_continues(self):
+        """SPEC-0127:UT-06 — cortado em qualquer ponto antes do fim do frontmatter, o mandato para o trabalho."""
+        path = self.started(None, "--allow", "merge", scope=("SPEC-0001", "SPEC-0002"), rule="o mais simples")
+        content = path.read_bytes()
+        end = content.index(b"\n---", 4) + 1
+        for size in range(0, end + 1, 3):
+            with self.subTest(size=size):
+                path.write_bytes(content[:size])
+                self.assert_stops("none")
+
+    def test_a_damaged_mandate_next_to_a_good_one_stops(self):
+        """SPEC-0127:UT-06 — um arquivo ilegível ou um segundo mandato ativo, vindos de um merge, também param."""
+        path = self.started()
+        other = path.with_name("MAND-0002.md")
+        content = path.read_text(encoding="utf-8")
+        for label, text in (("ilegível", "lixo\n"), ("dois ativos", content.replace("MAND-0001", "MAND-0002"))):
+            with self.subTest(label):
+                other.write_text(text, encoding="utf-8")
+                self.assertEqual(self.next()["action"], "stop")
+
+
+# ---------------------------------------------------------------- UT-07: lembrar
+
+class StatusTest(MandateTest):
+    def general(self) -> str:
+        out = self.p.run("status")
+        self.assertEqual(out.returncode, 0, seen(out))
+        return without_news(out.stdout)
+
+    def test_the_general_status_shows_the_active_mandate(self):
+        """SPEC-0127:UT-07 — com mandato ativo, o `status` geral mostra qual é e até quando, sem perder nada de hoje."""
+        self.started()
+        text = self.general()
+        self.assertIn("MAND-0001", text)
+        self.assertIn(UNTIL, instants(text), f"o prazo aparece com data, hora e fuso\n{text}")
+        self.assertNotRegex(text, EXPIRED_WORDS)
+        self.assertLessEqual(set(STATUS_TODAY.splitlines()), set(text.splitlines()), "as linhas de hoje continuam")
+
+    def test_the_general_status_says_the_mandate_expired(self):
+        """SPEC-0127:UT-07 — depois do prazo, o `status` geral diz que o mandato venceu."""
+        self.started()
+        self.clock = UNTIL + SECOND
+        text = self.general()
+        self.assertRegex(text, r"MAND-0001")
+        self.assertRegex(text, EXPIRED_WORDS)
+
+    def test_the_mandate_is_shown_even_without_open_specs(self):
+        """SPEC-0127:UT-07 — sem nenhuma spec aberta, o `status` geral ainda lembra o mandato."""
+        for number in range(1, 7):
+            self.p.set(f"SPEC-000{number}", status="deprecated")
+        self.started()
+        text = self.general()
+        self.assertIn("Nenhuma spec aberta", text, "preparo do teste")
+        self.assertIn("MAND-0001", text)
+
+    def test_without_a_mandate_nothing_changes(self):
+        """SPEC-0127:UT-07 — (guarda) sem mandato, `status` e `next` respondem, inteiros, o que respondiam antes."""
+        self.assertEqual(self.general(), STATUS_TODAY)
+        out = self.p.run("next")
+        self.assertEqual((out.returncode, out.stdout), (0, NEXT_TODAY))
+
+    def test_mandate_status_shows_limits_and_time_left(self):
+        """SPEC-0127:UT-07 — `mandate status` mostra mandato, escopo, prazo, tempo restante e o que foi liberado."""
+        outputs = {}
+        for label, extra in (("com merge", ("--allow", "merge")), ("sem merge", ())):
+            self.p = self.project()
+            self.started(None, *extra, scope=("SPEC-0001", "SPEC-0002"))
+            out = self.command(self.p, "status")
+            self.assertEqual(out.returncode, 0, seen(out))
+            outputs[label] = out.stdout
+            for words in ("MAND-0001", "SPEC-0001", "SPEC-0002"):
+                self.assertIn(words, out.stdout)
+            self.assertIn(UNTIL, instants(out.stdout), out.stdout)
+        self.assertIn("merge", outputs["com merge"].lower())
+        self.assertNotEqual(outputs["com merge"], outputs["sem merge"], "dá para ver se o merge foi liberado")
+        self.clock = NOW + 2 * HOUR
+        self.assertNotEqual(self.command(self.p, "status").stdout, outputs["sem merge"], "o tempo restante diminui")
+
+
+# ---------------------------------------------------------------- UT-08 e UT-09: a regra para dúvidas
+
+class DoubtsTest(MandateTest):
+    def assert_sources(self, p: Repo, sources: list, rule: str):
+        self.assertEqual(self.assert_works_on("SPEC-0001", p)["doubts"], {"sources": sources, "rule": rule})
+        text = self.command(p, "status").stdout
+        self.assertRegex(text, "(?s)" + ".*".join(rf"\b{source}\b" for source in sources), "`mandate status` mostra a ordem")
+        self.assertIn(rule, text)
+
+    def test_the_order_comes_from_the_config_and_is_frozen(self):
+        """SPEC-0127:UT-08 — vale a ordem da configuração, ou a padrão sem ela; mudar a configuração não muda o mandato."""
+        rule = 'prefira "o simples": sem biblioteca nova # nem versão'
+        for label, block, sources in (
+                ("sem a chave", "", DEFAULT_SOURCES),
+                ("a ordem padrão", "autonomy:\n  doubt_sources: [adr, padrao, pesquisa]\n", DEFAULT_SOURCES),
+                ("outra ordem", "autonomy:\n  doubt_sources: [adr, pesquisa, padrao]\n", ["adr", "pesquisa", "padrao"]),
+                ("sem pesquisa", "autonomy:\n  doubt_sources: [adr, padrao]  # sem busca fora\n", ["adr", "padrao"]),
+                ("só adr", "autonomy:\n  doubt_sources: [adr]\n", ["adr"]),
+                ("uma por linha", "autonomy:\n  doubt_sources:\n    - adr\n    - pesquisa\n", ["adr", "pesquisa"])):
+            with self.subTest(label):
+                p = self.project()
+                self.config(p, block)
+                fields = meta(self.started(p, rule=rule).read_text(encoding="utf-8"))
+                self.assertEqual((fields.get("doubt_sources"), fields.get("rule")), (sources, rule))
+                self.assert_sources(p, sources, rule)
+                other = ["adr", "padrao"] if sources != ["adr", "padrao"] else ["adr", "pesquisa"]
+                self.config(p, f"autonomy:\n  doubt_sources: [{', '.join(other)}]\n")
+                self.assert_sources(p, sources, rule)
+
+    def test_the_template_brings_the_default(self):
+        """SPEC-0127:UT-08 — o modelo do sdd-config traz a chave com a ordem padrão."""
+        template = (SKILL / "references/sdd-config.template.yml").read_text(encoding="utf-8")
+        self.assertEqual(sg.parse_yaml_subset(template).get("autonomy"), {"doubt_sources": DEFAULT_SOURCES})
+
+    def errors(self, p: Repo) -> list:
+        return [line for line in p.run("validate").stdout.splitlines() if line.startswith("ERROR")]
+
+    def test_an_invalid_autonomy_is_refused(self):
+        """SPEC-0127:UT-09 — cada `autonomy` inválido sai com 2 no `start` e reprova no `validate`, com a chave ou a linha."""
+        where = r"autonomy|doubt_sources|linha \d+"
+        for label, block in BAD_AUTONOMY.items():
+            with self.subTest(label):
+                p = self.project()
+                self.config(p, block)
+                before = files(p.root)
+                out = self.start(p)
+                self.assert_refused(out, before, p, label)
+                self.assertRegex(out.stderr, where, "o `start` diz a chave ou a linha")
+                self.assertEqual(p.run("validate").returncode, 1, "o `validate` reprova")
+                errors = self.errors(p)
+                self.assertTrue(errors, "o `validate` mostra o erro")
+                for line in errors:
+                    self.assertRegex(line, where, "o `validate` diz a chave ou a linha")
+
+    def test_a_valid_or_missing_autonomy_is_not_an_error(self):
+        """SPEC-0127:UT-09 — (guarda) sem a chave ou com ela certa, a saída do `validate` é a mesma."""
+        expected = self.p.run("validate").stdout
+        self.assertEqual(self.errors(self.p), [], "preparo do teste")
+        self.config(self.p, "autonomy:\n  doubt_sources: [adr, pesquisa]\n")
+        self.assertEqual(self.p.run("validate").stdout, expected)
+
+
+# ---------------------------------------------------------------- IT e CT
+
+class PrivateProject(Repo):
+    """O projeto no modo privado: as specs e o mandato ficam no spec_root, e a CLI roda em processos de verdade."""
+
+    def __init__(self, tmp: Path):
+        self.e = PrivateRepo(tmp)
+        self.e.init()
+        super().__init__(self.e.repo)
+
+    def path(self, sid):
+        return next((self.e.spec_root / "specs").glob(f"{sid}-*.md"))
+
+    def run(self, *args, env=None):
+        return self.e.run(*args)
+
+
+class CycleTest(MandateTest):
+    def test_the_whole_cycle(self):
+        """SPEC-0127:IT-01 — começa, trabalha, desvia do impedimento, volta, vence, recomeça e é encerrado."""
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        self.assert_works_on("SPEC-0001")
+        self.p.set("SPEC-0001", status="in-progress")
+        self.assertIn("G1", self.assert_works_on("SPEC-0001")["step"], "o passo acompanha os arquivos")
+        self.impede("SPEC-0001")
+        self.assertIn("IMP-01", self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"))
+        self.p.run("resolve", "SPEC-0001", "IMP-01", "--resolution", "a ana escolheu o real")
+        self.assertEqual(self.assert_works_on("SPEC-0001")["skipped"], [])
+        self.clock = UNTIL + SECOND
+        self.assert_stops("expired")
+        self.started(until=self.clock + HOUR)
+        self.assertEqual(self.assert_works_on("SPEC-0001")["mandate"], "MAND-0002")
+        self.assertEqual(self.command(self.p, "stop", "--by", "ana").returncode, 0)
+        self.assert_stops("stopped")
+
+    def test_real_processes_use_the_real_clock(self):
+        """SPEC-0127:IT-01 — a autorização passa de um processo para outro só pelo arquivo, com a hora de verdade."""
+        root = self.p.root
+        now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        out = process(root, "mandate", "start", "--by", "ana", "--until", (now + 2 * HOUR).isoformat(), "--objective", "fechar",
+                      "--scope", "SPEC-0001")
+        self.assertEqual(out.returncode, 0, seen(out))
+        out = process(root, "mandate", "next", "--json")
+        self.assertEqual((out.returncode, json.loads(out.stdout)["spec"]), (0, "SPEC-0001"), seen(out))
+        path = root / MANDATE
+        text = sg.set_meta(path.read_text(encoding="utf-8"), "granted_at", (now - 3 * HOUR).isoformat())
+        path.write_text(sg.set_meta(text, "until", (now - HOUR).isoformat()), encoding="utf-8")
+        out = process(root, "mandate", "next", "--json")
+        self.assertEqual((out.returncode, json.loads(out.stdout)["reason"]), (3, "expired"), seen(out))
+
+    def test_the_mandate_is_not_out_of_scope_in_a_pr(self):
+        """SPEC-0127:IT-01 — o arquivo do mandato no PR não conta como fora do `touches`, com qualquer `scope_exempt`."""
+        for label, block in (("sem scope_exempt", ""), ("com scope_exempt próprio", 'scope_exempt:\n  - "docs/specs/**"\n')):
+            with self.subTest(label):
+                p = self.project()
+                self.config(p, block)
+                git(p.root, "commit", "-qam", "chore: config", "--allow-empty")
+                git(p.root, "checkout", "-qb", "work")
+                self.started(p)
+                self.assertNotIn("docs/mandates", self.outside(p), "o mandato não é apontado")
+                (p.root / "solto.py").write_text("x = 1\n", encoding="utf-8")
+                found = self.outside(p)
+                self.assertIn("solto.py", found, "preparo do teste: arquivo fora do `touches` continua apontado")
+                self.assertNotIn("docs/mandates", found)
+
+    def outside(self, p: Repo) -> str:
+        """As linhas de arquivo fora do `touches` no `verify` e no `pr-check`, depois de um commit com tudo."""
+        git(p.root, "add", "-A")
+        git(p.root, "commit", "-qm", "chore: muda\n\nRefs: SPEC-0001")
+        outs = (p.run("verify", "SPEC-0001", "--base", "main"),
+                p.run("pr-check", "--base", "main", "--title", "feat: x [SPEC-0001]", "--body", "Refs: SPEC-0001"))
+        return "\n".join(line for out in outs for line in out.stdout.splitlines() if "touches" in line and "fora" in line)
+
+    def test_in_private_mode_the_mandate_stays_out_of_the_team_repository(self):
+        """SPEC-0127:IT-01 — no modo privado, o mandato vive e é versionado no spec_root; o repositório do time não muda."""
+        p = PrivateProject(self.tmp / "privado")
+        sid = p.new("full", "Carrinho")
+        ready(p, sid)
+        (p.e.spec_root / "sdd-config.yml").write_text("base_branch: main\nautonomy:\n  doubt_sources: [adr, padrao]\n",
+                                                      encoding="utf-8")
+        until = dt.datetime.now(dt.timezone.utc).replace(microsecond=0) + 2 * HOUR
+        out = self.start(p, until=until)
+        self.assertEqual(out.returncode, 0, seen(out))
+        path = p.e.spec_root / "mandates/MAND-0001.md"
+        self.assertTrue(path.is_file(), f"o mandato fica no spec_root: {sorted(files(p.e.spec_root))}")
+        self.assertEqual(git(p.e.spec_root, "status", "--porcelain"), "", "o `start` termina com um commit no spec_root")
+        data = self.next(p)
+        self.assertEqual((data["action"], data.get("spec")), ("continue", sid), data)
+        self.assertEqual(data["doubts"]["sources"], ["adr", "padrao"], "a configuração lida é a do spec_root")
+        self.assertIn("MAND-0001", p.run("status").stdout)
+        self.assertEqual(self.command(p, "stop", "--by", "ana").returncode, 0)
+        self.assertEqual(git(p.e.spec_root, "status", "--porcelain"), "", "o `stop` termina com um commit no spec_root")
+        self.assert_stops("stopped", p)
+        self.assertEqual((p.e.repo_status(), sorted(files(p.e.repo))), ("", ["README.md"]), "nada no repositório do time")
+
+
+class ContractTest(MandateTest):
+    def answer(self, *args) -> tuple:
+        out = self.command(self.p, "next", *args)
+        return out.returncode, out.stdout
+
+    def assert_skipped(self, data: dict):
+        self.assertIsInstance(data["skipped"], list)
+        for item in data["skipped"]:
+            self.assertEqual(set(item), {"spec", "why"}, data)
+            self.assertTrue(all(isinstance(value, str) and value.strip() for value in item.values()), data)
+
+    def test_the_json_of_next(self):
+        """SPEC-0127:CT-01 — chaves, tipos e códigos de saída de `mandate next --json`, sem mais nada no stdout."""
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):  # as anotações da CI também não entram
+            self.assert_stop("none")
+            self.impede("SPEC-0001")
+            self.started(scope=("SPEC-0001", "SPEC-0002"), rule="o mais simples")
+            code, stdout = self.answer("--json")
+            data = json.loads(stdout)
+            self.assertEqual((code, set(data)), (CONTINUED, CONTINUE_KEYS), data)
+            self.assertEqual((data["action"], data["kind"], data["mandate"], data["spec"]),
+                             ("continue", "spec", "MAND-0001", "SPEC-0002"))
+            self.assertTrue(isinstance(data["step"], str) and data["step"].strip(), data)
+            self.assertEqual(data["doubts"], {"sources": DEFAULT_SOURCES, "rule": "o mais simples"})
+            self.assertEqual([item["spec"] for item in data["skipped"]], ["SPEC-0001"])
+            self.assert_skipped(data)
+            self.impede("SPEC-0002")
+            self.assertEqual([item["spec"] for item in self.assert_stop("no_work")["skipped"]], ["SPEC-0001", "SPEC-0002"])
+            self.clock = UNTIL + SECOND
+            self.assert_stop("expired")
+            self.started(until=self.clock + HOUR)
+            self.command(self.p, "stop", "--by", "ana")
+            self.assert_stop("stopped")
+
+    def assert_stop(self, reason: str) -> dict:
+        code, stdout = self.answer("--json")
+        data = json.loads(stdout)
+        self.assertEqual((code, set(data)), (STOPPED, STOP_KEYS), data)
+        self.assertEqual((data["action"], data["reason"]), ("stop", reason), data)
+        self.assertTrue(isinstance(data["detail"], str) and data["detail"].strip(), data)
+        self.assert_skipped(data)
+        return data
+
+    def test_without_json_the_codes_are_the_same(self):
+        """SPEC-0127:CT-01 — sem `--json`, um texto com a spec e o passo, ou o motivo, e os mesmos códigos de saída."""
+        self.impede("SPEC-0001")
+        self.started(scope=("SPEC-0001", "SPEC-0002"))
+        code, stdout = self.answer()
+        self.assertEqual(code, CONTINUED, stdout)
+        for words in ("SPEC-0002", self.status_step("SPEC-0002"), "SPEC-0001", "IMP-01"):
+            self.assertIn(words, stdout)
+        self.clock = UNTIL + SECOND
+        code, stdout = self.answer()
+        self.assertEqual(code, STOPPED, stdout)
+        self.assertIn("MAND-0001", stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
