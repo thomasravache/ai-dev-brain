@@ -5,7 +5,7 @@
 não há mudança sem commit e passa as specs da versão em SDD_RELEASE_SPECS. A partir delas:
 - cada spec entra no CHANGELOG das skills que os `touches` dela tocam. O `release` põe todas no arquivo de `changelog`, que
   aqui é o de uma skill só: por isso cada CHANGELOG é refeito a partir do que está na HEAD;
-- sobe a versão da skill com mudança fora de tests/ desde a última versão e fecha o `[Unreleased]` dela;
+- sobe a versão da skill que mudou, fora de tests/ e do CHANGELOG, desde a última versão dela, e fecha o `[Unreleased]`;
 - sobe sempre a versão do plugin, para o marcador andar, e atualiza a cópia da ferramenta em tools/sdd/.
 
 A versão é AAAA.MM.N. O dia é o de hoje, ou o de SOURCE_DATE_EPOCH (em UTC). Só biblioteca padrão, Python 3.9+.
@@ -55,30 +55,34 @@ def bump(rel: str, prefix: str, day: dt.date) -> str:
     return version
 
 
-def changed_skills(marker: str) -> list:
-    """Skills com mudança fora de tests/ entre a última versão e a HEAD."""
-    files = git("diff", "--name-only", "--no-renames", "-z", marker, "HEAD", "--", "skills").split("\0")
-    return [skill for skill in SKILL_SCRIPTS
-            if any(f.startswith(f"skills/{skill}/") and not f.startswith(f"skills/{skill}/tests/") for f in files)]
+def skill_changed(skill: str, script: str, constant: str) -> bool:
+    """A skill mudou, fora dos testes e do CHANGELOG, desde o último commit que mudou a versão dela."""
+    folder = f"skills/{skill}"
+    since = git("log", "-1", "--no-show-signature", "--format=%H", f"-G^{constant} = ", "--", f"{folder}/scripts/{script}").strip()
+    return bool(git("diff", "--name-only", since, "HEAD", "--", folder, f":(exclude){folder}/tests",
+                    f":(exclude){folder}/CHANGELOG.md"))
 
 
 def touches_skill(doc, skill: str) -> bool:
     return any(sg.patterns_overlap(touch, f"skills/{skill}/**") for touch in doc.list("touches"))
 
 
-def write_changelog(skill: str, specs: list, version: str, day: dt.date):
-    """O CHANGELOG da HEAD com as entradas das specs da skill; com `version`, o `[Unreleased]` vira a seção dela."""
-    rel = f"skills/{skill}/CHANGELOG.md"
-    text = git("show", f"HEAD:{rel}")
+def changelog(skill: str) -> str:
+    return f"skills/{skill}/CHANGELOG.md"
+
+
+def write_changelog(skill: str, specs: list, version: str, day: dt.date) -> set:
+    """O CHANGELOG da HEAD com as entradas das specs da skill; com `version`, o `[Unreleased]` vira a seção dela. Devolve os
+    IDs que ganharam entrada."""
+    text = git("show", f"HEAD:{changelog(skill)}")
     cited = sg.cited_specs(text)
     mine = [doc for doc in specs if doc.id not in cited]
-    if len(mine) < len(specs):
-        print(f"sem entrada nova, já citadas em {rel}: {' '.join(doc.id for doc in specs if doc.id in cited)}")
     if mine or version:
         text = sg.add_unreleased(text, sg.changelog_entries(mine))
     if version:
         text = re.sub(r"^## \[Unreleased\][ \t]*$", f"## [Unreleased]\n\n## [{version}] - {day}", text, count=1, flags=re.MULTILINE)
-    (ROOT / rel).write_bytes(text.encode("utf-8"))
+    (ROOT / changelog(skill)).write_bytes(text.encode("utf-8"))
+    return {doc.id for doc in mine}
 
 
 def main() -> int:
@@ -87,16 +91,17 @@ def main() -> int:
         sys.exit("erro: SDD_RELEASE_SPECS vazia; rode `spec_graph.py release`, que chama este script")
     project = sg.Project(ROOT, mode=None)
     specs = [project.specs[sid] for sid in ids]
+    skills = {doc.id: [skill for skill in SKILL_SCRIPTS if touches_skill(doc, skill)] for doc in specs}
     day = release_day()
-    changed = changed_skills(git("rev-list", "-1", "HEAD", "--", PLUGIN_JSON).strip())
-    versions = {}
+    versions, told = {}, sg.cited_specs(git("show", f"HEAD:{project.cfg('changelog')}"))  # essas o `release` já listou
     for skill, (script, constant) in SKILL_SCRIPTS.items():
-        if skill in changed:
+        if skill_changed(skill, script, constant):
             versions[skill] = bump(f"skills/{skill}/scripts/{script}", f"{constant} = ", day)
-        write_changelog(skill, [doc for doc in specs if touches_skill(doc, skill)], versions.get(skill, ""), day)
-    outside = [doc.id for doc in specs if not any(touches_skill(doc, skill) for skill in SKILL_SCRIPTS)]
-    if outside:
-        print(f"sem entrada, nenhuma skill nos touches: {' '.join(outside)}")
+        told |= write_changelog(skill, [doc for doc in specs if skill in skills[doc.id]], versions.get(skill, ""), day)
+    for sid in ids:
+        if sid not in told:
+            where = ", ".join(changelog(skill) for skill in skills[sid])
+            print(f"{sid} sem entrada nova: {f'já citada em {where}' if where else 'nenhuma skill nos touches'}")
     plugin = bump(PLUGIN_JSON, r'  "version": ', day)
     (ROOT / sg.VENDORED_TOOL).write_bytes((ROOT / "skills/gluon-spec/scripts/spec_graph.py").read_bytes())
     print("; ".join([f"plugin {plugin}", *(f"{skill} {version}" for skill, version in versions.items())]))
