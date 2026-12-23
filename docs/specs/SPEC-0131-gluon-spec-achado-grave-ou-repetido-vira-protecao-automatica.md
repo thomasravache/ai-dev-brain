@@ -4,7 +4,7 @@ title: "gluon-spec: achado grave ou repetido vira proteção automática"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -227,8 +227,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -242,7 +242,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 69ed4d3 | 2026-12-23 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-23 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-23 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — a9c29d0 | 2026-12-23 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 34898fe — 2 major (ID de outra spec no plano de testes; prova roda na raiz do git quando o projeto fica em subpasta) e 4 minor — 1eb442f
@@ -329,7 +329,7 @@ N/A — `type: feature`. Red em edc7e29 (G1), f4904cf (Emenda 4) e a4152a9 (segu
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -340,7 +340,7 @@ N/A — `type: feature`. Red em edc7e29 (G1), f4904cf (Emenda 4) e a4152a9 (segu
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` 2026.12.10 depois do merge. G5 PASS em 69ed4d3.
+Sem deploy: chega pelo plugin `fermion` 2026.12.10 depois do merge. G5 PASS em 69ed4d3; CI verde no PR #102 em a8435a6 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51328210196 e 51328210272).
 
 ### Pendências
 - SPEC-0136: citar no plano o teste de outra spec sem que ele seja cobrado.
