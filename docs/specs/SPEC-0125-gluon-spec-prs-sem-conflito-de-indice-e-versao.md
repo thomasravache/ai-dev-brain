@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
 consumes_contract: []
-contract_version: 2
+contract_version: 3
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, docs/specs/sdd-config.yml, docs/adr/**, tests/plugin/**, scripts/**, .github/workflows/ci.yml, AGENTS.md, README.md, .claude-plugin/plugin.json]
 adrs: [ADR-0001, ADR-0005, ADR-0031]
@@ -85,9 +85,10 @@ spec_graph.py release [--dry-run]
   exit 2  árvore suja, index_policy inválida, ou release_marker ausente ou fora do git
 specs da versão = as que passaram a `implemented` depois do commit do release_marker
                   + com index_policy: release, as `implemented` que o INDEX.md da HEAD ainda não mostra assim
-falha ou interrupção do release_prepare → volta só o que o git vê como mudado; antes, o estado é guardado
-                  num objeto do git e o SHA é impresso
-release_prepare que faz commit ou troca de branch → exit 1, nada é restaurado, a mensagem diz o que houve e como desfazer
+falha, estouro do tempo ou interrupção do release_prepare → exit diferente de 0; voltam só o INDEX.md e o CHANGELOG
+                  que o próprio release escreveu, e só se ninguém mexeu neles depois; o release nunca reverte
+                  outro arquivo: lista o que mudou e mostra o comando do git para desfazer
+release_prepare que faz commit ou troca de branch → exit 1, nada volta, a mensagem diz o que houve e como desfazer
 clone raso, git status que falha ou CHANGELOG ilegível → exit 2, nada gravado
 index_policy: release → set, gate e index não tocam no INDEX.md fora do release; `index --stdout` mostra o atual
 ```
@@ -104,11 +105,11 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 | Versão | specs fechadas desde a última | índice, entradas e `release_prepare` com a lista de specs | UT-03, IT-01 |
 | Nada a versionar | nenhuma spec nova | exit 3, nada gravado | UT-04 |
 | Marcador inválido | sem `release_marker` ou arquivo fora do git | exit 2, diz a chave | UT-06 |
-| Falha | `release_prepare` com exit diferente de 0 | exit 1 e arquivos restaurados | UT-05 |
+| Falha | `release_prepare` com exit diferente de 0, tempo esgotado ou interrupção | sai com erro e o motivo; índice e CHANGELOG voltam; o resto fica e é listado | UT-05 |
 | Versão deste repositório | skills mudadas desde a última versão | script sobe o plugin e só as skills que mudaram, fecha os CHANGELOGs e atualiza `tools/sdd/` | UT-07 |
 | Checagem da versão | `index_policy: release` | PR comum passa sem subir a versão; PR de versão precisa subir e não leva outra mudança | UT-08 |
 | Nada some | PR de versão com squash ou rebase, ou marcador mudado por outro motivo | spec fechada em paralelo entra na versão seguinte | UT-09 |
-| Trabalho da pessoa | `git status` falha, arquivo em `assume-unchanged` ou editado durante o comando | nada é perdido | UT-10 |
+| Trabalho da pessoa | `git status` falha, submódulo, arquivo em `assume-unchanged` ou editado durante o comando | nenhum arquivo que o `release` não escreveu é tocado | UT-10 |
 | Comando que commita | HEAD ou branch muda durante o `release_prepare` | exit 1 e aviso de como desfazer | UT-11 |
 | Dois PRs | duas branches com specs diferentes | as duas entram na base sem conflito | IT-02 |
 
@@ -122,13 +123,13 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 - **UT-02** — Dado um projeto sem a chave, quando `index` roda, então grava como hoje.
 - **UT-03** — Dadas duas specs fechadas desde a última versão, quando `release --dry-run` roda, então lista as duas e não grava nada.
 - **UT-04** — Dado nenhum fechamento novo, quando `release` roda, então sai com 3.
-- **UT-05** — Dado `release_prepare` que falha, quando `release` roda, então sai com 1 e os arquivos voltam ao estado anterior.
+- **UT-05** — Dado `release_prepare` que falha, estoura o tempo ou é interrompido, quando `release` roda, então sai com erro, o índice e o CHANGELOG voltam byte a byte e o que o comando mudou fica listado com o comando para desfazer.
 - **UT-06** — Dado um projeto sem `release_marker` ou com um arquivo fora do git, quando `release` roda, então sai com 2 e diz a chave.
-- **UT-07** — Dado este repositório copiado para um temporário com uma skill mudada, quando o script de versão roda, então sobem a versão do plugin e a dessa skill, as outras ficam iguais e o CHANGELOG dela ganha a seção da versão.
+- **UT-07** — Dado este repositório copiado para um temporário com uma skill mudada, quando o script de versão roda, então sobem a versão do plugin e a dessa skill, contando desde a última vez que a constante dela mudou; as outras ficam iguais e o CHANGELOG dela ganha a seção da versão.
 - **UT-08** — Dada a política `release`, a checagem da SPEC-0056 aceita PR comum sem versão nova e reprova PR de versão que não sobe ou que muda comportamento; sem a política, vale a regra de hoje.
 
 - **UT-09** — Dada uma spec fechada na base enquanto o PR de versão estava aberto, quando ele entra por squash ou rebase, então o `release` seguinte lista essa spec; sem `INDEX.md` na HEAD, vale só o marcador.
-- **UT-10** — Dado trabalho que o `git status` não mostra ou não consegue mostrar, quando o `release` roda e falha, então o conteúdo continua lá ou no objeto cujo SHA foi impresso.
+- **UT-10** — Dado trabalho da pessoa em submódulo, em arquivo que o `git status` não mostra ou editado durante o comando, quando o `release` falha, então o conteúdo continua no lugar.
 - **UT-11** — Dado um `release_prepare` que faz commit ou troca de branch, quando termina com ou sem erro, então o `release` sai com 1, não restaura nada e diz o commit anterior.
 
 ### 7.3 Testes de Integração
@@ -183,7 +184,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=53, skipped=1)) — 9801d1a | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
-| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 9e31f57, 4 majors e 6 minors (ACH-01 a ACH-10) | 2026-12-23 |
+| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 27bcdab, 2 majors e 4 minors registrados (ACH-11 a ACH-16) | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -191,6 +192,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 9e31f57, 4 majors e 6 minors (ACH-01 a ACH-10) — 9e31f57
+- G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 27bcdab, 2 majors e 4 minors registrados (ACH-11 a ACH-16) — 27bcdab
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
@@ -211,6 +213,12 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-08 | 2026-12-23T18:22:29Z | review | minor | erro-sem-tratamento | 9e31f57: CHANGELOG fora de UTF-8 dá traceback e exit 1; clone raso lê o marcador errado |  |  |  |
 | ACH-09 | 2026-12-23T18:22:30Z | review | minor | edicao-concorrente | 9e31f57: arquivo editado pela pessoa enquanto o release_prepare roda é revertido se ele falhar |  |  |  |
 | ACH-10 | 2026-12-23T18:22:30Z | review | minor | documentacao-desatualizada | 9e31f57: multi-agent.md diz que o índice fica sempre atual e o README promete checagem que a CI não faz |  |  |  |
+| ACH-11 | 2026-12-23T18:48:04Z | review | major | perda-de-trabalho | 27bcdab: com submodule.recurse=true, a restauração apaga trabalho dentro do submódulo e diz que guardou |  |  |  |
+| ACH-12 | 2026-12-23T18:48:05Z | review | major | skill-sem-versao | 27bcdab: skill mudada sai sem versão nova quando o marcador andou por outro motivo ou por squash |  |  |  |
+| ACH-13 | 2026-12-23T18:48:05Z | review | minor | mensagem-enganosa | 27bcdab: stage que sobra, conselho de desfazer e causa da falha descritos errado; já citadas em dobro; escrito um CHANGELOG que ficou igual |  |  |  |
+| ACH-14 | 2026-12-23T18:48:05Z | review | minor | motivo-perdido | 27bcdab: estouro de 30 min do release_prepare aparece só como exit 124 |  |  |  |
+| ACH-15 | 2026-12-23T18:48:05Z | review | minor | arquivo-novo-apagado | 27bcdab: arquivo versionado trocado por pasta de mesmo nome faz a restauração apagar arquivo novo sem listar |  |  |  |
+| ACH-16 | 2026-12-23T18:48:05Z | review | minor | regra-sem-teste | 27bcdab: três quebras propositais na restauração passam nos testes |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
@@ -252,6 +260,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0125`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 3 | 2026-12-23 | O `release` deixa de restaurar os arquivos do projeto: na falha, desfaz só o que ele mesmo escreveu e lista o resto com o comando para desfazer. Vale no lugar do esclarecimento e da v2 nesse ponto. A versão de cada skill conta desde a última mudança da constante dela, não do marcador. | Duas revisões acharam perda de trabalho na restauração (ACH-01, ACH-11): cada correção abria outro caso raro. Sem restaurar, o risco some e o código encolhe | nenhuma (ninguém consome este contrato) | decidido pelo Architect no modo autônomo, para o thomas conferir |
 | 2 | 2026-12-23 | Specs da versão também pelo `INDEX.md` da HEAD, para nenhuma sumir; restauração que nunca perde trabalho da pessoa; comando que commita vira falha avisada; clone raso, `git status` que falha e CHANGELOG ilegível saem com 2. "Já citada" passa a valer só para spec entre parênteses num item do CHANGELOG, e toda spec sem entrada é listada na saída. Neste repositório, o PR de versão exige `tools/sdd/spec_graph.py` igual ao script. UT-09 a UT-11 novos | ACH-01 a ACH-10 da revisão | nenhuma (ninguém consome este contrato) | decidido pelo Architect no modo autônomo, para o thomas conferir |
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Comando:** spec da versão é a `implemented` agora que não estava assim no commit do marcador; épico não entra, as filhas sim. Ordem das conferências: política e marcador, árvore suja, nada novo. Com `index_policy: release`, `index` sem `--stdout` avisa e não grava. `release` funciona também com `commit`; no modo privado sai com 2, porque o índice não está no repositório do time. Política inválida reprova também no `validate`. As entradas vão para `[Unreleased]` do arquivo de `changelog`, sem repetir spec já citada; sem o arquivo, são impressas. Nada é commitado. | Pontos em aberto achados antes do G1 | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-23 | **Falha do `release_prepare`:** os arquivos versionados voltam ao que eram; arquivo novo que o comando criou não é apagado, é listado. | Não apagar o que a ferramenta não criou | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
