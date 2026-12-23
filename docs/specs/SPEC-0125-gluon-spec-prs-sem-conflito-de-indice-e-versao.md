@@ -4,7 +4,7 @@ title: "gluon-spec: PRs sem conflito de índice e versão"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
