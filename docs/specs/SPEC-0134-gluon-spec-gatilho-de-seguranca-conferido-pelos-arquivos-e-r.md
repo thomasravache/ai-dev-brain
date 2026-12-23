@@ -173,7 +173,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — d96fbea | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — caf4678 | 2026-12-23 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em d96fbea, sem blocker nem major — 5b19056 | 2026-12-23 |
-| G5 Integração & CI | PENDING | | |
+| G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — c5e2365 | 2026-12-23 |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
