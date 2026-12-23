@@ -163,8 +163,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
