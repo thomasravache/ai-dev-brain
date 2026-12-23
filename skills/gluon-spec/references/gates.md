@@ -14,7 +14,7 @@ Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same c
 | G2 Green | Implementer | after implementation | `build`, `test`, `lint`, `coverage` |
 | G3 Architecture | Implementer, confirmed by Reviewer | after implementation | `arch_test` |
 | G4 Review | Reviewer (independent) | before integration | `spec_graph.py verify SPEC-X` (G4 lines) |
-| G5 Integration & CI | Integrator | after merging the wave | `build`, `test`, `test_integration`, `test_e2e`, `arch_test`, `security_scan` and the `security.scans` layers (`secrets` only through `gate --run`) on the merged result + `ci` |
+| G5 Integration & CI | Integrator | after merging the wave | `build`, `test`, `test_property`, `test_integration`, `test_e2e`, `arch_test`, `security_scan` and the `security.scans` layers (`secrets` only through `gate --run`) on the merged result + `ci` |
 | H2 Integration approval | **Human** | after G5 | H2 row |
 | G6 Deploy | Release | after H2 | pipeline run, `smoke_test`, `security.scans.dynamic` (never in production), `test_e2e` against the environment |
 | G7 Done & Docs | Architect | closing | `validate` (Relatório de Entrega + DoD) and `index` |
@@ -55,12 +55,13 @@ A spec with an open impediment (Registro de Impedimentos) cannot pass G7 or beco
 
 ## G0 — Spec
 
-**Deterministic** — `validate` returns zero errors: valid frontmatter (`type` allowed for the tier, `user_facing` declared); references exist (`parent`, `depends_on`, `consumes_contract` pinned to an existing version, `adrs`); no `depends_on` cycles; required sections present and filled; no `{{...}}` markers; `size` S/M; `touches` declared; test IDs present; `full` has UT + IT, CT when it provides/consumes a contract, E2E when `user_facing: true` (and a written reason when `false`); `type: migration` has an ADR; every row of the Mapa de Comportamentos references existing test IDs; the *Casos de Abuso* table is well-formed and every case cites a test of the plan; `security` declared, each trigger with a case or `none` with a reason (error, warning or nothing, by `security.cases`); epic acceptance criteria cite existing tests; **no open item in Questões em Aberto**; impediment rows well-formed.
+**Deterministic** — `validate` returns zero errors: valid frontmatter (`type` allowed for the tier, `user_facing` declared); references exist (`parent`, `depends_on`, `consumes_contract` pinned to an existing version, `adrs`); no `depends_on` cycles; required sections present and filled; no `{{...}}` markers; `size` S/M; `touches` declared; test IDs present; `full` has UT + IT, CT when it provides/consumes a contract, E2E when `user_facing: true` (and a written reason when `false`); `type: migration` has an ADR; every row of the Mapa de Comportamentos references existing test IDs; the *Casos de Abuso* table is well-formed and every case cites a test of the plan; `security` declared, each trigger with a case or `none` with a reason (error, warning or nothing, by `security.cases`); the *Propriedades* table is well-formed, with an origin and a planned test in every row, and present, or "Nenhuma" with a reason, when a trigger of `properties.triggers` asks for it (error, warning or nothing, by `properties.policy`); epic acceptance criteria cite existing tests; **no open item in Questões em Aberto**; impediment rows well-formed.
 
 **Judgment** — Architect self-check before presenting for H1:
 - Scope in/out is explicit; nothing in scope lacks a behavior and a test.
 - Every observable behavior — success and **each** error — is a row of the Mapa de Comportamentos.
 - `security` lists everything sensitive the change touches, and each abuse case is about this feature, not generic (`references/security.md`).
+- Each property is a real rule of this feature, not the implementation written again (`references/testing.md`, "Properties").
 - NFRs are concrete and say how they'll be measured, or are an explicit N/A.
 - **Brownfield:** the Decisão Arquitetural cites the reference implementation it follows; any deviation is declared and covered by `type: migration` or a new ADR. **Greenfield:** decisions trace to the foundation ADRs.
 - New cross-cutting decisions have an ADR (with options matrix and sources for technology choices).
@@ -143,6 +144,7 @@ The Reviewer wrote neither the tests nor the code of this spec. It reports; it d
 - The diff conforms to the contract: signatures, payloads, status/error codes, events, screens.
 - Every row of the Mapa de Comportamentos is implemented **and** covered; tests assert behavior, not implementation details.
 - **Abuse cases** (`references/security.md`): each one is about this feature, not generic; its test attacks the server and fails if the block is removed; every denial has the pair that shows the allowed access. A sensitive change without its trigger in `security` is a finding, even when no path in `security.paths` caught it.
+- **Properties** (`references/testing.md`): the test generates the inputs, with a fixed seed, doesn't repeat the implementation's formula, and fails if the rule is broken; "at most once" is also tested with simultaneous calls.
 - **Security review** (`references/multi-agent.md`, "Security review"): what to look at for each trigger. A security finding only blocks with a test that reproduces it.
 - No scope creep: nothing outside `touches`, no features outside "in scope".
 - Test changes after red (flagged by `verify`) are justified.
@@ -157,7 +159,7 @@ Verdict `APPROVED` or `CHANGES_REQUESTED`, findings with severity `blocker | maj
 
 After every spec branch of the wave is merged into the integration branch, in dependency order:
 
-- On the **merged result**: build, full suite, integration, E2E (local environment), architecture and security scan pass.
+- On the **merged result**: build, full suite, larger property run (`test_property`, when configured), integration, E2E (local environment), architecture and security scan pass.
 - **Scan layers** (`security.scans`, see `references/security.md`): `secrets`, `dependencies`, `code` and `iac` run after the commands above, all of them even when one fails, and any failure fails the gate. A layer without a command doesn't fail it, but the evidence says `varredura não configurada: <layers>`; a waived one appears with its reason. No agent runs the `secrets` command directly, because its output may show the secret: only `gate SPEC-X G5 --run` runs it, and keeps just the exit code. Tell the person about the missing layers when asking for H2.
 - Contract tests run against the real provider when provider and consumer both exist in the merged code.
 - **CI pipeline green** for the integration branch/PR (`ci`), including the SDD job (`validate --exclude-drafts` + `pr-check`). The PR title/body come from `spec_graph.py pr`. Pushing the branch or opening the PR to trigger CI happens only with the user's confirmation — a standing authorization written in the project's root docs counts.
