@@ -4,7 +4,7 @@ title: "gluon-spec: propriedades testadas com muitas entradas"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0065
 depends_on: [SPEC-0132]
@@ -180,7 +180,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 110edd7 | 2026-12-23 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-23 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-23 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 8c89829 | 2026-12-23 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 9177868, 1 major e 4 minors (ACH-01 a ACH-05) — 9177868
