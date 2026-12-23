@@ -17,7 +17,8 @@ approved_at:
 <!-- type: feature | migration | foundation (produto novo: ver references/greenfield.md). O épico não é executado: define visão, decisões, decomposição e entrega. Quem executa são as specs filhas (tier full ou lite, tamanho S/M, `parent: SPEC-0141`). A ordem de execução é calculada a partir do frontmatter das filhas (`spec_graph.py waves`). -->
 
 ## 1. Visão
-> Rascunho de ideia, guardado em 2026-12-23 a pedido do thomas para elaborar depois. Nada aqui está decidido.
+> Rascunho de ideia, guardado em 2026-12-23 a pedido do thomas. Nada aqui está decidido.
+> **Ordem combinada (thomas, 2026-12-23):** é o próximo épico depois do modo autônomo (SPEC-0124). A elaboração pode avançar antes; a implementação, não.
 
 Quem usa o Fermion para criar um produto ou resolver um bug não precisa lembrar de chamar cada skill. O trabalho consulta sozinho o que a pessoa e a organização já sabem e, quando aparece algo que vale guardar, oferece guardar no lugar certo.
 
@@ -46,6 +47,22 @@ Exemplo do thomas: ao entrar numa empresa nova, ele aprende os approaches dela e
 **Decisões (ADRs):** a definir. Candidata: qual conhecimento vai para qual lugar e o que nunca sai do projeto.
 
 **Regras de arquitetura a garantir (G3):** a definir. Candidata: nenhuma skill exige outra.
+
+**Primeira proposta para "bom conteúdo" (a discutir):** vale sugerir quando a resposta às três perguntas é sim.
+1. Serve fora deste projeto?
+2. Custou a descobrir: pesquisa, tentativa que falhou, ou alguém precisou explicar?
+3. Daqui a seis meses a pessoa procuraria isso?
+
+| Sinal no trabalho | Exemplo | Guarda como |
+|---|---|---|
+| Causa raiz difícil | bug que passou por mais de uma hipótese errada | problema, causa e como reconhecer |
+| Abordagem nova | jeito de a empresa fazer deploy ou dividir serviços | a ideia, quando usar e quando não |
+| Decisão com troca | ADR com duas opções boas | o critério que decidiu |
+| Resultado da pessoa | entrega com efeito medido | situação, o que fez e o resultado, para a experiência profissional |
+
+Não vale: o que a documentação oficial já diz, detalhe que só serve no projeto e o que já está no cofre.
+
+**Primeira proposta para o modo de guardar (a discutir):** chave por projeto com `off`, `inbox` (padrão) e `ask`. Em `inbox`, o texto vai para a inbox do photon-brain como sugestão e a pessoa aprova quando processar. Em projeto marcado como de empresa, o padrão é `ask`: o texto aparece antes de sair do projeto.
 
 ## 4. Decomposição
 | Spec | Título | Tier | Tipo | Tamanho | Depende de | Consome contrato de |
