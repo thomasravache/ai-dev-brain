@@ -20,6 +20,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -241,7 +242,7 @@ class MandateTest(unittest.TestCase):
     def command(self, p, *args):
         try:
             out = p.run("mandate", *args)
-        except OSError as error:
+        except Exception as error:  # qualquer uma: a pessoa veria um traceback
             self.fail(f"`mandate {args[0]}` terminou com traceback, e não com uma mensagem: {error!r}")
         if "invalid choice: 'mandate'" in out.stderr:
             self.fail("o comando `mandate` ainda não existe em spec_graph.py")
@@ -720,15 +721,24 @@ class NextTest(MandateTest):
 
     def test_the_skill_says_what_to_do_with_a_step_out_of_reach(self):
         """SPEC-0127:UT-04 — o SKILL.md manda registrar impedimento e perguntar de novo quando o passo não depende do agente."""
+        self.assert_skill_says("impede, merge, CI, acesso, resposta da pessoa, passo repetido e mandate next",
+                               r"`?impede\b", r"\bmerge\b", r"\bCI\b", r"\bac(cess|esso)\b",
+                               r"\b(answer|reply|response|resposta)",
+                               r"\b(repeat|same step|no progress|repet|sem avanço)", r"mandate next")
+
+    def test_the_skill_says_when_an_impediment_is_solved(self):
+        """SPEC-0127:UT-04 — o SKILL.md só deixa usar `resolve` quando a causa sumiu; o que espera a pessoa, só ela fecha."""
+        self.assert_skill_says("resolve, só, causa que sumiu, e a resposta da pessoa", r"`?resolve\b", r"\bonly\b", r"\bcause\b",
+                               r"\b(gone|cleared|no longer|went away|disappeared)\b", r"\bperson\b",
+                               r"\b(answer|reply|response)")
+
+    def assert_skill_says(self, what: str, *words):
+        """Todas as palavras num mesmo trecho da seção: um parágrafo e o seguinte, como uma introdução e a sua lista."""
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         section = next((text for title, text in sg.parse_sections(skill) if title == "Modo autônomo"), "")
         blocks = re.split(r"\n\s*\n", section)
-        words = (r"`?impede\b", r"\bmerge\b", r"\bCI\b", r"\bac(cess|esso)\b", r"\b(answer|reply|response|resposta)",
-                 r"\b(repeat|same step|no progress|repet|sem avanço)", r"mandate next")
-        # Uma introdução e a lista logo abaixo contam juntas.
         self.assertTrue(any(all(re.search(word, "\n\n".join(pair), re.IGNORECASE) for word in words)
-                            for pair in zip(blocks, [*blocks[1:], ""])),
-                        "falta, num mesmo trecho: impede, merge, CI, acesso, resposta da pessoa, passo repetido e mandate next")
+                            for pair in zip(blocks, [*blocks[1:], ""])), f"falta, num mesmo trecho: {what}")
 
     def test_a_blocked_spec_is_skipped_with_the_reason(self):
         """SPEC-0127:UT-04 — a spec parada, sem H1 ou à espera da pessoa vai para `skipped`, e o agente recebe outra."""
@@ -1342,6 +1352,7 @@ class CycleTest(MandateTest):
         self.assertEqual(p.e.run("mandate", "next", cwd=folder).returncode, CONTINUED)
         out = p.e.run("mandate", "stop", "--by", "ana", cwd=folder)
         self.assertEqual((out.returncode, out.stdout.count("MAND-0001")), (0, 1), seen(out))
+        self.assertNotIn("commit", out.stdout, "no modo privado, o commit já foi feito")
         self.assertEqual(git(p.e.spec_root, "status", "--porcelain"), "", "o `stop` termina com um commit no spec_root")
         self.assert_stops("stopped", p)
         self.assertEqual((p.e.repo_status(), sorted(files(p.e.repo))), ("", ["README.md"]), "nada no repositório do time")
@@ -1496,6 +1507,133 @@ class WorktreeTest(MandateTest):
         self.assert_ended([p, last], NOW)
         self.started(p)
         self.assertFalse(gone.root.exists(), "a pasta apagada não volta")
+
+    def asked_to_commit(self, out) -> str:
+        """O pedido de commit: da primeira linha que fala em commit até o fim da saída."""
+        lines = out.stdout.splitlines()
+        first = next((i for i, line in enumerate(lines) if "commit" in line.lower()), None)
+        self.assertIsNotNone(first, f"a saída pede o commit do que mudou{seen(out)}")
+        return "\n".join(lines[first:])
+
+    def test_stop_asks_for_the_commit_where_it_changed(self):
+        """SPEC-0127:IT-01 — no fim, `stop` pede o commit em cada pasta que mudou, e só nelas."""
+        projects = self.shared("entrega", "revisao", "parada")
+        self.command(projects[0], "stop", "--by", "ana")
+        for p in projects[1:3]:  # o encerramento na atual e na última veio antes; agora só estas duas mudam
+            git(p.root, "checkout", "-q", "--", "docs/mandates")
+        out = self.command(projects[0], "stop", "--by", "bruno")
+        self.assertEqual(out.returncode, 0, seen(out))
+        asked = self.asked_to_commit(out)
+        for p in projects:
+            self.assertEqual(str(p.root) in asked, p in projects[1:3], f"{p.root.name}{seen(out)}")
+
+    def unchecked(self) -> dict:
+        """{o que houve com a worktree: como deixá-la assim}. Ou a pasta segue no disco, ou o git não a marca para limpeza."""
+        def lock(root):
+            git(root, "worktree", "lock", str(root))
+            shutil.rmtree(root)
+
+        def loop(path):
+            shutil.rmtree(path)
+            path.symlink_to(path)
+
+        def locked_loop(root):
+            lock(root)
+            root.symlink_to(root)
+
+        return {".git quebrado": lambda root: (root / ".git").write_text("gitdir: /nao/existe\n", encoding="utf-8"),
+                ".git vazio": lambda root: (root / ".git").write_text("", encoding="utf-8"),
+                "pasta sem .git": lambda root: (root / ".git").unlink(),
+                "pasta ausente e bloqueada": lock,
+                "laço de links na worktree": locked_loop,
+                "laço de links em docs": lambda root: loop(root / "docs"),
+                "laço de links em docs/mandates": lambda root: loop(root / "docs/mandates")}
+
+    def test_stop_tells_which_worktree_it_could_not_check(self):
+        """SPEC-0127:IT-01 — worktree que o `stop` não consegue conferir aparece na saída, com exit 1, e o resto é encerrado."""
+        for label, damage in self.unchecked().items():
+            with self.subTest(label):
+                self.clock = NOW
+                current, broken, last = self.shared("entrega", "revisao")
+                damage(broken.root)
+                listed = git(current.root, "worktree", "list", "--porcelain")
+                self.assertIn(f"worktree {broken.root}\n", listed, "preparo do teste")
+                self.assertEqual("prunable" in listed, label == "pasta sem .git", "preparo do teste")
+                self.clock = NOW + HOUR
+                out = self.command(current, "stop", "--by", "bruno")
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertIn(str(broken.root), out.stderr, "o erro diz qual não foi conferida")
+                self.assert_ended([current, last], self.clock)
+                asked = self.asked_to_commit(out)
+                self.assertTrue(str(current.root) in asked and str(last.root) in asked, seen(out))
+                again = self.command(current, "stop", "--by", "bruno")
+                self.assertEqual(again.returncode, 1, f"sem conferir todas, não é sucesso{seen(again)}")
+
+    @unittest.skipIf(os.name == "nt", "usa um script de shell no lugar do git")
+    def test_stop_tells_when_git_cannot_list_the_worktrees(self):
+        """SPEC-0127:IT-01 — se `git worktree list` falha, a atual é encerrada, e a saída diz que faltou conferir as outras."""
+        current, _ = self.shared("entrega")
+        fake = current.root.parent / "bin"
+        fake.mkdir()
+        (fake / "git").write_text(f"""#!/bin/sh
+case "$*" in *"worktree list"*) echo "fatal: falha de mentira" >&2; exit 128 ;; esac
+exec {shlex.quote(shutil.which("git"))} "$@"
+""", encoding="utf-8")
+        (fake / "git").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}):
+            out = self.command(current, "stop", "--by", "bruno")
+        self.assertEqual(out.returncode, 1, seen(out))
+        self.assertIn("worktree", out.stderr)
+        self.assert_ended([current], NOW)
+
+    @unittest.skipIf(os.name == "nt", "o Windows não aceita quebra de linha no caminho")
+    def test_a_worktree_with_an_unusual_path(self):
+        """SPEC-0127:IT-01 — espaço, acento e quebra de linha no caminho não escondem a worktree, atual ou não."""
+        for index in (0, 1):
+            with self.subTest(da_worktree=index):
+                self.clock = NOW
+                (current,) = self.shared()
+                projects = [current]
+                for number, name in enumerate(("com espaço e acentuação", "quebra\nde linha", "fim\n")):
+                    path = current.root.parent / name
+                    git(current.root, "worktree", "add", "-q", "-b", f"b{number}", str(path))
+                    projects.append(Repo(path))
+                self.clock = NOW + HOUR
+                out = self.command(projects[2 * index], "stop", "--by", "bruno")
+                self.assertEqual(out.returncode, 0, seen(out))
+                self.assertIn(str(projects[1].root), out.stdout, "espaço e acento aparecem como são")
+                self.assert_ended(projects, self.clock)
+
+    def test_a_worktree_without_the_project_is_not_a_failure(self):
+        """SPEC-0127:IT-01 — (guarda) a worktree de um branch sem a subpasta do projeto foi conferida: não há mandato nela."""
+        root = Path(tempfile.mkdtemp(dir=self.tmp)) / "mono"
+        shutil.copytree(_BASE["tmp"] / "base", root / "loja", ignore=shutil.ignore_patterns(".git"))
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.email", "t@example.invalid")
+        git(root, "config", "user.name", "t")
+        git(root, "commit", "-q", "--allow-empty", "-m", "chore: init")
+        self.worktree(Repo(root), "antiga")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "chore: loja")
+        shop = Repo(root / "loja")
+        self.started(shop)
+        out = self.command(shop, "stop", "--by", "bruno")
+        self.assertEqual((out.returncode, out.stderr), (0, ""), seen(out))
+        self.assert_ended([shop], NOW)
+
+    def test_a_bare_main_repository_is_not_a_failure(self):
+        """SPEC-0127:IT-01 — (guarda) repositório principal sem arquivos (bare): não há o que conferir nele."""
+        source = self.project()
+        bare = source.root.parent / "central.git"
+        git(source.root, "clone", "-q", "--bare", str(source.root), str(bare))
+        projects = []
+        for name in ("um", "dois"):
+            git(bare, "worktree", "add", "-q", "-b", name, str(bare.parent / name))
+            projects.append(Repo(bare.parent / name))
+        self.started(projects[0])
+        out = self.command(projects[1], "stop", "--by", "bruno")
+        self.assertEqual((out.returncode, out.stderr), (0, ""), seen(out))
+        self.assert_ended(projects[:1], NOW)
 
     def test_a_project_in_a_subfolder(self):
         """SPEC-0127:IT-01 — com o projeto numa subpasta, vale a mesma subpasta das outras worktrees, e só ela."""
