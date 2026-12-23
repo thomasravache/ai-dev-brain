@@ -4,7 +4,7 @@ A gate is a checkpoint with objective pass criteria. Every executable spec (`lit
 
 Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same commands — never improvise a different command per agent.
 
-**Recording:** `spec_graph.py gate SPEC-X <G> --run [--cwd <worktree>]` runs the gate's check and writes the row itself (command, exit code, last output line, commit; refuses a dirty tree). G0 = `validate`; G1 = `verify` (G1 lines) + test command expected **red** (`--expect-green` when every new test is a guard/characterization); G2 = build, test, lint, coverage (in G1 and G2, `test` can be only the affected suites: see "Affected suites"); G3 = arch_test; G4 = `verify` + `--by "<reviewer>: APPROVED …"` + findings with their destination; G5 = build, test, integration, E2E, arch, security; G6 = smoke_test; G7 = delivery report + Definition of Done. Human gates use `--by`. `--manual --evidence` exists for when a command truly can't run and is flagged by `validate`; identical G2 evidence across specs is flagged too. A gate can only pass after all earlier gates are PASS or N/A.
+**Recording:** `spec_graph.py gate SPEC-X <G> --run [--cwd <worktree>]` runs the gate's check and writes the row itself (command, exit code, last output line, commit; refuses a dirty tree). G0 = `validate`; G1 = `verify` (G1 lines) + test command expected **red** (`--expect-green` when every new test is a guard/characterization); G2 = build, test, lint, coverage (in G1 and G2, `test` can be only the affected suites: see "Affected suites"); G3 = arch_test; G4 = `verify` + `--by "<reviewer>: APPROVED …"` + findings with their destination; G5 = build, test, integration, E2E, arch, security and the scan layers; G6 = smoke_test and the `dynamic` layer; G7 = delivery report + Definition of Done. Human gates use `--by`. `--manual --evidence` exists for when a command truly can't run and is flagged by `validate`; identical G2 evidence across specs is flagged too. A gate can only pass after all earlier gates are PASS or N/A.
 
 | Gate | Owner | When | Deterministic part |
 |---|---|---|---|
@@ -14,9 +14,9 @@ Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same c
 | G2 Green | Implementer | after implementation | `build`, `test`, `lint`, `coverage` |
 | G3 Architecture | Implementer, confirmed by Reviewer | after implementation | `arch_test` |
 | G4 Review | Reviewer (independent) | before integration | `spec_graph.py verify SPEC-X` (G4 lines) |
-| G5 Integration & CI | Integrator | after merging the wave | `build`, `test`, `test_integration`, `test_e2e`, `arch_test`, `security_scan` on the merged result + `ci` |
+| G5 Integration & CI | Integrator | after merging the wave | `build`, `test`, `test_integration`, `test_e2e`, `arch_test`, `security_scan` and the `security.scans` layers on the merged result + `ci` |
 | H2 Integration approval | **Human** | after G5 | H2 row |
-| G6 Deploy | Release | after H2 | pipeline run, `smoke_test`, `test_e2e` against the environment |
+| G6 Deploy | Release | after H2 | pipeline run, `smoke_test`, `security.scans.dynamic` (never in production), `test_e2e` against the environment |
 | G7 Done & Docs | Architect | closing | `validate` (Relatório de Entrega + DoD) and `index` |
 
 A FAIL is recorded with its reason and sent back to the owner. **Three consecutive FAILs on the same gate for the same spec → stop, record `impede --type falha` and escalate to the human** with a diagnosis: what fails, what was tried, and the hypothesis (spec defect, environment, or approach).
@@ -156,6 +156,7 @@ Verdict `APPROVED` or `CHANGES_REQUESTED`, findings with severity `blocker | maj
 After every spec branch of the wave is merged into the integration branch, in dependency order:
 
 - On the **merged result**: build, full suite, integration, E2E (local environment), architecture and security scan pass.
+- **Scan layers** (`security.scans`, see `references/security.md`): `secrets`, `dependencies`, `code` and `iac` run after the commands above, all of them even when one fails, and any failure fails the gate. A layer without a command doesn't fail it, but the evidence says `varredura não configurada: <layers>`; a waived one appears with its reason. Tell the person about the missing layers when asking for H2.
 - Contract tests run against the real provider when provider and consumer both exist in the merged code.
 - **CI pipeline green** for the integration branch/PR (`ci`), including the SDD job (`validate --exclude-drafts` + `pr-check`). The PR title/body come from `spec_graph.py pr`. Pushing the branch or opening the PR to trigger CI happens only with the user's confirmation — a standing authorization written in the project's root docs counts.
 - The wave enters the base branch through a change request with required checks and human review, merged with a **merge commit** (not squash: squash erases the commits the gate evidence cites; if the platform forces squash, record the final commit in G5).
@@ -177,6 +178,7 @@ The change reaches its users through the pipeline — never through manual steps
 - **Production:** only after the user's **explicit confirmation in chat** for that release. Deploy with the strategy of the Plano de Rollout (direct, feature flag, canary, blue-green); `smoke_test` passes in production; key metrics and alerts stay healthy during the observation window; the rollback path is confirmed.
 - Libraries/CLIs/mobile: "deploy" means the release channel (package registry, store track) — same rules.
 - Evidence: pipeline run, deployed version/tag, environment(s), smoke/E2E results, flag state, who authorized production.
+- **Scan of the running application** (`security.scans.dynamic`): runs after `smoke_test`, only outside production. Record the production deploy with `gate SPEC-X G6 --run --env production`: without `--env` the tool takes it as a test environment and runs the scan.
 - N/A only with a pointer: no environment exists yet (→ foundation or pipeline spec), or the spec ships with a later wave behind a flag (→ that wave). An epic can't close while user-facing children have G6 = N/A.
 
 ### Verification route from the atlas (SPEC-0086)
