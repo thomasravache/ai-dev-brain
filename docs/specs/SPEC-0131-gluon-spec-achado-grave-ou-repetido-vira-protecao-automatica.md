@@ -200,7 +200,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-16 e IT-01 em `skills/gluon-spec/tests/test_findings.py`, com a tag `SPEC-0131:<ID>`, falhando pelo motivo certo
+- [x] Red: UT-01 a UT-16 e IT-01 em `skills/gluon-spec/tests/test_findings.py`, com a tag `SPEC-0131:<ID>`, falhando pelo motivo certo
 - [ ] Green: `finding`, `guard`, `guardrails`, a cobrança no G4, `validate` e `pr-check`, e `references/guardrails.md`
 - [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
@@ -215,7 +215,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — 6611b96 | 2026-12-23 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=35, skipped=1)) — edc7e29 | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
