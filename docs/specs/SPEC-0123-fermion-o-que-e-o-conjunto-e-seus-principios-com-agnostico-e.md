@@ -9,7 +9,7 @@ created: 2026-12-23
 parent:
 depends_on: []
 consumes_contract: []
-touches: [README.md, AGENTS.md, .claude-plugin/plugin.json, .claude-plugin/marketplace.json, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/scripts/spec_graph.py, tools/sdd/spec_graph.py, tests/plugin/**]
+touches: [README.md, AGENTS.md, .claude-plugin/plugin.json, .claude-plugin/marketplace.json, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/scripts/spec_graph.py, tests/plugin/**]
 adrs: []
 external: []
 size: S
@@ -56,7 +56,7 @@ O README cresceu por entrega, uma spec por vez, sem um lugar para a identidade d
 
 **4. `AGENTS.md`:** seção `## Princípios do Fermion`, fora do bloco `sdd:start`/`sdd:end` (que o `vendor` regrava), com os seis princípios e a regra: mudança que fere um deles precisa de ADR aprovado.
 
-**5. `gluon-spec`:** "Agnostic by design" vira o **mandato 0** do `SKILL.md`, em inglês como os outros: o núcleo do processo nunca exige uma stack, um agente, um provedor ou um sistema operacional; integração específica é adaptador opcional, e sem ele o processo continua funcionando. É o 0, e não o 1, porque o ADR-0024 e a SPEC-0011 citam os mandatos 8 e 5 pelo número. `SDD_TOOL_VERSION` sobe, com a seção no CHANGELOG, e a cópia em `tools/sdd/` é atualizada com `vendor`.
+**5. `gluon-spec`:** "Agnostic by design" vira o **mandato 0** do `SKILL.md`, em inglês como os outros: o núcleo do processo nunca exige uma stack, um agente, um provedor ou um sistema operacional; integração específica é adaptador opcional, e sem ele o processo continua funcionando. É o 0, e não o 1, porque o ADR-0024 e a SPEC-0011 citam os mandatos 8 e 5 pelo número. `SDD_TOOL_VERSION` sobe, com a seção no CHANGELOG. A cópia em `tools/sdd/` fica para um PR próprio, depois do merge (ADR-0005; Emenda 1).
 
 **Não muda:** comportamento de script ou comando, nomes, instalação, os mandatos 1 a 10, o `agents-snippet.md` (vai para projetos de terceiros, e os princípios são deste repositório) e o nome do repositório.
 
@@ -84,8 +84,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 7. Checklist de Implementação
 <!-- Preenchido na fase PLAN, após a aprovação. -->
-- [ ] Red: UT-01 a UT-06 em `tests/plugin/test_fermion_identity.py` com a tag `SPEC-0123:<ID>`, falhando pelo motivo certo
-- [ ] Green: README, `AGENTS.md`, `plugin.json`, `marketplace.json`, mandato 0 e versão da `gluon-spec`, cópia em `tools/sdd/`
+- [x] Red: UT-01 a UT-06 em `tests/plugin/test_fermion_identity.py` com a tag `SPEC-0123:<ID>`, falhando pelo motivo certo
+- [x] Green: README, `AGENTS.md`, `plugin.json`, `marketplace.json`, mandato 0 e versão da `gluon-spec`
 - [ ] Validar: suíte completa + lint + arquitetura (G2/G3)
 - [ ] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
@@ -96,7 +96,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — fe27567 | 2026-12-23 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=11)) — 5dfe651 | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
@@ -141,3 +141,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
 | Versão | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (sem mudança de contrato público) | 2026-12-23 | A cópia em `tools/sdd/` sai desta spec (§3 item 5, `touches` e checklist) e vai num PR próprio, depois do merge | Erro da spec: o ADR-0005 ("Cópia julgadora") proíbe atualizar a cópia no PR que muda o script | Nenhuma | thomas (2026-12-23, no chat) |
