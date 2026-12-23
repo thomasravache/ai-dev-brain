@@ -35,7 +35,8 @@ ACCESS = 'acesso: ["src/auth/**", "src/**/permissions/**"]'
 COUPON = "src/billing/cupom.py"
 SILENT_POLICY = "off"
 LEVELS = {"fail": "FAIL", "warn": "WARN", None: "WARN"}  # None: sem a chave `cases`
-ANY_FILE = re.compile(r"(?:src|tests)/[\w./-]*\w")
+# Nomes que o git escreve entre aspas e com escapes, ou que um corte por espaços quebraria em dois.
+ODD_NAMES = {"acento": "src/billing/preço.py", "espaço": "src/billing/cupom novo.py", "aspas": 'src/billing/"vip".py'}
 
 _BASE = {}
 
@@ -116,14 +117,15 @@ class Copy(Project):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", message)
 
-    def configure(self, *paths, cases="fail", waived="", extra="", raw=""):
-        """`paths`: uma linha por gatilho em security.paths. `raw`: linhas de `security` escritas à mão."""
+    def configure(self, *paths, cases="fail", waived="", extra="", raw="", top=""):
+        """`paths`: uma linha por gatilho em security.paths. `raw`: linhas de `security` escritas à mão. `top`: outras chaves
+        do arquivo."""
         block = f"  cases: {cases}\n" if cases else ""
         for key, lines in (("extra", [extra]), ("waived", [waived]), ("paths", paths)):
             if any(lines):
                 block += f"  {key}:\n" + "".join(f"    {line}\n" for line in lines)
         block += raw
-        (self.root / "docs/specs/sdd-config.yml").write_text(BASE_CONFIG + (f"security:\n{block}" if block else ""),
+        (self.root / "docs/specs/sdd-config.yml").write_text(BASE_CONFIG + top + (f"security:\n{block}" if block else ""),
                                                              encoding="utf-8")
 
 
@@ -137,11 +139,18 @@ class PathsTest(unittest.TestCase):
         self.sid = _BASE["sid"]
         self.commits, self.files = 2, {"tests/test_app.py", "src/app.py"}
 
-    def declare(self, value):
-        """`security` no frontmatter da spec aprovada; None = sem o campo."""
-        text = _BASE["spec"]
+    def declare(self, value, cases=None, status="in-progress"):
+        """`security` no frontmatter da spec aprovada; None = sem o campo. `cases`: gatilhos da tabela Casos de Abuso, ou o
+        texto da seção (None = um caso para cada gatilho declarado)."""
+        text = _BASE["spec"].replace("\nstatus: in-progress\n", f"\nstatus: {status}\n", 1)
         if value is not None:
             text = text.replace("\nstatus: ", f"\nsecurity: {value}\nstatus: ", 1)
+        if cases is None:
+            cases = [t for t in re.findall(r"[\w-]+", value or "") if t != "none"]
+        if not isinstance(cases, str):
+            cases = table(*(case(f"AB-{n:02}", t) for n, t in enumerate(cases, start=1))) if cases else ""
+        if cases:
+            text = before_plan(text, f"### 6.2 Casos de Abuso\n{cases}")
         self.p.path(self.sid).write_text(text, encoding="utf-8")
 
     def change(self, *files, kind="feat"):
@@ -168,8 +177,9 @@ class PathsTest(unittest.TestCase):
         out = self.verify()
         self.assertEqual((out.returncode, out.stdout, out.stderr), (0, self.output_of_today(), ""), reason)
 
-    def assert_charged(self, expected: dict, level="FAIL"):
-        """`expected`: gatilho → arquivos que casam com ele. Uma linha do G4 por gatilho, com um arquivo e quantos faltam."""
+    def assert_charged(self, expected: dict, level="FAIL", no_case=()):
+        """`expected`: gatilho → arquivos que casam com ele. Uma linha do G4 por gatilho, com um arquivo e quantos faltam.
+        `no_case`: os gatilhos declarados, em que a mensagem diz que falta o caso."""
         out = self.verify()
         found = [line for line in out.stdout.splitlines() if re.match(r"\[\S+\] (?:FAIL|WARN)", line)]
         self.assertEqual(len(found), len(expected), f"uma mensagem por gatilho, de {sorted(expected)}\n{out.stdout}{out.stderr}")
@@ -178,9 +188,12 @@ class PathsTest(unittest.TestCase):
             self.assertEqual(len(lines), 1, f"uma linha deveria citar '{trigger}'\n{out.stdout}")
             line = lines[0]
             self.assertTrue(line.startswith(f"[G4] {level}"), f"esperado {level} no G4: {line}")
-            named = set(ANY_FILE.findall(line))
-            self.assertTrue(named, f"nenhum arquivo na mensagem: {line}")
-            self.assertLessEqual(named, set(files), f"arquivo que não casa com '{trigger}': {line}")
+            named = {name for name in files if name in line}
+            self.assertTrue(named, f"nenhum arquivo na mensagem, com o nome legível: {line}")
+            self.assertEqual([name for name in self.files - set(files) if name in line], [], f"não casa com '{trigger}': {line}")
+            self.assertEqual("não declar" in line, trigger not in no_case, f"o que falta, o gatilho ou o caso? {line}")
+            if trigger in no_case:
+                self.assertRegex(line, r"(?i)\bcasos?\b", "a mensagem deveria dizer que falta o caso")
             if len(named) < len(files):
                 self.assertTrue(cites(str(len(files) - len(named)), line), f"quantos arquivos mais existem? {line}")
         self.assertEqual(out.returncode, 1 if level == "FAIL" else 0, out.stdout)
@@ -243,12 +256,62 @@ class ForgottenTriggerTest(PathsTest):
                 self.p.configure(line, extra='agenda: "reserva de horário"')
                 self.assert_charged({trigger: ["tests/test_app.py"]})
 
-    def test_declared_trigger_is_silent(self):
-        """SPEC-0134:UT-02 — com o gatilho declarado, a saída é a mesma de um projeto sem `paths`."""
+    def test_odd_file_names_match_the_path(self):
+        """SPEC-0134:UT-01 — nome com acento, espaço ou aspas casa como os outros, conta como um arquivo e aparece legível;
+        dentro de `touches` não é acusado de fora do escopo."""
+        for label, name in ODD_NAMES.items():
+            with self.subTest(label):
+                self.p = Copy(shutil.copytree(_BASE["tmp"] / "base", self.tmp / label, symlinks=True))
+                self.root, self.commits, self.files = self.p.root, 2, {"tests/test_app.py", "src/app.py"}
+                self.p.configure(BILLING)
+                self.change(name)
+                self.declare("none")
+                self.assert_charged({"dinheiro": [name]})
+                self.declare("[dinheiro]")
+                self.assert_silent("o arquivo está dentro de touches, e o gatilho está declarado")
+                outside = name.replace("src/billing", "lib")
+                self.change(outside)
+                out = self.verify().stdout
+                self.assertIn(f"[G4] FAIL  arquivos alterados fora de touches: {outside}\n", out)
+        with self.subTest("arquivo de teste"):
+            self.change("tests/preço novo.py", kind="test")
+            self.assertIn("[G1] PASS  commits red só alteram testes\n", self.verify().stdout)
+
+    def test_renamed_file_counts_in_both_paths(self):
+        """SPEC-0134:UT-01 — arquivo movido para fora do caminho sensível, ou para dentro dele, é arquivo sensível."""
+        self.p.configure(BILLING)
+        self.declare("none")
+        for label, old, new in (("para fora", "src/billing/antigo.py", "src/loja/preço.py"),
+                                ("para dentro", "src/loja/preço.py", "src/billing/preço.py")):
+            with self.subTest(label):
+                (self.root / new).parent.mkdir(exist_ok=True)
+                git(self.root, "mv", old, new)
+                self.change()
+                self.files |= {old, new}
+                self.assert_charged({"dinheiro": [f for f in self.files if f.startswith("src/billing/")]})
+
+    def test_file_name_that_is_not_utf8_does_not_stop_verify(self):
+        """SPEC-0134:UT-01 — byte que não é UTF-8 no nome não derruba o `verify`, e o caminho continua casando."""
+        folder = os.fsencode(self.root / "src/billing")
+        try:
+            with open(os.path.join(folder, b"pre\xe7o.py"), "wb") as f:
+                f.write(b"x\n")
+        except OSError:
+            self.skipTest("o sistema de arquivos só aceita nomes em UTF-8")
+        self.p.configure(BILLING)
+        self.declare("none")
+        self.change()
+        out = self.verify()
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertTrue([line for line in out.stdout.splitlines() if line.startswith("[G4] FAIL") and cites("dinheiro", line)
+                         and "src/billing/pre" in line], out.stdout)
+
+    def test_declared_trigger_with_a_case_is_silent(self):
+        """SPEC-0134:UT-02 — com o gatilho declarado e com caso, a saída é a mesma de um projeto sem `paths`."""
         self.change(COUPON, "src/auth/login.py")
         self.p.configure(ACCESS, BILLING)
         self.declare("[acesso, dinheiro]")
-        self.assert_silent("os dois gatilhos estão declarados")
+        self.assert_silent("os dois gatilhos estão declarados e com caso")
         self.declare("dinheiro")
         self.assert_charged({"acesso": ["src/auth/login.py"]})
 
@@ -303,6 +366,26 @@ class ForgottenTriggerTest(PathsTest):
                     self.p.configure(**config)
                     self.declare(value)
                     self.assert_silent("nada muda sem caminhos")
+        with self.subTest("declarado sem caso"):  # numa spec aprovada, só `paths` cobra o caso
+            self.p.configure()
+            self.declare("[dinheiro]", cases=())
+            self.assert_silent("nada muda sem caminhos")
+
+    def test_files_exempt_from_the_scope_are_not_compared(self):
+        """SPEC-0134:UT-06 — arquivo de `scope_exempt`, que o `verify` não cobra contra `touches`, também fica fora daqui."""
+        generated = "src/billing/gerado/tabela.py"
+        self.change("README.md", generated)
+        self.declare("none")
+        lines, top = 'dinheiro: ["README.md", "src/billing/**"]', "scope_exempt:\n  - \"src/billing/gerado/**\"\n"
+        with self.subTest("documento da raiz e caminho dispensado"):
+            self.p.configure(lines, top=top)
+            self.assert_silent("os dois estão fora da comparação")
+        with self.subTest("os outros arquivos continuam cobrados, sem contar os dispensados"):
+            self.change(COUPON)
+            self.assert_charged({"dinheiro": [COUPON]})
+        with self.subTest("sem a dispensa"):
+            self.p.configure(lines)
+            self.assert_charged({"dinheiro": [COUPON, generated]})
 
 
 # ---------------------------------------------------------------- UT-07: configuração
@@ -464,6 +547,41 @@ class GuideTest(unittest.TestCase):
 # ---------------------------------------------------------------- IT
 
 class FlowTest(PathsTest):
+    def test_declared_trigger_without_a_case_follows_the_policy(self):
+        """SPEC-0134:IT-01 — gatilho atingido por `paths` e declarado sem caso de abuso: vale a política, e a mensagem diz que
+        falta o caso, em qualquer status."""
+        self.change(COUPON, "src/auth/login.py")
+        with self.subTest("um caso de outro gatilho não serve; os não atingidos, em `paths` ou não, ficam calados"):
+            self.p.configure(BILLING, 'upload: ["src/up/**"]')
+            self.declare("[acesso, dinheiro, upload, ia]", cases=["acesso"])
+            self.assert_charged({"dinheiro": [COUPON]}, no_case=["dinheiro"])
+        self.p.configure(BILLING)
+        for label, text in (("exemplo num bloco de código", f"```text\n{table(case('AB-01', 'dinheiro'))}\n```"),
+                            ("comentário", f"<!--\n{table(case('AB-01', 'dinheiro'))}\n-->"), ("N/A", "N/A — sem caso")):
+            with self.subTest(label):
+                self.declare("[dinheiro]", cases=text)
+                self.assert_charged({"dinheiro": [COUPON]}, no_case=["dinheiro"])
+        for status in ("proposed", "approved", "in-progress", "implemented"):
+            with self.subTest(status=status):
+                self.declare("[dinheiro]", cases=(), status=status)
+                self.assert_charged({"dinheiro": [COUPON]}, no_case=["dinheiro"])
+        with self.subTest("um sem declarar, outro sem caso"):
+            self.p.configure(ACCESS, BILLING)
+            self.assert_charged({"dinheiro": [COUPON], "acesso": ["src/auth/login.py"]}, no_case=["dinheiro"])
+        with self.subTest("caso sem declarar o gatilho"):
+            self.p.configure(BILLING)
+            self.declare("none", cases=["dinheiro"])
+            self.assert_charged({"dinheiro": [COUPON]})
+        self.declare("[dinheiro]", cases=())
+        for policy in ("warn", None):
+            with self.subTest(cases=policy):
+                self.p.configure(BILLING, cases=policy)
+                self.assert_charged({"dinheiro": [COUPON]}, LEVELS[policy], no_case=["dinheiro"])
+        for label, config in (("off", {"cases": SILENT_POLICY}), ("dispensado", {"waived": 'dinheiro: "sem pagamento"'})):
+            with self.subTest(label):
+                self.p.configure(BILLING, **config)
+                self.assert_silent("nada a dizer")
+
     def gate(self):
         """Roda o G4 como na entrega. Devolve (código, status, evidência gravada)."""
         out = self.p.run("gate", self.sid, "G4", "--run", "--by", "revisor: APPROVED")
@@ -482,8 +600,16 @@ class FlowTest(PathsTest):
         self.assertIn("dinheiro", evidence)
         self.assertIn(COUPON, evidence)
 
-        # Emenda: gatilho, caso de abuso e um teste novo no plano, ainda sem código.
+        # Primeira emenda: só o gatilho.
         text = path.read_text(encoding="utf-8").replace("\nsecurity: none\n", "\nsecurity: [dinheiro]\n", 1)
+        path.write_text(text, encoding="utf-8")
+        code, status, evidence = self.gate()
+        self.assertEqual((code, status), (1, "FAIL"), evidence)
+        self.assertIn("dinheiro", evidence)
+        self.assertRegex(evidence, r"\bcaso\b")
+
+        # Segunda: o caso de abuso e um teste novo no plano, ainda sem código.
+        text = path.read_text(encoding="utf-8")
         text, n = re.subn(r"^(- \*\*IT-01\*\* .*)$", r"\1\n- **IT-02** — cupom repetido é recusado", text, count=1,
                           flags=re.MULTILINE)
         self.assertEqual(n, 1, "preparo do teste: a spec não tem o IT-01 no plano")
@@ -493,7 +619,7 @@ class FlowTest(PathsTest):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         code, status, evidence = self.gate()
         self.assertEqual((code, status), (1, "FAIL"), evidence)
-        self.assertNotIn("dinheiro", evidence, "o gatilho já está declarado; falta o teste do caso")
+        self.assertNotIn("dinheiro", evidence, "o gatilho já está declarado e com caso; falta o teste")
         self.assertIn("testes do plano sem tag", evidence)
 
         (self.root / "tests/test_cupom.py").write_text(f"# {self.sid}:IT-02\n", encoding="utf-8")
