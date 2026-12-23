@@ -626,6 +626,35 @@ class NextTest(MandateTest):
                 self.started()
                 self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), r"\bG1\b")
 
+    def test_a_failure_solved_by_an_older_version_does_not_allow_new_attempts(self):
+        """SPEC-0127:UT-04 — `falha` resolvido sem a linha no histórico continua pulando a spec, até uma nova resolução."""
+        self.p.set("SPEC-0001", status="in-progress")
+        pass_until(self.p.path("SPEC-0001"), "G1")
+        self.fail_gate("SPEC-0001", "G1", 3)
+        self.impede("SPEC-0001", "falha")
+        path = self.p.path("SPEC-0001")
+        # O que o `resolve` de antes gravava: só a linha do impedimento.
+        sg.update_record_row(sg.Doc(path, path.read_text(encoding="utf-8")), "Registro de Impedimentos", "IMP-01",
+                             {"Resolução": "a ana escolheu o real", "Fechado em": "2026-12-01"})
+        self.started()
+        self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), r"\bG1\b")
+        self.impede("SPEC-0001", "falha")
+        self.resolve("SPEC-0001", 2)
+        self.assert_works_on("SPEC-0001", msg="resolvido agora, com a ordem gravada")
+
+    def test_solving_a_failure_keeps_the_count_of_gate_and_status(self):
+        """SPEC-0127:UT-04 — (guarda) com `falha` aberto, `gate` e `status` contam como antes, mesmo após uma resolução."""
+        self.p.set("SPEC-0001", status="in-progress")
+        pass_until(self.p.path("SPEC-0001"), "G1")
+        self.fail_gate("SPEC-0001", "G1", 3)
+        for number, count in ((1, 4), (2, 5)):
+            with self.subTest(impedimento=number):
+                self.impede("SPEC-0001", "falha")
+                out = self.p.run("gate", "SPEC-0001", "G1", "--fail", "o teste não passou")
+                self.assertIn(f"⚠ {count} reprovações seguidas em G1", out.stdout)
+                self.assertNotIn("reprovações seguidas", self.p.run("status").stdout, "com `falha` aberto não há aviso")
+                self.resolve("SPEC-0001", number)
+
     def test_a_spec_that_shares_files_with_work_in_progress_is_skipped(self):
         """SPEC-0127:UT-04 — quem mexe nos arquivos de uma spec em andamento, do escopo ou de fora, espera por ela."""
         def share(owner, status):
@@ -651,6 +680,25 @@ class NextTest(MandateTest):
                 share("SPEC-0001", status)
                 self.started(scope=("SPEC-0002",))
                 self.assertEqual(self.assert_works_on("SPEC-0002")["skipped"], [])
+
+    def test_two_specs_in_progress_that_share_files(self):
+        """SPEC-0127:UT-04 — com as duas no escopo, segue a de menor ID; se uma é de fora, a do escopo é que espera."""
+        def share(first, second):
+            self.p = self.project()
+            self.p.set(first, status="in-progress")
+            self.p.set(second, status="in-progress", touches=f"[src/{first.lower()}/preco.py, src/frete/**]")
+
+        with self.subTest("as duas no escopo"):
+            share("SPEC-0001", "SPEC-0002")
+            self.started(scope=("SPEC-0002", "SPEC-0001"))
+            data = self.assert_works_on("SPEC-0001")
+            self.assertIn("SPEC-0001", self.why(data, "SPEC-0002"))
+            self.assertEqual(len(data["skipped"]), 1, f"só a outra é pulada: {data}")
+        for inside, outside in (("SPEC-0002", "SPEC-0001"), ("SPEC-0001", "SPEC-0002")):
+            with self.subTest("uma fora do escopo", inside=inside):
+                share("SPEC-0001", "SPEC-0002")
+                self.started(scope=(inside, "SPEC-0003"))
+                self.assertIn(outside, self.why(self.assert_works_on("SPEC-0003"), inside))
 
     def test_specs_that_wait_for_each_other_are_skipped(self):
         """SPEC-0127:UT-04 — com ciclo de dependências no escopo, responde `no_work` com os motivos, e não um erro."""
