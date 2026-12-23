@@ -162,13 +162,13 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-08 e IT-01 em `skills/gluon-spec/tests/test_security_scans.py`, com a tag `SPEC-0133:<ID>`, falhando pelo motivo certo
-- [ ] Red: UT-09 no mesmo arquivo (Emenda v2)
-- [ ] Green: `security.scans` no G5 e no G6, `gate --env` e exemplos por camada
-- [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
+- [x] Red: UT-09 no mesmo arquivo (Emenda v2)
+- [x] Green: `security.scans` no G5 e no G6, `gate --env` e exemplos por camada
+- [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -180,7 +180,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=76, skipped=1)) — 93bbc1a | 2026-12-23 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 70981b5 | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — f489c2e | 2026-12-23 |
-| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 6c4743f, 1 major de texto e 4 minors (ACH-07 a ACH-11) | 2026-12-23 |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em 70981b5, sem achado aberto que bloqueie — fe8265d | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -191,6 +191,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 8d7efeb, 1 major e 5 minors (ACH-01 a ACH-06) — 251bc57
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 6c4743f, 1 major de texto e 4 minors (ACH-07 a ACH-11) — 6c4743f
 - G2 PASS 2026-12-23 — depois de 1 reprovação(ões)
+- G4 PASS 2026-12-23 — depois de 2 reprovação(ões)
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
