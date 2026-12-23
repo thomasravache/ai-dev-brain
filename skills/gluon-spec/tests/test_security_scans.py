@@ -17,8 +17,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
@@ -34,6 +36,7 @@ TIERS = ("full", "lite")
 MISSING = "varredura não configurada"
 REASON = "sem infraestrutura como código"
 WAIVED = f"N/A — {REASON}"
+MARK = "¶"  # no fim da linha que o leitor de YAML não entende; sai do arquivo e diz o número da linha
 
 BASE_CONFIG = "base_branch: main\ntest_paths:\n  - \"tests/**\"\n"
 FAKE = """import os, sys
@@ -119,7 +122,7 @@ def pass_until(path: Path, gate: str):
 def gate_row(path: Path, gate: str):
     """(status, evidência) da linha do gate na spec."""
     row = next(line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(f"| {gate} "))
-    cells = [c.strip() for c in re.split(r"(?<!\\)\|", row)[1:-1]]
+    cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", row)[1:-1]]
     return cells[1], cells[2]
 
 
@@ -252,6 +255,22 @@ class IntegrationGateTest(ScansTest):
             for line in history:
                 self.assertRegex(line, r"secrets exit [1-9]\d*;")
 
+    def test_output_that_is_not_utf8_does_not_stop_the_gate(self):
+        """SPEC-0133:UT-02 e SPEC-0133:UT-09 — byte que não é UTF-8 (ACH-02) não derruba o gate: tudo roda e fica
+        registrado, e `secrets` continua sem texto."""
+        for code, stream in ((0, ""), (3, ""), (3, " >&2")):
+            with self.subTest(exit=code, stream=stream.strip()):
+                self.p.configure({"secrets": rf"printf 'SEGREDO\351\n'{stream}; exit {code}",
+                                  "dependencies": rf"printf 'aviso\351\n'{stream}; exit {code}", "code": self.cmd("code")})
+                out, status, evidence = self.gate("G5")
+                self.assertEqual((out.returncode, status), (1, "FAIL") if code else (0, "PASS"), out.stdout + out.stderr)
+                self.assertEqual(self.ran(), ["code"], "as camadas seguintes rodam")
+                self.assertEqual(evidence.split(";")[0], f"secrets exit {code}")
+                self.assertIn(f"dependencies exit {code} (aviso", evidence)
+                self.assertIn("code exit 0 (ok code)", evidence)
+                self.assertFalse("SEGREDO" in out.stdout + out.stderr + self.p.path(_BASE["full"]).read_text(encoding="utf-8"),
+                                 "nenhum texto da camada secrets aparece")
+
     def test_layer_without_command_is_written_in_the_evidence(self):
         """SPEC-0133:UT-03 — camada vazia, ou que nem está na chave, aparece como não configurada e não reprova."""
         cases = {"vazia": ({**self.cmds("secrets", "dependencies", "iac"), "code": ""}, {"code"}),
@@ -357,7 +376,8 @@ class DeployGateTest(ScansTest):
 
     def test_dynamic_never_runs_in_production(self):
         """SPEC-0133:UT-06 — com `--env production`, só o smoke_test roda, e a evidência diz por que `dynamic` não rodou."""
-        names = ("production", "Production", "prod", "PRD", "prd", "producao", "produção", "PRODUÇÃO")
+        names = ("production", "Production", "prod", "PRD", "prd", "producao", "produção", "PRODUÇÃO",
+                 " production ", unicodedata.normalize("NFD", "produção"))
         for tier, name in (("lite", "production"), *(("full", name) for name in names)):
             with self.subTest(tier=tier, env=name):
                 self.p.configure(self.cmds("dynamic"), smoke_test=self.cmd("smoke_test"))
@@ -386,6 +406,27 @@ class DeployGateTest(ScansTest):
                 self.assertIn("--env", out.stderr)
                 self.assertIn("G6", out.stderr)
                 self.assertEqual(self.ran(), [])
+
+    def test_empty_env_is_refused(self):
+        """SPEC-0133:UT-06 — `--env` vazio ou só com espaços (ACH-04) não vira ambiente de teste: é recusado."""
+        self.p.configure(self.cmds("dynamic"), smoke_test=self.cmd("smoke_test"))
+        for name in ("", "  "):
+            with self.subTest(env=name):
+                out, status, _ = self.gate("G6", "--env", name)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(status, "PENDING")
+                self.assertIn("--env", out.stderr)
+                self.assertEqual(self.ran(), [])
+
+    def test_guides_of_the_roles_cite_production_and_the_layers(self):
+        """SPEC-0133:UT-06 — a etapa de deploy da SKILL e os papéis do multi-agent.md dizem o que rodar (ACH-03)."""
+        roles = SKILL / "references" / "multi-agent.md"
+        for path, title, words in ((SKILL / "SKILL.md", "### 7. DEPLOY (G6)", "--env production"),
+                                   (roles, "### Release", "--env production"), (roles, "### Integrator", "security.scans")):
+            with self.subTest(f"{path.name}, {title}"):
+                section = path.read_text(encoding="utf-8").partition(f"\n{title}\n")[2]
+                self.assertTrue(section, "seção não encontrada")
+                self.assertTrue(words in re.split(r"^##+ ", section, flags=re.MULTILINE)[0], f"a seção não cita {words}")
 
 
 # ---------------------------------------------------------------- configuração
@@ -438,6 +479,123 @@ class ConfigTest(ScansTest):
                 self.assertNotEqual(out.returncode, 0, out.stdout)
                 self.assertNotEqual(status, "PASS")
                 self.assertRegex(out.stdout + out.stderr, rf"\b{word}\b", "a mensagem deveria dizer o que corrigir")
+
+    def unread(self, layer) -> dict:
+        """rótulo → (bloco `security` com uma linha que o leitor não entende, palavra que o erro pode citar).
+
+        A outra camada, `iac`, é sempre válida: sem a conferência, só a linha com MARK some, e o gate passa."""
+        raw = self.cmd(layer)
+        run = json.dumps(raw)
+        head = f"security:\n  scans:\n    iac: \"{WAIVED}\"\n"
+        return {
+            **{f"valor em bloco {mark}": (f"{head}    {layer}: {mark}{MARK}\n      {raw}{MARK}\n", layer)
+               for mark in (">-", ">", "|", "|-")},
+            "valor continuado": (f"{head}    {layer}: {raw}{MARK}\n      --mais{MARK}\n", layer),
+            "valor continuado com aspas": (f"{head}    {layer}: {run[:-1]}{MARK}\n      --mais\"{MARK}\n", layer),
+            "texto depois das aspas": (f"{head}    {layer}: {run} --mais{MARK}\n", layer),
+            "camada entre aspas": (f"{head}    \"{layer}\": {run}{MARK}\n", layer),
+            "camada entre aspas simples": (f"{head}    '{layer}': {run}{MARK}\n", layer),
+            "scans entre aspas": (f"security:\n  cases: warn\n  \"scans\":{MARK}\n    {layer}: {run}\n", "scans"),
+            "security entre aspas": (f"\"security\":{MARK}\n  scans:\n    {layer}: {run}\n", "security"),
+            "sem espaço depois dos dois-pontos": (f"{head}    {layer}:{run}{MARK}\n", layer),
+            "camada com tabulação": (f"{head}\t{layer}: {run}{MARK}\n", layer),
+            "bloco com tabulação": (f"security:\n\tscans:{MARK}\n\t\t{layer}: {run}{MARK}\n", "scans"),
+            "camada mais funda que a irmã": (f"{head}      {layer}: {run}{MARK}\n", layer),
+            "camada mais rasa que a irmã": (f"{head}   {layer}: {run}{MARK}\n", layer),
+            "scans mais fundo que cases": (f"security:\n  cases: warn\n    scans:{MARK}\n      {layer}: {run}\n", "scans"),
+            "scans mais raso que cases": (f"security:\n    cases: warn\n  scans:{MARK}\n    {layer}: {run}\n", "scans"),
+            "security com recuo": (f" security:{MARK}\n   scans:\n     {layer}: {run}\n", "security"),
+            "camada repetida": (f"{head}    {layer}: {run}{MARK}\n    {layer}: \"\"{MARK}\n", layer),
+            "scans repetido": (f"security:\n  scans:{MARK}\n    {layer}: {run}\n  scans:{MARK}\n    iac: \"\"\n", "scans"),
+            "security repetido": (f"security:{MARK}\n  scans:\n    {layer}: {run}\nsecurity:{MARK}\n  cases: warn\n",
+                                  "security"),
+        }
+
+    def write_marked(self, block, word, **commands):
+        """Grava a configuração sem as marcas e devolve o padrão da mensagem: a palavra ou o número de uma linha marcada."""
+        self.p.configure(block, **commands)
+        path = self.root / "docs/specs/sdd-config.yml"
+        text = path.read_text(encoding="utf-8")
+        lines = [str(n) for n, line in enumerate(text.split("\n"), start=1) if line.endswith(MARK)]
+        assert lines, "preparo do teste: nenhuma linha marcada"
+        path.write_text(text.replace(MARK, ""), encoding="utf-8")
+        return rf"(?<![\w-])(?:{'|'.join([word, *lines])})(?![\w-])"
+
+    def config_errors(self, *ids) -> list:
+        """Erros do sdd-config no `validate` do projeto ou da spec, pela função por trás do comando."""
+        with mock.patch.dict(os.environ, SDD_CONFIG_HOME=str(_BASE["tmp"] / "user")):
+            found = sg.validate(sg.Project(self.root), set(ids) or None)
+        return [msg for level, subject, msg in found if level == "ERROR" and subject == "sdd-config"]
+
+    def test_line_the_reader_does_not_understand_fails_validate(self):
+        """SPEC-0133:UT-08 — linha de `security` que o leitor descartaria (ACH-01) é erro no `validate` do projeto e no da
+        spec proposta, com o número da linha, a chave ou a camada."""
+        for label, (block, word) in self.unread("secrets").items():
+            pattern = self.write_marked(block, word, test=self.cmd("test"))
+            for ids in ((), (_BASE["full"],)):
+                with self.subTest(label, ids=ids):
+                    self.assertRegex("\n".join(self.config_errors(*ids)), pattern)
+        with self.subTest("pela CLI"):
+            self.assertEqual([self.p.validate(*ids).returncode for ids in ((), (_BASE["full"],))], [1, 1])
+
+    def test_line_the_reader_does_not_understand_never_passes_the_gate(self):
+        """SPEC-0133:UT-08 — com a mesma linha (ACH-01), o gate não passa, diz onde está e não roda nada no lugar dela."""
+        g5, g6 = self.unread("secrets"), self.unread("dynamic")
+        cases = [("G5", label, {"security_scan": self.cmd("security_scan")}) for label in g5]
+        cases += [("G5", label, {}) for label in ("valor em bloco >-", "camada com tabulação", "security entre aspas")]
+        cases += [("G6", label, {}) for label in ("valor em bloco >-", "valor continuado", "camada entre aspas",
+                                                 "bloco com tabulação", "scans mais fundo que cases", "camada repetida",
+                                                 "security repetido")]
+        before = sorted(os.listdir(self.root))
+        for gate, label, scan in cases:
+            with self.subTest(label, gate=gate, security_scan=bool(scan)):
+                block, word = (g5 if gate == "G5" else g6)[label]
+                pattern = self.write_marked(block, word, test=self.cmd("test"), smoke_test=self.cmd("smoke_test"), **scan)
+                out, status, _ = self.gate(gate)
+                ran, created = set(self.ran()), sorted(set(os.listdir(self.root)) - set(before))
+                for name in created:
+                    (self.root / name).unlink()
+                self.assertEqual((ran & set(LAYERS), created), (set(), []), "nada roda no lugar da linha que não foi entendida")
+                self.assertNotEqual(out.returncode, 0, out.stdout)
+                self.assertNotEqual(status, "PASS")
+                self.assertRegex(out.stdout + out.stderr, pattern)
+
+    def test_formats_that_stay_valid(self):
+        """SPEC-0133:UT-08 — o que o leitor entende continua sem erro e roda: comentário, linha em branco, recuo de 2 ou
+        4, CRLF e comando com `#`, `:`, aspas, `|` e `>`."""
+        text = "a#b http://c:1 \"d: e\" | f > g"
+        quoted, plain = self.cmd("dependencies", 0, text), self.cmd("code", 0, "a#b http://c:1 \"d\" | f > g")
+        single = self.cmd("iac", 0, text).replace("'", "''")
+        block = ("# security: comentário antes\nsecurity:   # comentário\n\n  # recuo do bloco\n  cases: warn  # off | warn\n"
+                 "# sem recuo\n  extra:\n    agenda: \"reserva: de horário # 1\"\n  waived:  # dispensas\n"
+                 "    dinheiro: 'o produto não recebe: nada'\n  scans:  # camadas\n        # recuo maior\n"
+                 f"    secrets: {json.dumps(self.cmd('secrets'))}   # \"aspas\" e: dois-pontos\n   \n"
+                 f"    dependencies: {json.dumps(quoted)}\n    code: {plain}  # fim\n\n    iac: '{single}'\n"
+                 "    dynamic:   # sem comando ainda\n")
+        after = "pillars:\n  extra:\n    custo: \"Custo\"\n    security: \"Segurança\"\n    scans: \"Varreduras\"\n"
+        after += "notas: >-\n  fora de security, nada muda: hoje é aceito\n\"outra\":1\n"
+        wide = re.sub(r"^ +(?=\S)", lambda m: m.group() * 2, block, flags=re.MULTILINE)
+        path = self.root / "docs/specs/sdd-config.yml"
+        for label, body, newline in (("recuo de 2", block + after, "\n"), ("recuo de 4", wide + after, "\n"),
+                                     ("CRLF", block + after, "\r\n"), ("sem quebra no fim", block.rstrip(), "\n")):
+            with self.subTest(label):
+                path.write_bytes((BASE_CONFIG + body).replace("\n", newline).encode("utf-8"))
+                self.assertEqual((self.config_errors(), self.config_errors(_BASE["full"])), ([], []))
+                evidence = self.passes("G5")
+                self.assertEqual(self.ran(), list(G5_LAYERS))
+                for shown in (f"dependencies exit 0 ({text})", "code exit 0 (a#b http://c:1 \"d\" | f > g)", f"iac exit 0 ({text})"):
+                    self.assertIn(shown, evidence, "o comando chega inteiro ao shell")
+        for label, body in {"tudo vazio": "security:\n  cases: fail\n  extra: {}  # nenhum\n  waived: {}\n  scans: {}\n",
+                            "security sem valor": "security:\n", "security: {}": "security: {}\n"}.items():
+            with self.subTest(label):
+                path.write_text(BASE_CONFIG + body, encoding="utf-8")
+                self.assertEqual(self.config_errors(), [])
+        with self.subTest("configuração deste repositório"):
+            own = SKILL.parent.parent / "docs/specs/sdd-config.yml"
+            if not own.exists():
+                self.skipTest("a skill está fora do repositório dela")
+            shutil.copy(own, path)
+            self.assertEqual([msg for msg in self.config_errors() if "security" in msg or "linha" in msg], [])
 
     def test_valid_configuration_has_no_error(self):
         """SPEC-0133:UT-08 — a configuração do contrato, a vazia e a do modelo passam no `validate`."""
