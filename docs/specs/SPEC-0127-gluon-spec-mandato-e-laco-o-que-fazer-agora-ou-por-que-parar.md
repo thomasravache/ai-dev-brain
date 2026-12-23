@@ -7,7 +7,7 @@ user_facing: false
 status: proposed
 created: 2026-12-23
 parent: SPEC-0124
-depends_on: []
+depends_on: [SPEC-0131]
 consumes_contract: []
 contract_version: 1
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
@@ -42,7 +42,7 @@ A pessoa dá um **mandato** (objetivo, prazo, escopo e limites) e o agente pergu
 - Limitar tokens ou dinheiro: o script não consegue medir isso em qualquer agente.
 
 ## 3. Dependências
-- **Implementações necessárias:** N/A
+- **Implementações necessárias:** SPEC-0131, para que o trabalho sem a pessoa por perto já nasça com as proteções.
 - **Contratos consumidos:** N/A
 - **Pré-requisitos externos:** N/A
 
