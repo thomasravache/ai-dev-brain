@@ -397,6 +397,22 @@ class ReleaseVersionTest(unittest.TestCase):
                                  ("2026.12.16", "2026.12.1", "2026.12.6"))
                 self.assertIn("- Busca por contexto (SPEC-0003)\n", self.section(copy, "photon-brain", "2026.12.1"))
 
+    def test_signed_commits_do_not_hide_the_last_version(self):
+        """SPEC-0125:UT-07 (`log.showSignature=true` põe a conferência da assinatura na saída do `git log`)"""
+        signer = self.tmp / "assina"
+        signer.write_text('#!/bin/sh\ncase "$*" in *--verify*) echo "assinatura conferida" >&2;; *) cat > /dev/null; '
+                          'echo "[GNUPG:] SIG_CREATED x" >&2; printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n'
+                          '-----END PGP SIGNATURE-----\\n";; esac\n', encoding="utf-8")
+        signer.chmod(0o755)
+        copy = self.copy()
+        for key, value in (("gpg.program", str(signer)), ("commit.gpgSign", "true"), ("log.showSignature", "true")):
+            copy.git("config", key, value)
+        copy.set_constant("photon-brain", "2026.12.1")
+        copy.commit("chore: versão da photon-brain")
+        copy.close("SPEC-0002", "Busca por contexto", "skills/photon-brain/**", files=["skills/photon-brain/SKILL.md"])
+        self.released(copy)
+        self.assertEqual(copy.constant("photon-brain"), "2026.12.2")
+
     def test_next_number(self):
         """SPEC-0125:UT-07 — N+1 no mesmo mês, 1 no mês novo, e nunca menor que a versão atual."""
         for current, day, expected in (("2026.12.9", "2026-12-23", (2026, 12, 10)), ("2026.9.30", "2026-10-02", (2026, 10, 1)),
