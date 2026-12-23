@@ -188,8 +188,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -201,7 +201,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=108, skipped=1)) — 9cc5c38 | 2026-12-23 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 6cc957c | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 7ddd29a | 2026-12-23 |
-| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em 48a0864 — 3 major (configuração inválida desliga a cobrança no validate por spec e no G0; dois testes do catálogo não provam o bloqueio) e 7 minor | 2026-12-23 |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em 6cc957c, sem blocker nem major; 1 minor anotado (ACH-13) — ad1bfbb | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -209,6 +209,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 48a0864 — 3 major (configuração inválida desliga a cobrança no validate por spec e no G0; dois testes do catálogo não provam o bloqueio) e 7 minor — 48a0864
+- G4 PASS 2026-12-23 — depois de 1 reprovação(ões)
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
