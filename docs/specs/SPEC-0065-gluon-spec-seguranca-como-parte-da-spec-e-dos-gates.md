@@ -3,7 +3,7 @@ id: SPEC-0065
 title: "gluon-spec: segurança como parte da spec e dos gates"
 tier: epic
 type: feature
-status: approved
+status: implemented
 created: 2026-11-16
 depends_on: []
 adrs: [ADR-0030]
@@ -83,10 +83,10 @@ Todas mexem no `spec_graph.py`, então andam em sequência, na ordem da tabela, 
 - **Requisito desatualizado.** Mitigação: ID sempre com a versão (`v5.0.0-…`).
 
 ## 7. Critérios de Aceite do Épico
-- [ ] Uma spec que mexe com dinheiro não passa do G0 sem caso de abuso com teste — SPEC-0132:IT-01
-- [ ] A evidência do G5 e do G6 diz o que foi varrido, o que faltou e o que foi dispensado — SPEC-0133:IT-01
-- [ ] Mudança em caminho sensível sem gatilho declarado reprova o G4 — SPEC-0134:IT-01
-- [ ] Uma spec de risco declara a propriedade com teste, e a rodada maior entra no G5 — SPEC-0135:IT-01
+- [x] Uma spec que mexe com dinheiro não passa do G0 sem caso de abuso com teste — SPEC-0132:IT-01
+- [x] A evidência do G5 e do G6 diz o que foi varrido, o que faltou e o que foi dispensado — SPEC-0133:IT-01
+- [x] Mudança em caminho sensível sem gatilho declarado reprova o G4 — SPEC-0134:IT-01
+- [x] Uma spec de risco declara a propriedade com teste, e a rodada maior entra no G5 — SPEC-0135:IT-01
 
 ## 8. Questões em Aberto
 - [x] A regra por falha, os casos de abuso e as propriedades vêm antes do modo autônomo? — Sim, nesta ordem (thomas, 2026-12-23)
@@ -101,7 +101,28 @@ Uma aprovação humana cobre o épico e as specs filhas apresentadas junto com e
 |---|---|---|---|---|---|---|---|---|
 
 ## 11. Relatório de Entrega
-<!-- Preenchido ao fechar o épico: o que foi entregue, como (ondas e deploys com versão/data), resultado dos critérios de aceite com os testes que os provam, métricas pós-release, pendências como novas specs. `spec_graph.py report SPEC-0065` ajuda a montar. -->
+### O que foi entregue
+Segurança passou a fazer parte da spec e dos gates, sempre configurável e sem exigir ferramenta:
+- **SPEC-0132:** casos de abuso por tipo de mudança, cada um com teste (PR #103).
+- **SPEC-0133:** varreduras por camada, com o que faltou e o que foi dispensado na evidência (PR #104).
+- **SPEC-0134:** gatilho conferido pelos arquivos mudados e roteiro de segurança do revisor (PR #105).
+- **SPEC-0135:** propriedades testadas com muitas entradas e rodada maior no G5 (PR #106).
+
+### Como foi feito
+Em sequência, na ordem da decomposição, cada filha no seu PR, com CI verde. Chega pelo plugin 2026.12.11 a 2026.12.14, depois do merge.
+
+### Critérios de aceite
+| Critério | Prova |
+|---|---|
+| Spec com dinheiro não passa do G0 sem caso de abuso | SPEC-0132:IT-01 PASS |
+| G5 e G6 dizem o que foi varrido, faltou e foi dispensado | SPEC-0133:IT-01 PASS |
+| Caminho sensível sem gatilho reprova o G4 | SPEC-0134:IT-01 PASS |
+| Spec de risco declara a propriedade e a rodada maior entra no G5 | SPEC-0135:IT-01 PASS |
+
+### Pendências
+- SPEC-0119, SPEC-0139 e SPEC-0140, propostas, esperam o H1.
+- Escolher as ferramentas de varredura deste repositório (SPEC-0133).
+- Métrica pós-release: acompanhar as dez primeiras specs com gatilho, como a seção 5 pede.
 
 ## 12. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
