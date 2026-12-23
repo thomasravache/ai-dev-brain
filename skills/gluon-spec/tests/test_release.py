@@ -444,6 +444,23 @@ class CompatibilityTest(ReleaseTest):
         self.assertEqual({key: config.get(key) for key in ("release_marker", "release_prepare")},
                          {"release_marker": "", "release_prepare": ""}, "sem valor: cada projeto escolhe o seu")
 
+    def test_guides_say_when_the_index_is_written(self):
+        """SPEC-0125:UT-02 — os guias não prometem índice sempre atual sem dizer o que muda com a política `release` (ACH-10)."""
+        release = r"index_policy|`release(?: [^`]*)?`"
+        skill, roles = ((SKILL / name).read_text(encoding="utf-8") for name in ("SKILL.md", "references/multi-agent.md"))
+        for name, text in (("SKILL.md", skill), ("multi-agent.md", roles)):
+            with self.subTest("frase que promete o índice em dia", guide=name):
+                promises = [line for line in re.split(r"(?<=\.)\s+|\n", text) if re.search(r"(?i)\bindex\b", line)
+                            and re.search(r"(?i)\bcurrent\b|\breal[- ]time\b|\bup[- ]to[- ]date\b", line)]
+                self.assertEqual([line for line in promises if not re.search(release, line)], [])
+        with self.subTest("trecho do multi-agent.md que fala do INDEX.md"):
+            parts = [part for part in re.split(r"\n\s*\n", roles) if "INDEX.md" in part]
+            self.assertTrue(parts, "o multi-agent.md deveria dizer quando o INDEX.md é gravado")
+            self.assertEqual([part for part in parts if not re.search(release, part)], [])
+        with self.subTest("SKILL.md cita o comando e a chave"):
+            self.assertRegex(skill, r"`release(?: [^`]*)?`")
+            self.assertRegex(skill, r"\bindex_policy\b")
+
 
 # ---------------------------------------------------------------- release: o que entra
 
