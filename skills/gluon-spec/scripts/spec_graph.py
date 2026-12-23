@@ -87,8 +87,9 @@ SCAN_MISSING = "varredura não configurada"
 PRODUCTION_ENVS = ("production", "prod", "prd", "producao")  # comparados depois do norm()
 # Propriedades (SPEC-0135): regras provadas com muitas entradas geradas; a prática está em references/testing.md.
 PROPERTIES_SECTION = "Propriedades"
-PROPERTY_COLUMNS = ("Para toda entrada…", "Origem", "Entradas e bordas", "Testes")  # sem ID, comum a tabelas de outro assunto
+PROPERTY_COLUMNS = ("ID", "Para toda entrada…", "Origem", "Entradas e bordas", "Testes")
 PROPERTY_DEFAULTS = {"policy": "warn", "triggers": ["dinheiro"]}
+PROPERTY_ID_RE = re.compile(r"\bINV-\d")
 NO_PROPERTY_RE = re.compile(r"^[ \t>*-]*Nenhuma[ \t*]*[:—–-](.*)", re.MULTILINE)
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
@@ -2276,24 +2277,45 @@ def contract_subsections(doc: Doc) -> list:
     return parse_subsections(FENCE_RE.sub("", COMMENT_RE.sub("", parent)))
 
 
-def tables_with(text: str, columns) -> list:
-    """Tabelas do texto que têm ao menos uma das colunas."""
-    wanted = {norm(c) for c in columns}
-    return [(h, rows) for h, rows in parse_tables(text) if wanted & {norm(c) for c in h}]
-
-
 def abuse_cases(doc: Doc):
     """(texto, tabelas) da seção Casos de Abuso; ("", []) sem a seção."""
     text = find_sub(contract_subsections(doc), ABUSE_SECTION) or ""
-    return text, tables_with(text, ("Caso", "Gatilho"))
+    return text, [(h, rows) for h, rows in parse_tables(text) if {"caso", "gatilho"} & {norm(c) for c in h}]
+
+
+def written_reason(text: str) -> bool:
+    """O texto depois de "N/A" ou "Nenhuma" diz um motivo? Vazio, "motivo", "N/A" e um "<exemplo>" copiado não dizem."""
+    text = text.strip(" \t.…:;*—–-\"'`“”‘’()")
+    return not re.fullmatch(r"<[^<>]*>", text) and norm(text) not in ("", "motivo", "n/a")
+
+
+def line_cells(line: str) -> list:
+    return [c.strip() for c in CELL_SPLIT_RE.split(line.strip())]
+
+
+def is_property_table(rows) -> bool:
+    """Ao menos duas colunas do contrato numa linha, ou alguma célula INV-N: senão, a tabela é de outro assunto."""
+    columns = {norm(c) for c in PROPERTY_COLUMNS}
+    return any(len(columns & {norm(c) for c in row}) >= 2 or any(PROPERTY_ID_RE.search(c) for c in row) for row in rows)
 
 
 def properties(doc: Doc):
-    """(texto, tabelas) da seção Propriedades; ("", []) sem a seção. O título é exato, com ou sem número: `find_sub` acharia
-    "Propriedades do evento"."""
-    text = next((content for heading, content in contract_subsections(doc)
-                 if norm(re.sub(r"^[\d.]+\s+", "", heading)) == norm(PROPERTIES_SECTION)), "")
-    return text, tables_with(text, PROPERTY_COLUMNS)
+    """(texto, tabelas, linhas não lidas) das seções Propriedades. O título é exato, com ou sem número: `find_sub` acharia
+    "Propriedades do evento". Da seção de outro assunto só vem o texto."""
+    sections = [content for heading, content in contract_subsections(doc)
+                if norm(re.sub(r"^[\d.]+\s+", "", heading)) == norm(PROPERTIES_SECTION)]
+    tables, unread = [], []
+    for text in sections:
+        lines = [line.strip() for line in text.split("\n") if CELL_SPLIT_RE.search(line)]
+        if not is_property_table(map(line_cells, lines)):
+            continue
+        found = [(h, rows) for h, rows in parse_tables(text) if is_property_table([h, *rows])]
+        read = [["", *row, ""] for _, rows in found for row in rows]
+        lost = unread_rows(text)
+        tables += found
+        unread += [line for line in lines
+                   if line in lost or (PROPERTY_ID_RE.search(line) and line_cells(line) not in read)]
+    return "\n".join(sections), tables, unread
 
 
 def unread_rows(text: str) -> list:
@@ -2317,13 +2339,12 @@ def unread_rows(text: str) -> list:
     return unread
 
 
-def check_rows(doc: Doc, section: str, prefix: str, id_column: str, content, defined, row_problem, add) -> list:
-    """Confere a tabela de uma seção (linhas lidas, IDs `prefix`-NN e testes do plano) e devolve as linhas preenchidas, cada
+def check_rows(doc: Doc, section: str, prefix: str, id_column: str, tables, unread, defined, row_problem, add) -> list:
+    """Confere as tabelas de uma seção (linhas não lidas, IDs `prefix`-NN e testes do plano) e devolve as linhas preenchidas, cada
     uma como {coluna: célula}. `row_problem(linha)` diz o problema das colunas próprias da seção, ou ""."""
     sid, id_re = doc.id, re.compile(rf"{prefix}-\d{{2,}}")
-    text, tables = content
     seen, filled = set(), []
-    for line in unread_rows(text):
+    for line in unread:
         rid = id_re.search(line)
         add("ERROR", sid, f"{section}: linha fora da tabela ({rid.group() if rid else line[:60]}) — confira as barras "
                           "do começo e do fim, a linha separadora e linhas em branco no meio")
@@ -2363,8 +2384,8 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
         trigger = item.get("gatilho", "")
         return "" if trigger in known else f"gatilho '{trigger}' {unknown}"
 
-    content = abuse_cases(doc)
-    cases = check_rows(doc, ABUSE_SECTION, "AB", "caso", content, defined, trigger_problem, add)
+    text, tables = abuse_cases(doc)
+    cases = check_rows(doc, ABUSE_SECTION, "AB", "caso", tables, unread_rows(text), defined, trigger_problem, add)
     covered = {item.get("gatilho", "") for item in cases}
 
     if doc.status != "proposed" or settings["cases"] == "off":
@@ -2374,10 +2395,10 @@ def validate_abuse_cases(project: Project, doc: Doc, defined, add):
     if not declared:
         add(level, sid, f"security não declarado: liste os gatilhos da mudança ({', '.join(known)}) ou use none")
     elif declared == ["none"]:
-        reasons = [r.strip(" \t.:;*—–-") for r in re.findall(r"^[ \t>*-]*N/A\b(.*)", content[0], re.MULTILINE)]
+        reasons = re.findall(r"^[ \t>*-]*N/A\b(.*)", text, re.MULTILINE)
         if cases:
             add(level, sid, f"security: none junto de casos em {ABUSE_SECTION}: declare os gatilhos deles ou tire os casos")
-        elif not any(r and norm(r) != "motivo" for r in reasons):
+        elif not any(map(written_reason, reasons)):
             add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <por que nada sensível muda>\"")
     else:
         for trigger in declared:
@@ -2391,15 +2412,14 @@ def validate_properties(project: Project, doc: Doc, defined, add):
     def origin_problem(item):
         return "" if item.get("origem", "").strip(" —–-") else "sem origem (de onde vem a regra)"
 
-    content = properties(doc)
-    rows = check_rows(doc, PROPERTIES_SECTION, "INV", "id", content, defined, origin_problem, add)
-    declared = bool(rows or unread_rows(content[0]))  # linha não lida já é erro: não falta a seção, falta corrigir
-    reasons = [r.strip(" \t.:;*—–-") for r in NO_PROPERTY_RE.findall(content[0])]
+    text, tables, unread = properties(doc)
+    rows = check_rows(doc, PROPERTIES_SECTION, "INV", "id", tables, unread, defined, origin_problem, add)
+    declared = bool(rows or unread)  # linha não lida já é erro: não falta a seção, falta corrigir
+    reasons = NO_PROPERTY_RE.findall(text)
     if declared and reasons:
         add("ERROR", doc.id, f"{PROPERTIES_SECTION}: \"Nenhuma\" junto de propriedade declarada: deixe só uma das duas")
     settings = property_settings(project)[0]
-    if (doc.status != "proposed" or settings["policy"] == "off" or declared
-            or any(r and norm(r) != "motivo" for r in reasons)):
+    if doc.status != "proposed" or settings["policy"] == "off" or declared or any(map(written_reason, reasons)):
         return
     waived = security_settings(project)[0]["waived"]
     asking = [t for t in doc.list("security") if t in settings["triggers"] and t not in waived]
