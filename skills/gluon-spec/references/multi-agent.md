@@ -57,7 +57,7 @@ Refs: SPEC-0042
 3. Test-writer returns → Architect records G1 with `gate SPEC-X G1 --run --cwd <worktree>` (verify + red test run). FAIL → back to the Test-writer with the reason.
 4. Dispatch the **Implementer** → record G2/G3 with `gate SPEC-X G2 --run --cwd <worktree>` and `gate SPEC-X G3 --run --cwd <worktree>` — never copy the Implementer's reported numbers.
    Any report other than DONE/APPROVED → record it at once with `impede` (see *Stops* below) and route it: `SPEC_DEFECT` → Amendment flow; `TEST_DEFECT` → back to the Test-writer; `BLOCKED` → ask the human or create the missing spec.
-5. Dispatch the **Reviewer** → record G4 with `gate SPEC-X G4 --run --cwd <worktree> --by "<reviewer>: <verdict>"`. `CHANGES_REQUESTED` → Implementer receives the findings verbatim → Reviewer again.
+5. Dispatch the **Reviewer** → record G4 with `gate SPEC-X G4 --run --cwd <worktree> --by "<reviewer>: <verdict>"`. `CHANGES_REQUESTED` → record each finding with `finding` (the Reviewer suggests the class; the Architect confirms it against `guardrails` and records) → Implementer receives the findings verbatim, with the protection to create for those that ask for a destination (rule commit first, then the fix) → record it with `guard` → Reviewer again. See `references/guardrails.md`.
 6. When every spec of the wave has G4 = PASS → dispatch the **Integrator** → G5 → ask H2 (human).
 7. Dispatch **Release** for staging → G6 (staging). Production only after the user confirms that release in chat → G6 (production).
 8. G7 for the specs being closed (Relatório de Entrega, docs, changelog) → `index`.
@@ -136,7 +136,7 @@ Read first: <spec path> (whole spec), ADRs <adrs>, references/gates.md section G
 Run: python3 <skill dir>/scripts/spec_graph.py verify <SPEC-ID> --base <integration branch>, and "<arch_test>".
 Check every G4 item: architectural conformance with the reference implementation <paths> and the ADRs (unapproved new library/layer/pattern = blocker), contract conformance, every behavior of the Mapa de Comportamentos implemented and tested, scope, test changes after red, NFRs, Plano de Rollout, code quality.
 Do not modify code.
-Report only: VERDICT (APPROVED | CHANGES_REQUESTED); verify result; findings as "severity (blocker|major|minor) — file:line — problem — expected"; reviewed commit SHA.
+Report only: VERDICT (APPROVED | CHANGES_REQUESTED); verify result; findings as "severity (blocker|major|minor) — suggested class (short slug for the kind of error, reusing a name from `spec_graph.py guardrails` when one fits) — file:line — problem — expected"; reviewed commit SHA.
 ```
 
 ### Integrator

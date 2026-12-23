@@ -1,6 +1,6 @@
 {
   "name": "fermion",
-  "version": "2026.12.9",
+  "version": "2026.12.10",
   "description": "Skills para desenvolver com qualquer agente de IA: Spec-Driven Development (gluon-spec), segundo cérebro no Obsidian (photon-brain), atlas da organização (boson-atlas) e cofre de credenciais pelo gerenciador de senhas (neutrino-vault).",
   "author": {
     "name": "thomasravache"
