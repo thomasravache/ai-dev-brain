@@ -4,7 +4,7 @@ title: "gluon-spec: achado grave ou repetido vira proteção automática"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -242,7 +242,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 69ed4d3 | 2026-12-23 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-23 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-23 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — a9c29d0 | 2026-12-23 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em 34898fe — 2 major (ID de outra spec no plano de testes; prova roda na raiz do git quando o projeto fica em subpasta) e 4 minor — 1eb442f
