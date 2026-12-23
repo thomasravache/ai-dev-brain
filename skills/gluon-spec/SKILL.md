@@ -198,7 +198,7 @@ Fill the **Checklist de Implementação** of each approved spec — every phase 
 - [ ] Red: escrever UT-01, UT-02, IT-01 com a tag `SPEC-XXXX:<ID>` e confirmar que falham pelo motivo certo
 - [ ] Green: implementar o mínimo para passar, seguindo o padrão de referência
 - [ ] Refactor mantendo tudo verde
-- [ ] Validar: build + suíte completa + arquitetura (G2/G3)
+- [ ] Validar: build + testes (suíte completa ou suítes afetadas) + arquitetura (G2/G3)
 
 **Fase N: Jornada E2E**
 - [ ] Red: E2E-01 falhando pelo motivo certo

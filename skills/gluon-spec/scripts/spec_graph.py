@@ -186,6 +186,9 @@ def parse_scalar(value: str):
     return value
 
 
+YAML_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:(?:\s+(.*))?$")
+
+
 def parse_yaml_subset(text: str) -> dict:
     """YAML subset: `key: value`, inline `[a, b]`, `- item` block lists and indented nested mappings."""
     rows = [(len(raw) - len(raw.lstrip(" ")), raw.strip()) for raw in text.splitlines()
@@ -208,7 +211,7 @@ def _parse_block(rows, i: int, indent: int):
         if rows[i][0] > indent:
             i += 1
             continue
-        pair = re.match(r"^([A-Za-z_][\w-]*)\s*:(?:\s+(.*))?$", rows[i][1])
+        pair = YAML_KEY_RE.match(rows[i][1])
         i += 1
         if not pair:
             continue
@@ -2625,11 +2628,12 @@ def cmd_index(project: Project, stdout: bool):
     return 0
 
 
-def run_git(root: Path, *args, input=None, env=None):
-    """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro)."""
+def run_git(root: Path, *args, input=None, env=None, errors=None):
+    """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro).
+    errors: tratamento de bytes fora da codificação na saída (padrão: exceção)."""
     full_env = dict(os.environ, **env) if env else None
     result = subprocess.run(["git", *args], check=False, cwd=root, capture_output=True, text=True, input=input,
-                            env=full_env)
+                            env=full_env, errors=errors)
     return result.returncode, result.stdout, result.stderr
 
 
@@ -3012,11 +3016,103 @@ def suite_paths(suite) -> list:
     return [p.strip() for p in paths if isinstance(p, str) and p.strip()]
 
 
+FLOW_ITEM = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,"'][^,"']*)"""
+FLOW_LIST_RE = re.compile(rf"\s*(?:{FLOW_ITEM}\s*(?:,\s*{FLOW_ITEM}\s*)*,?\s*)?")
+QUOTED_VALUE_RE = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?""")
+YAML_EXTRA_RE = re.compile(r"[&|>]|\*[\w-]+(?:\s+#.*)?$")  # âncora, bloco de texto, apelido
+
+
+def suite_value_problem(value: str, field: str, item: bool = False) -> str:
+    """Por que o leitor de YAML perderia parte do valor de um campo de suíte; "" = lido inteiro."""
+    if not value or value.startswith("#"):
+        return ""
+    if value[0] in "\"'":
+        if not QUOTED_VALUE_RE.fullmatch(value):
+            return "aspas não fechadas ou texto depois delas"
+    elif YAML_EXTRA_RE.match(value):
+        return "âncora, apelido e bloco de texto não são aceitos (texto literal vai entre aspas)"
+    if field != "paths":
+        return ""
+    parsed = parse_scalar(value)
+    if value.startswith("[") and not item:
+        if not isinstance(parsed, list):
+            return "lista não fechada na mesma linha (em várias linhas, use um `- item` por linha)"
+        inner = re.split(r"\s+#", value, maxsplit=1)[0].strip()[1:-1]
+        whole = [parse_scalar(i) for i in re.findall(FLOW_ITEM, inner)] if FLOW_LIST_RE.fullmatch(inner) else None
+        return "" if parsed == whole else "item com vírgula ou aspas que não fecham (use um item por caminho)"
+    if isinstance(parsed, list):
+        return "lista dentro de lista"
+    return "vírgula no caminho (use um item por caminho)" if "," in parsed else ""
+
+
+def suite_block_problems(text: str) -> list:
+    """Linhas do bloco `test_suites` que o leitor de YAML ignoraria ou leria pela metade: a suíte sumiria sem aviso.
+    Um problema por suíte, com a linha; o que não é reconhecido é erro."""
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if re.match(r"test_suites\s*:", line)]
+    if not starts:
+        return []
+    if len(starts) > 1:
+        return [f"test_suites repetido na linha {starts[1] + 1}: só um bloco é lido"]
+    header = YAML_KEY_RE.match(lines[starts[0]].strip())
+    valued = bool(header and header.group(2) and not header.group(2).startswith("#"))
+    problems, names = [], set()
+    level = field_level = item_level = None  # recuos: nome da suíte, campos dela e itens de paths
+    name, field, fields, skip = "", "", set(), False
+    for number, raw in enumerate(lines[starts[0] + 1:], starts[0] + 2):
+        line, indent = raw.strip(), len(raw) - len(raw.lstrip(" "))
+        if not line or line.startswith("#"):
+            continue
+        if re.match(r"[\w\"'][^:]*:", raw) or raw.rstrip() in ("---", "..."):
+            break  # próxima chave de topo
+        level = indent if level is None else level
+        key = YAML_KEY_RE.match(line)
+        value = (key.group(2) or "").strip() if key else ""
+        problem = ""
+        if valued:
+            problem = "test_suites já tem valor na própria linha, e as suítes abaixo não são lidas"
+        elif raw[indent] == "\t":
+            problem = "recuo com tabulação (use espaços)"
+        elif indent == level:
+            name, field, fields, skip = key.group(1) if key else line, "", set(), False
+            field_level = item_level = None
+            if not key:
+                problem = "nome de suíte não reconhecido (letras, números, _ e -, começando por letra ou _)"
+            elif name in names:
+                problem = "nome de suíte repetido"
+            names.add(name)
+        elif skip:
+            continue
+        else:
+            field_level = indent if field_level is None else field_level
+            if field == "paths" and line.startswith("- ") and indent >= field_level and item_level in (None, indent):
+                item_level = indent
+                problem = suite_value_problem(line[1:].strip(), field, item=True)
+            elif key and indent == field_level and indent > level:
+                name_of_field, field = key.group(1), ""
+                problem = (f"campo {name_of_field} repetido" if name_of_field in fields
+                           else suite_value_problem(value, name_of_field))
+                fields.add(name_of_field)
+                if not value or value.startswith("#"):
+                    field, item_level = name_of_field, None  # só um campo vazio pode ter itens abaixo
+            else:
+                problem = "linha não reconhecida (recuo ou formato)"
+        if problem:
+            problems.append(f"test_suites, linha {number}{f' ({name})' if name else ''}: {problem}")
+            if valued:
+                break
+            skip = True
+    return problems
+
+
 def suite_config_problems(project: Project) -> list:
     """Erros de `test_suites` e `affected_gates`, com a suíte e o campo; lista vazia = válida ou ausente."""
-    problems = []
+    path = project.config_path
+    problems = suite_block_problems(path.read_text(encoding="utf-8")) if path.exists() else []
     suites = project.config.get("test_suites")
-    if isinstance(suites, dict):
+    if problems:
+        pass  # o que o leitor devolveu está incompleto: conferir os campos só repetiria o erro
+    elif isinstance(suites, dict):
         for name, suite in suites.items():
             if not suite_paths(suite):
                 problems.append(f"test_suites.{name} sem paths (lista de caminhos da suíte)")
@@ -3034,11 +3130,13 @@ def suite_config_problems(project: Project) -> list:
 
 def changed_files(root: Path, base: str):
     """Arquivos alterados do merge-base com `base` até o HEAD de `root`; None sem merge-base.
-    Arquivo movido conta nos dois caminhos: a suíte de onde ele saiu também foi afetada."""
+    Arquivo movido conta nos dois caminhos: a suíte de onde ele saiu também foi afetada. Byte fora da codificação no
+    nome vira o caractere de substituição, e os padrões de pasta continuam casando."""
     code, merge_base, _ = run_git(root, "merge-base", base, "HEAD")
     if code != 0:
         return None
-    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", merge_base.strip(), "HEAD")
+    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", merge_base.strip(), "HEAD",
+                           errors="replace")
     return [f for f in out.split("\0") if f] if code == 0 else None
 
 
@@ -3522,7 +3620,7 @@ def spec_state(project: Project, doc: Doc):
         gates = gate_table(doc) or {}
         steps = {
             "G1": f"G1: Test-writer escreve os testes do plano; depois `verify {doc.id}` + resumo das falhas → registre G1",
-            "G2": "G2: Implementer faz os testes passarem seguindo o padrão de referência → registre G2 (build + suíte completa)",
+            "G2": "G2: Implementer faz os testes passarem seguindo o padrão de referência → registre G2 (build + testes: suíte completa ou suítes afetadas)",
             "G3": "G3: rode arch_test → registre G3",
             "G4": f"G4: Reviewer independente (`verify {doc.id}` + veredito) → registre G4",
             "G5": "G5: aguarde a onda; Integrator faz merge, roda todas as suítes e o CI (`pr-check`) → registre G5",
