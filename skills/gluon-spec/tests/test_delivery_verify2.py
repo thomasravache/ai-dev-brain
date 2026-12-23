@@ -60,6 +60,7 @@ OLD_KEYS = {"verify": "false", "window_minutes": "10", "max_new_errors": "0", "m
 NEW_KEYS = {"functional": "false", "max_new_dlq": "0", "max_queue_age": "10m", "max_signal_increase": "0.5",
             "max_resources": "20", "track_max_minutes": "30"}
 PREVIOUS_VERSION = "2026.11.10"
+TOOL_VERSION = "2026.11.11"  # a versão que trouxe a SPEC-0105; as seguintes têm as próprias entradas
 H2_HEADING = "## H2 — Integration approval (human)"
 PERSON = r"\b(?:user|person|human|pessoa)\b"
 DECIDES = r"decid"
@@ -541,15 +542,16 @@ class EpicCriterionIntegrationTest(unittest.TestCase):
 class WhatsNewIntegrationTest(unittest.TestCase):
     # SPEC-0105:IT-02
     def test_whats_new_from_previous_version_shows_the_new_section(self):
-        """SPEC-0105:IT-02 — o SDD_TOOL_VERSION sobe além de 2026.11.10, com a seção datada no CHANGELOG; num projeto
-        temporário com tools/sdd em 2026.11.10 e o delivery_check da SPEC-0091, o spec_graph.py whats-new, rodado
-        como processo, mostra a seção nova com o G6 do verify@2, o verify track, a validação funcional e as chaves
-        novas de delivery_check (o projeto já tem delivery_check, então as chaves aparecem pela seção do
-        CHANGELOG)."""
+        """SPEC-0105:IT-02 — o SDD_TOOL_VERSION sobe além de 2026.11.10, e a versão que trouxe a SPEC-0105 (2026.11.11)
+        tem a seção datada no CHANGELOG, qualquer que seja a versão atual; num projeto temporário com tools/sdd em
+        2026.11.10 e o delivery_check da SPEC-0091, o spec_graph.py whats-new, rodado como processo, mostra essa seção
+        com o G6 do verify@2, o verify track, a validação funcional e as chaves novas de delivery_check (o projeto já
+        tem delivery_check, então as chaves aparecem pela seção do CHANGELOG)."""
         version = sg.SDD_TOOL_VERSION
         self.assertGreater(version_tuple(version), version_tuple(PREVIOUS_VERSION),
                            f"spec_graph.py: SDD_TOOL_VERSION ({version}) não subiu além de {PREVIOUS_VERSION}")
-        self.assertIn("SPEC-0105", changelog_section(version), f"CHANGELOG [{version}]: sem a entrada da SPEC-0105")
+        self.assertIn("SPEC-0105", changelog_section(TOOL_VERSION),
+                      f"CHANGELOG [{TOOL_VERSION}]: sem a entrada da SPEC-0105")
         tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, tmp, True)
         config = ("delivery_check:\n  enabled: true\n  environments: []\n  verify: true\n  window_minutes: 10\n"
@@ -560,15 +562,15 @@ class WhatsNewIntegrationTest(unittest.TestCase):
         out = res.stdout + res.stderr
         self.assertEqual(res.returncode, 0, out)
         self.assertIn(f"Novidades desde {PREVIOUS_VERSION}:", res.stdout, out)
-        header = re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", res.stdout, re.MULTILINE)
-        self.assertTrue(header, f"whats-new: sem a seção [{version}]:\n{out}")
+        header = re.search(rf"^## \[{re.escape(TOOL_VERSION)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", res.stdout, re.MULTILINE)
+        self.assertTrue(header, f"whats-new: sem a seção [{TOOL_VERSION}]:\n{out}")
         body = res.stdout[header.end():]
         nxt = re.search(r"^## ", body, re.MULTILINE)
         body = body[:nxt.start()] if nxt else body
         for fragment in ("SPEC-0105", "verify@2", "verify track", "functional"):
-            self.assertIn(fragment, body, f"whats-new [{version}]: sem {fragment!r}:\n{out}")
+            self.assertIn(fragment, body, f"whats-new [{TOOL_VERSION}]: sem {fragment!r}:\n{out}")
         for key in NEW_KEYS:
-            self.assertRegex(body, rf"\b{key}\b", f"whats-new [{version}]: sem a chave {key}:\n{out}")
+            self.assertRegex(body, rf"\b{key}\b", f"whats-new [{TOOL_VERSION}]: sem a chave {key}:\n{out}")
 
 
 class ContractTest(unittest.TestCase):
