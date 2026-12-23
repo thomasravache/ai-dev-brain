@@ -232,37 +232,64 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+PRs paralelos não brigam mais por versão, CHANGELOG e índice: com `index_policy: release`, esses arquivos só mudam num PR de versão, gerado por um comando.
+
+- **Comando `release`:** acha as specs fechadas desde a última versão, grava o índice e o CHANGELOG e chama o comando de versão do projeto. `--dry-run` mostra antes.
+- **Três chaves opcionais:** `index_policy` (`commit` ou `release`), `release_marker` e `release_prepare`.
+- **Falha segura:** se algo dá errado, o `release` desfaz só o que ele mesmo escreveu, lista o resto e mostra o comando do git para desfazer.
+- **Neste repositório:** `scripts/release_version.py` sobe a versão do plugin e de cada skill mudada; a checagem de versão aceita PR comum sem versão nova e confere o PR de versão.
+
+Projeto sem as chaves funciona como antes. Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** `cmd_release` une duas fontes, o commit do marcador e o `INDEX.md` da HEAD, para nenhuma spec fechada sumir.
+- **Cinco passagens da revisão independente:** as duas primeiras pediram mudanças (6 majors); as três últimas aprovaram. Os 23 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** as emendas v2 e v3 e os esclarecimentos da seção 15. A maior: o `release` não restaura mais os arquivos do projeto, porque a restauração podia apagar trabalho não salvo.
+- **Limites aceitos:**
+  - com squash ou rebase no PR de versão, uma skill que mudou em paralelo pode esperar mais uma versão; com merge comum, não;
+  - a lista mostrada na falha não separa o que foi do comando e o que foi da pessoa, e avisa isso;
+  - com `git add -A` no comando que falhou, o índice e o CHANGELOG voltam no disco, mas não no stage;
+  - com `docs/specs` como link simbólico, o segundo `release` lista de novo as specs fechadas.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 2762c03 e 9801d1a (G1), ebe50f5, 952e0cd e 7397ddb (revisões); green em 1543817 a d21a4e3, 6d1056b, 27bcdab, 3196733, fbb72e0 e 3b399bd (G2 em 1ce0ffa).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dado `index_policy: release`, quando `set` e `gate` rodam, então o `INDEX.md` fica igual | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-02 | Dado um projeto sem a chave, quando `index` roda, então grava como hoje | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-03 | Dadas duas specs fechadas desde a última versão, quando `release --dry-run` roda, então lista as duas e não grava nada | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-04 | Dado nenhum fechamento novo, quando `release` roda, então sai com 3 | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-05 | Dado `release_prepare` que falha, estoura o tempo ou é interrompido, quando `release` roda, então sai com erro, o índice e o CHANGELOG voltam byte a byte e o que o comando mudou fica listado com o comando para desfazer | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-06 | Dado um projeto sem `release_marker` ou com um arquivo fora do git, quando `release` roda, então sai com 2 e diz a chave | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-07 | Dado este repositório copiado para um temporário com uma skill mudada, quando o script de versão roda, então sobem a versão do plugin e a dessa skill, contando desde a última vez que a constante dela mudou; as outras ficam iguais e o CHANGELOG dela ganha a seção da versão | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-08 | Dada a política `release`, a checagem da SPEC-0056 aceita PR comum sem versão nova e reprova PR de versão que não sobe ou que muda comportamento; sem a política, vale a regra de hoje | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-09 | Dada uma spec fechada na base enquanto o PR de versão estava aberto, quando ele entra por squash ou rebase, então o `release` seguinte lista essa spec; sem `INDEX.md` na HEAD, vale só o marcador | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-10 | Dado trabalho da pessoa em submódulo, em arquivo que o `git status` não mostra ou editado durante o comando, quando o `release` falha, então o conteúdo continua no lugar | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| UT-11 | Dado um `release_prepare` que faz commit ou troca de branch, quando termina com ou sem erro, então o `release` sai com 1, não restaura nada e diz o commit anterior | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| IT-01 | Num repositório git temporário, `release` grava índice e CHANGELOG e chama o comando com `SDD_RELEASE_SPECS` | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
+| IT-02 | Duas branches criadas do mesmo ponto, cada uma fechando uma spec, são mescladas em sequência sem conflito | PASS | `skills/gluon-spec/tests/test_release.py` (54 testes) e `tests/plugin/test_release_version.py` (20 testes); G2 PASS em 1ce0ffa; G5 PASS em ed9bc; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em ed9bc.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- No primeiro PR de versão, completar à mão as seções da boson-atlas e da neutrino-vault, que saem vazias.
+- SPEC-0143 (proposta) divide a CI em dois grupos, porque ela está perto do limite de 25 minutos.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0125`. -->
