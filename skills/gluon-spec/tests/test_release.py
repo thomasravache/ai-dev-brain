@@ -743,8 +743,8 @@ class ReleaseFailureTest(ReleaseTest):
         folder = str(Path(INDEX).parent)
         for docs, mode, denied, name in (("no git", "000", INDEX, INDEX), ("no git", "444", INDEX, INDEX),
                                          ("no git", "000", CHANGELOG, CHANGELOG), ("no git", "444", CHANGELOG, CHANGELOG),
-                                         ("sem INDEX.md", "555", folder, INDEX)):
-            with self.subTest(denied=denied, mode=mode):
+                                         ("ignorados pelo git", "444", INDEX, INDEX), ("sem INDEX.md", "555", folder, INDEX)):
+            with self.subTest(docs=docs, denied=denied, mode=mode):
                 p = self.failing(f"deny:{mode}:{denied}")
                 self.docs(p, docs)
                 expected, path = self.state(p.root)[0], p.root / denied
