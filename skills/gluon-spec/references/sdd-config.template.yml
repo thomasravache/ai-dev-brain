@@ -55,13 +55,18 @@ guardrails:
   repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
   review_days: 180                 # prazo para rever a proteção; 0 desliga
 
-# --- Casos de abuso (G0) e varreduras por camada (G5, G6) ---
+# --- Casos de abuso (G0), caminhos sensíveis (G4) e varreduras por camada (G5, G6) ---
 # A spec declara em `security` o que a mudança toca (acesso, dinheiro, dados-usuario, upload, integracao, ia, recurso-caro)
 # e lista os casos de abuso, cada um com o teste que prova o bloqueio (references/security.md). Sem a chave, vale cases: warn.
 security:
-  cases: fail                      # off | warn (só avisa) | fail (reprova o G0), em spec proposed
+  cases: fail                      # off | warn (só avisa) | fail (reprova o G0 da spec proposed e, com paths, o G4)
   extra: {}                        # gatilhos próprios, um por linha: gatilho: "o que ele cobre"
   waived: {}                       # dispensados no projeto inteiro, um por linha: gatilho: "motivo"
+  # Onde cada gatilho mora no código, um por linha. Se a mudança toca o caminho e a spec não declara o gatilho com um caso
+  # de abuso, o verify (G4) acusa. Liste poucos, onde um erro custa caro. Exemplo, no lugar do {}:
+  #   acesso: ["src/auth/**", "src/**/permissions/**"]
+  #   dinheiro: ["src/billing/**"]
+  paths: {}
   # Um comando por camada, além do security_scan. "" = não configurada: não reprova, mas aparece na evidência do gate.
   # Não se aplica? "N/A — motivo". Exemplos de ferramentas gratuitas em references/security.md; fixe a versão ou o hash.
   scans:

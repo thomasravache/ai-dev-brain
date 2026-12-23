@@ -169,16 +169,35 @@ security:
     agenda: "reserva de horário"
   waived:                          # not required in the whole project: "reason"
     dinheiro: "o produto não recebe pagamento"
+  paths:                           # where each trigger lives in the code
+    acesso: ["src/auth/**", "src/**/permissions/**"]
   scans:                           # one command per layer: see "Scans by layer"
     secrets: "gitleaks git --redact=100 ."
 ```
 
-- `cases`: what `validate` does with a `proposed` spec without `security`, with `none` without a reason, or with a trigger without a case: error (`fail`), warning (`warn`, the default without the key) or nothing (`off`).
+- `cases`: what `validate` does with a `proposed` spec without `security`, with `none` without a reason, or with a trigger without a case: error (`fail`), warning (`warn`, the default without the key) or nothing (`off`). It is also the level of what `verify` finds with `paths`.
 - `extra`: a new trigger, used like the others.
 - `waived`: a default trigger or one from `extra` that is still accepted, but no longer needs a case. The reason is required and **a person decides it**.
+- `paths`: a trigger, default or from `extra`, and the list of paths where it lives, with the same patterns as `touches`. See *Sensitive paths*.
 - When the table exists, its errors always count, in any status and with any `cases`: ID repeated or outside `AB-NN`, unknown trigger, case without a test or with a test that isn't in the plan, and a table row that is outside the table (no first or final bar, blank line in the middle).
-- An invalid `security` configuration fails `validate`, G0 and `pr-check`, and G5 and G6 refuse to run; the message says the key or the layer.
+- An invalid `security` configuration fails `validate`, G0, `verify` (G4) and `pr-check`, and G5 and G6 refuse to run; the message says the key or the layer.
 - The same happens with a line of `security` that the reader doesn't understand, and the message says its number: key in quotes or repeated, tab, indentation different from its siblings, no space after the colon, value in more than one line (`>-`, `|`). Write each command in one line; with `: `, ` #` or a `[` at the start, put it in quotes.
 - With `none`, the reason goes on its own line, starting with "N/A" (a list item, quote or bold is fine), and the section has no cases.
-- Specs already approved are not charged for what is missing.
-- `extra` and `waived` take one trigger per line, and `scans` one layer per line. The one-line form `{upload: "x"}` is refused by `validate`; `{}` means empty.
+- `validate` doesn't charge specs already approved for what is missing; `verify` does, only for the triggers reached by `paths`.
+- `extra`, `waived` and `paths` take one trigger per line, and `scans` one layer per line. The one-line form `{upload: "x"}` is refused by `validate`; `{}` means empty.
+
+## Sensitive paths
+
+Whoever writes the spec may forget a trigger. With `security.paths`, `verify` (G4) and `pr-check` compare the files changed by the spec's commits with the paths of each trigger:
+
+```text
+[G4] FAIL  src/billing/cupom.py (e mais 2) é 'dinheiro', e a spec não declara esse gatilho
+[G4] FAIL  src/billing/cupom.py é 'dinheiro', e a spec não tem caso de abuso para ele
+```
+
+- One message per trigger. A file may match more than one, and each trigger counts. A moved file counts in the old and in the new path.
+- `security: none` counts as not declared. A trigger in `waived` and the files in `scope_exempt` are ignored.
+- A spec approved before the field existed, without `security` in the frontmatter, only gets a warning.
+- To fix it, amend the spec: the trigger, the abuse case and its test.
+- List few paths, where a mistake is costly. A path that covers everything asks for cases that say nothing, and people start to ignore the message. Without `paths`, nothing is compared.
+- It only knows the paths you listed: the review (G4) still looks for sensitive changes outside them.
