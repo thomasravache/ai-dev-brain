@@ -154,8 +154,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-08, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
-- [ ] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
-- [ ] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
+- [x] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
+- [x] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
