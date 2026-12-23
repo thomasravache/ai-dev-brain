@@ -228,6 +228,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+| IMP-01 | 2026-12-23 | G2 | spec | O teste SPEC-0078:CH-02 (skills/gluon-spec/tests/test_gate_history.py) exige a mesma saída do validate com e sem histórico de reprovações, mas o contrato v2 (UT-14) manda avisar quando há G4 reprovado sem achado; a seção 7.1 afirmava que a suíte atual continuaria verde | suíte da gluon-spec em 556a332: 326 testes, só este falha, e a única diferença é o aviso novo; com guardrails policy off o teste passa | thomas (emenda) |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
