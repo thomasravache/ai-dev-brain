@@ -4,7 +4,7 @@ title: "fermion: autopilot e continuação automática no Claude Code"
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0137]
@@ -15,8 +15,8 @@ touches: [skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-s
 adrs: [ADR-0029]
 external: []
 size: S
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0130 — fermion: autopilot e continuação automática no Claude Code
@@ -138,7 +138,16 @@ Nenhuma
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-05, IT-01 e CT-01, com a tag `SPEC-0130:<ID>`, falhando pelo motivo certo
+- [ ] Green: hook de parada, `/fermion:autopilot` e `references/autonomy.md`
+- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->

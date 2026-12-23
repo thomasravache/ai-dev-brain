@@ -4,7 +4,7 @@ title: "gluon-spec: PRs sem conflito de índice e versão"
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: []
@@ -15,8 +15,8 @@ touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, s
 adrs: [ADR-0001, ADR-0005, ADR-0031]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0125 — gluon-spec: PRs sem conflito de índice e versão
@@ -148,7 +148,16 @@ index_policy: release → set, gate e index não tocam no INDEX.md fora do relea
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-06, IT-01 e IT-02, com a tag `SPEC-0125:<ID>`, falhando pelo motivo certo
+- [ ] Green: `index_policy`, `release` e o script de versão deste repositório, com a checagem da SPEC-0056 adaptada
+- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->

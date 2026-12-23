@@ -1,7 +1,7 @@
 ---
 id: ADR-0031
 title: Índice, CHANGELOG e versão mudam só num PR de versão
-status: proposed
+status: accepted
 origin: decision
 date: 2026-12-23
 pillars: []

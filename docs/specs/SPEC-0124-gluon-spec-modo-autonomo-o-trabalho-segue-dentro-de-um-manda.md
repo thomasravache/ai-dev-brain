@@ -3,13 +3,13 @@ id: SPEC-0124
 title: "gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora"
 tier: epic
 type: feature
-status: proposed
+status: approved
 created: 2026-12-23
 depends_on: []
 adrs: [ADR-0029, ADR-0031]
 external: []
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0124 — gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora (Épico)

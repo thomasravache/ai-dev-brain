@@ -1,7 +1,7 @@
 ---
 id: ADR-0029
 title: Autonomia por mandato em arquivo, com núcleo agnóstico e adaptadores opcionais
-status: proposed
+status: accepted
 origin: decision
 date: 2026-12-23
 pillars: []
