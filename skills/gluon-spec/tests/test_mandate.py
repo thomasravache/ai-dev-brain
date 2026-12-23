@@ -305,8 +305,12 @@ class MandateTest(unittest.TestCase):
             out = self.p.run("gate", sid, gate, "--fail", "o teste não passou")
             self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
 
-    def impede(self, sid: str, p=None):
-        out = (p or self.p).run("impede", sid, "--type", "decisão", "--reason", "qual moeda usar", "--owner", "ana")
+    def impede(self, sid: str, kind="decisão", *extra):
+        out = self.p.run("impede", sid, "--type", kind, "--reason", "qual moeda usar", "--owner", "ana", *extra)
+        self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+
+    def resolve(self, sid: str, number=1):
+        out = self.p.run("resolve", sid, f"IMP-{number:02d}", "--resolution", "a ana escolheu o real")
         self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
 
 
@@ -494,12 +498,26 @@ class NextTest(MandateTest):
 
     def test_an_epic_brings_its_children(self):
         """SPEC-0127:UT-03 — um épico no escopo inclui as filhas, na ordem das dependências, e nada além delas."""
+        self.p.set("SPEC-0004", status="in-progress")  # o épico em andamento não é o trabalho nem segura as filhas
         self.started(scope=("SPEC-0004",))
         data = self.assert_works_on("SPEC-0005")
         self.assertEqual(data["step"].strip(), self.status_step("SPEC-0005"))
         self.assertIn("SPEC-0005", self.why(data, "SPEC-0006"), "a filha que espera a outra diz por quem espera")
         self.p.set("SPEC-0005", status="implemented")
         self.assert_works_on("SPEC-0006", msg="a dependência foi entregue")
+
+    def test_the_children_are_the_ones_from_the_start(self):
+        """SPEC-0127:UT-03 — as filhas ficam gravadas no `start`: a que sai do épico ou ganha o H1 depois segue valendo."""
+        self.p.set("SPEC-0006", status="proposed", depends_on="[]")
+        path = self.started(scope=("SPEC-0004",))
+        front, _ = sg.split_frontmatter(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(sg.SPEC_REF_RE.findall(front)), {"SPEC-0004", "SPEC-0005", "SPEC-0006"},
+                         f"o mandato mostra quais specs entraram\n{front}")
+        self.p.set("SPEC-0005", parent="")
+        self.assertRegex(self.why(self.assert_works_on("SPEC-0005"), "SPEC-0006"), "H1")
+        self.p.set("SPEC-0005", status="implemented")
+        approve(self.p, "SPEC-0006")
+        self.assert_works_on("SPEC-0006", msg="já era filha no `start`; o H1 veio depois")
 
     def test_asking_changes_nothing(self):
         """SPEC-0127:UT-03 — `next` e `status` só leem: perguntar de novo dá a mesma resposta."""
@@ -565,6 +583,75 @@ class NextTest(MandateTest):
                 self.started()
                 self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), reason)
 
+    def test_solving_the_failure_allows_new_attempts(self):
+        """SPEC-0127:UT-04 — três falhas pulam a spec até o impedimento `falha` ser resolvido; dali a contagem recomeça.
+
+        Tudo no mesmo dia: a ordem entre as falhas e a resolução não pode sair só das datas.
+        """
+        for label, phase in (("sem --phase", ()), ("com --phase", ("--phase", "G1"))):
+            with self.subTest(label):
+                self.p = self.project()
+                self.p.set("SPEC-0001", status="in-progress")
+                pass_until(self.p.path("SPEC-0001"), "G1")
+                self.started()
+                for number in (1, 2):
+                    self.fail_gate("SPEC-0001", "G1", 2)
+                    self.assert_works_on("SPEC-0001", msg=f"rodada {number}: duas falhas ainda não param")
+                    self.fail_gate("SPEC-0001", "G1", 1)
+                    self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), r"\bG1\b", f"rodada {number}")
+                    self.impede("SPEC-0001", "falha", *phase)
+                    self.assertIn(f"IMP-0{number}", self.why(self.assert_stops("no_work"), "SPEC-0001"))
+                    self.resolve("SPEC-0001", number)
+                    data = self.assert_works_on("SPEC-0001", msg=f"rodada {number}: a pessoa liberou nova tentativa")
+                    self.assertEqual(data["skipped"], [])
+
+    def test_solving_something_else_does_not_allow_new_attempts(self):
+        """SPEC-0127:UT-04 — impedimento de outro tipo, ou `falha` resolvido antes das três falhas, não libera a spec."""
+        def another_kind():
+            self.fail_gate("SPEC-0001", "G1", 3)
+            self.impede("SPEC-0001")
+            self.resolve("SPEC-0001")
+
+        def solved_before():
+            self.impede("SPEC-0001", "falha")
+            self.resolve("SPEC-0001")
+            self.fail_gate("SPEC-0001", "G1", 3)
+
+        for label, prepare in {"de outro tipo": another_kind, "resolvido antes": solved_before}.items():
+            with self.subTest(label):
+                self.p = self.project()
+                self.p.set("SPEC-0001", status="in-progress")
+                pass_until(self.p.path("SPEC-0001"), "G1")
+                prepare()
+                self.started()
+                self.assertRegex(self.why(self.assert_stops("no_work"), "SPEC-0001"), r"\bG1\b")
+
+    def test_a_spec_that_shares_files_with_work_in_progress_is_skipped(self):
+        """SPEC-0127:UT-04 — quem mexe nos arquivos de uma spec em andamento, do escopo ou de fora, espera por ela."""
+        def share(owner, status):
+            self.p = self.project()
+            self.p.set(owner, status=status)
+            self.p.set("SPEC-0002", touches=f"[src/{owner.lower()}/preco.py, src/frete/**]")
+
+        with self.subTest("em andamento, fora do escopo"):
+            share("SPEC-0001", "in-progress")
+            self.started(scope=("SPEC-0002", "SPEC-0003"))
+            self.assertIn("SPEC-0001", self.why(self.assert_works_on("SPEC-0003"), "SPEC-0002"))
+        with self.subTest("em andamento, no escopo"):
+            share("SPEC-0001", "in-progress")
+            self.started(scope=("SPEC-0001", "SPEC-0002"))
+            self.assertIn("SPEC-0001", self.why(self.assert_works_on("SPEC-0001"), "SPEC-0002"))
+        with self.subTest("em andamento e parada por impedimento"):
+            share("SPEC-0001", "in-progress")
+            self.impede("SPEC-0001")
+            self.started(scope=("SPEC-0001", "SPEC-0002"))
+            self.assertIn("SPEC-0001", self.why(self.assert_stops("no_work"), "SPEC-0002"))
+        for status in ("approved", "implemented"):
+            with self.subTest("não está em andamento", status=status):
+                share("SPEC-0001", status)
+                self.started(scope=("SPEC-0002",))
+                self.assertEqual(self.assert_works_on("SPEC-0002")["skipped"], [])
+
     def test_specs_that_wait_for_each_other_are_skipped(self):
         """SPEC-0127:UT-04 — com ciclo de dependências no escopo, responde `no_work` com os motivos, e não um erro."""
         self.p.set("SPEC-0001", depends_on="[SPEC-0002]")
@@ -598,8 +685,7 @@ class NextTest(MandateTest):
 
         def resolved():
             self.impede("SPEC-0001")
-            out = self.p.run("resolve", "SPEC-0001", "IMP-01", "--resolution", "a ana escolheu o real")
-            self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+            self.resolve("SPEC-0001")
 
         automatic = "h2_policy: auto-on-green\nh2_policy_approved_by: ana\nh2_policy_approved_at: 2026-01-02\n"
         for label, prepare in {"duas falhas": two_fails, "falhas em gates diferentes": fails_in_two_gates,
@@ -630,6 +716,30 @@ class NextTest(MandateTest):
         self.p.set("SPEC-0001", status="in-progress")
         self.started(scope=("SPEC-0002",))
         self.assert_works_on("SPEC-0002")
+
+    def test_a_child_that_came_later_is_never_work(self):
+        """SPEC-0127:UT-05 — filha criada ou ligada ao épico depois do `start` não amplia o mandato, mesmo aprovada."""
+        self.started(scope=("SPEC-0004",))
+        created = self.p.new("full", "Avaliações", "SPEC-0004")
+        ready(self.p, created)
+        self.p.set("SPEC-0003", parent="SPEC-0004", status="in-progress")
+        self.assert_works_on("SPEC-0005", msg="as filhas de antes seguem valendo")
+        for sid in ("SPEC-0005", "SPEC-0006"):
+            self.p.set(sid, status="implemented")
+        data = self.assert_stops("no_work")
+        self.assertLessEqual({item["spec"] for item in data["skipped"]}, {"SPEC-0004"}, f"`skipped` só fala do escopo: {data}")
+
+    def test_an_epic_with_every_child_closed_is_not_work(self):
+        """SPEC-0127:UT-05 — com as filhas entregues ou canceladas, o fechamento do épico não é trabalho do mandato."""
+        for epic, last in (("approved", "implemented"), ("approved", "deprecated"), ("in-progress", "implemented")):
+            with self.subTest(epic=epic, last=last):
+                self.p = self.project()
+                self.p.set("SPEC-0004", status=epic)
+                self.p.set("SPEC-0005", status="implemented")
+                self.p.set("SPEC-0006", status=last)
+                self.assertIn("CLOSE", self.status_step("SPEC-0004"), "preparo do teste: o `status` pede para fechar o épico")
+                self.started(scope=("SPEC-0004",))
+                self.assert_stops("no_work")
 
 
 # ---------------------------------------------------------------- UT-06: parar
@@ -695,10 +805,10 @@ class StopTest(MandateTest):
             "sem frontmatter": body.encode("utf-8") + b"\ntexto solto\n",
             "não é texto": b"\xff\xfe\x00\x9d",
             "conflito de merge": text.replace(until, conflict, 1).encode("utf-8"),
-            "sem prazo": lost("until"),
-            "sem escopo": lost("scope"),
-            "sem status": lost("status"),
-            "sem início": lost("granted_at"),
+            **{f"sem o campo {key}": lost(key) for key in ("id", "granted_by", "granted_at", "until", "scope", "rule", "allow",
+                                                           "doubt_sources", "status")},
+            "id diferente do nome do arquivo": put(id="MAND-0009"),
+            "sem quem autorizou": put(granted_by=""),
             "prazo vazio": put(until=""),
             "prazo sem fuso": put(until="2026-03-10T18:00:00"),
             "prazo que não é data": put(until="quando eu voltar"),
@@ -714,7 +824,7 @@ class StopTest(MandateTest):
 
     def test_a_damaged_mandate_stops_and_blocks_a_new_one(self):
         """SPEC-0127:UT-06 — ilegível ou editado para passar de 24 h: `next` para com `none` e o `start` recusa com 2."""
-        path = self.started()
+        path = self.started(None, "--allow", "merge", rule="o mais simples")
         for label, content in self.damaged(path).items():
             with self.subTest(label):
                 path.write_bytes(content)
@@ -894,7 +1004,7 @@ class CycleTest(MandateTest):
         self.assertIn("G1", self.assert_works_on("SPEC-0001")["step"], "o passo acompanha os arquivos")
         self.impede("SPEC-0001")
         self.assertIn("IMP-01", self.why(self.assert_works_on("SPEC-0002"), "SPEC-0001"))
-        self.p.run("resolve", "SPEC-0001", "IMP-01", "--resolution", "a ana escolheu o real")
+        self.resolve("SPEC-0001")
         self.assertEqual(self.assert_works_on("SPEC-0001")["skipped"], [])
         self.clock = UNTIL + SECOND
         self.assert_stops("expired")
