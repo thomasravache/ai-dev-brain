@@ -33,6 +33,7 @@ A, B, C = "SPEC-0001", "SPEC-0002", "SPEC-0003"
 TITLE = "## Registro de Achados"
 COLUMNS = ["ID", "Data", "Origem", "Severidade", "Classe", "Achado", "Destino", "Prova", "Revisar em"]
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+STAMP = "%Y-%m-%dT%H:%M:%SZ"  # "Data" do achado: data e hora em UTC, com segundos
 CELL_RE = re.compile(r"(?<!\\)\|")
 CLASS = "preco-negativo"
 RULE_FILE = "tests/regra.py"
@@ -114,6 +115,10 @@ def message_of(out) -> str:
 def has_count(line: str, count: int) -> bool:
     """O número aparece sozinho, fora de data, SHA e ID ("2 vezes", "2ª vez")."""
     return re.search(rf"(?<![\w-]){count}(?![\d-])", line) is not None
+
+
+def utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
 def lines_with(text: str, *needles):
@@ -216,6 +221,9 @@ class FindingsTest(unittest.TestCase):
         lines[i] = lines[i].replace(old, new)
         self.p.path(sid).write_text("\n".join(lines), encoding="utf-8")
 
+    def set_date(self, sid, ach, value):
+        self.edit_row(sid, ach, f"| {self.row(sid, ach)['Data']} |", f"| {value} |")
+
     def set_line(self, sid, pattern, new):
         text, n = re.subn(pattern, new, self.text(sid), count=1, flags=re.MULTILINE)
         self.assertEqual(n, 1, f"preparo do teste: {pattern} não encontrado")
@@ -258,6 +266,14 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(check.returncode, 0, f"{option} com marcador: `{args[0]}` aceitou e a spec ficou inválida — "
                                               f"escape o texto ou recuse\n{check.stdout}")
 
+    def assert_recorded_now(self, row, since):
+        """`Data` = agora em UTC, no formato do contrato; `since` é o `utc_now()` de antes do comando."""
+        try:
+            recorded = dt.datetime.strptime(row["Data"], STAMP)
+        except ValueError:
+            self.fail(f"Data '{row['Data']}' deveria ser data e hora em UTC, como 2026-12-23T14:05:31Z")
+        self.assertTrue(since <= recorded <= utc_now(), f"Data {row['Data']} deveria ser a hora do registro, em UTC")
+
     def assert_review_in(self, row, days, *since):
         """`Revisar em` = data do guard + `days`; `since` é o dia em que o teste começou, se virar a meia-noite."""
         due = {(day + dt.timedelta(days=days)).isoformat() for day in (*since, dt.date.today())}
@@ -272,12 +288,11 @@ class FindingTest(FindingsTest):
     def test_first_finding_creates_the_section_and_the_next_one_uses_it(self):
         """SPEC-0131:UT-01 — a seção nasce antes do Relatório de Entrega; o resto do arquivo não muda."""
         before = self.text(A)
-        days = {dt.date.today().isoformat()}
+        start = utc_now()
         out = self.finding(A, what="aceita a | b")
-        days.add(dt.date.today().isoformat())
         self.assertIn("ACH-01", out.stdout, "`finding` deveria dizer o ID criado")
         row = self.row(A)
-        self.assertIn(row["Data"], days, "a data do achado deveria ser a de hoje")
+        self.assert_recorded_now(row, start)
         self.assertEqual([row[c] for c in ("Origem", "Severidade", "Classe", "Achado", "Destino", "Prova")],
                          ["review", "major", CLASS, "aceita a \\| b", "", ""], "linha do achado fora do contrato")
         lines = self.text(A).split("\n")
@@ -359,7 +374,7 @@ class FindingTest(FindingsTest):
         """SPEC-0131:UT-03 — o achado anterior não muda, mesmo numa spec de número maior: vale a data."""
         self.configure("policy: warn")
         self.finding(B, severity="minor")
-        self.edit_row(B, "ACH-01", f"| {self.row(B)['Data']} |", "| 2026-01-01 |")
+        self.set_date(B, "ACH-01", "2026-01-01T09:00:00Z")
         self.finding(A, severity="minor")
         self.assertTrue(self.pending(A), "o achado novo repete a classe: deveria pedir destino")
         self.assertFalse(self.pending(B), "o achado anterior era minor e único: não passa a pedir destino")
@@ -367,11 +382,47 @@ class FindingTest(FindingsTest):
     def test_every_occurrence_after_the_limit_is_charged(self):
         """SPEC-0131:UT-03 — a cobrança vale da 2ª vez em diante, não só na 2ª."""
         self.configure("policy: warn")
-        for sid, date in ((A, "2026-01-01"), (B, "2026-02-01"), (C, "2026-03-01")):
+        for sid, date in ((A, "2026-01-01T09:00:00Z"), (B, "2026-02-01T09:00:00Z"), (C, "2026-03-01T09:00:00Z")):
             self.finding(sid, severity="minor")
-            self.edit_row(sid, "ACH-01", f"| {self.row(sid)['Data']} |", f"| {date} |")
+            self.set_date(sid, "ACH-01", date)
         self.assertEqual([bool(self.pending(sid)) for sid in (A, B, C)], [False, True, True],
                          "1ª, 2ª e 3ª vez da classe: a 1ª não muda, a 2ª e a 3ª pedem destino")
+
+    def test_date_has_the_time_in_utc(self):
+        """SPEC-0131:UT-17 — `finding` grava data e hora em UTC, mesmo com a máquina em outro fuso."""
+        start = utc_now()
+        out = self.p.run("finding", A, "--from", "review", "--severity", "minor", "--class", CLASS, "--what", "x",
+                         env=dict(self.env, TZ="XXX-9"))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assert_recorded_now(self.row(A), start)
+
+    def test_same_day_charges_the_second_finding(self):
+        """SPEC-0131:UT-17 — no mesmo dia vale a hora, não o número da spec; no mesmo segundo, spec e depois ID."""
+        self.configure("policy: warn")
+        self.finding(B, severity="minor")
+        self.finding(A, severity="minor")
+        for label, first, second, charged in (("B antes de A", "2026-12-01T08:00:00Z", "2026-12-01T17:30:00Z", A),
+                                              ("mesmo segundo", "2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z", B)):
+            with self.subTest(label):
+                self.set_date(B, "ACH-01", first)
+                self.set_date(A, "ACH-01", second)
+                for sid in (A, B):
+                    self.assertFalse(lines_with(self.cli("validate", sid).stdout, "ERROR", "ACH-01"),
+                                     f"{sid}: data e hora em UTC é o formato do contrato, não pode ser erro")
+                self.assertEqual([sid for sid in (A, B) if self.pending(sid)], [charged],
+                                 f"{label}: só o achado mais novo da classe deveria pedir destino")
+
+    def test_date_out_of_the_format_is_an_error(self):
+        """SPEC-0131:UT-17 — sem a hora não dá para saber a ordem: o `validate` acusa o achado."""
+        self.configure("policy: off")
+        self.finding(A, severity="minor")
+        for value in ("2026-12-23", "2026-12-23T14:05Z", "2026-12-23T14:05:31", "2026-12-23 14:05:31Z",
+                      "2026-12-23T14:05:31+00:00", "2026-13-23T14:05:31Z", ""):
+            with self.subTest(value):
+                self.set_date(A, "ACH-01", value)
+                out = self.cli("validate", A)
+                self.assertTrue(lines_with(out.stdout, "ERROR", A, "ACH-01"),
+                                f"Data '{value}': o validate deveria dar ERROR e citar o ACH-01\n{out.stdout}")
 
 
 class GuardTest(FindingsTest):
@@ -439,17 +490,71 @@ class GuardTest(FindingsTest):
         self.assertEqual(len(set(messages.values())), len(cases), f"cada recusa deveria dizer o seu motivo: {messages}")
         self.assert_no_worktree_left()
 
+    def exit_only_on_error(self, code) -> str:
+        """Comando que sai com `code` enquanto o erro existe e com 0 depois da correção."""
+        return self.script(f"sai{code}.py", "bad = 'ERRO' in Path('src/a/preco.py').read_text(encoding='utf-8')\n"
+                                            f"sys.exit({code} if bad else 0)\n")
+
+    def assert_lint_refused(self, label, command, *names):
+        """`guard --run` com `command` no lint, da regra (vermelho) ao HEAD: recusa e não escreve."""
+        self.configure("policy: warn", lint=command)
+        self.save_records()
+        with self.subTest(label), self.nothing_written(label):
+            out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE["rule"])
+            self.assert_refused(out, label, *names)
+
     def test_run_refuses_a_command_that_did_not_run(self):
         """SPEC-0131:UT-05 — tempo esgotado (124), sem permissão (126) e não encontrado (127) não provam a regra."""
         self.finding(A)
         for code in (124, 126, 127):
-            command = self.script(f"sai{code}.py", "bad = 'ERRO' in Path('src/a/preco.py').read_text(encoding='utf-8')\n"
-                                                   f"sys.exit({code} if bad else 0)\n")
+            self.assert_lint_refused(f"exit {code} no --red", self.exit_only_on_error(code), str(code))
+
+    def test_run_refuses_a_command_killed_by_a_signal(self):
+        """SPEC-0131:UT-20 — exit 128 ou maior no --red é comando morto (memória, falha do programa), não a regra."""
+        self.finding(A)
+        for code in (128, 130, 137, 139):
+            self.assert_lint_refused(f"exit {code} no --red", self.exit_only_on_error(code), str(code), "sinal")
+        if os.name != "nt":  # morte de verdade: conforme o shell, chega como 137 ou como -9
+            killed = self.script("morre.py", "import os\nif 'ERRO' in Path('src/a/preco.py').read_text(encoding='utf-8'):\n"
+                                             "    os.kill(os.getpid(), 9)\n")
+            self.assert_lint_refused("SIGKILL no --red", killed, "137", "-9", "sinal")
+        self.assert_no_worktree_left()
+
+    def test_run_refuses_a_command_that_only_passes_in_this_folder(self):
+        """SPEC-0131:UT-18 — o HEAD também roda num checkout limpo: arquivo fora do git não entra na prova."""
+        self.finding(A)
+        commit(self.root, f"chore: ignora o arquivo local\n\nRefs: {A}", {".gitignore": "ignorado.txt\n"})
+        for name in ("ignorado.txt", "sem-versao.txt"):
+            command = self.script(f"pede-{name}.py", "bad = 'ERRO' in Path('src/a/preco.py').read_text(encoding='utf-8')\n"
+                                  f"missing = not Path({name!r}).exists()\n"
+                                  f"print('preço negativo' if bad else 'falta {name}' if missing else 'ok')\n"
+                                  "sys.exit(int(bad or missing))\n")
             self.configure("policy: warn", lint=command)
             self.save_records()
-            with self.subTest(code), self.nothing_written(f"exit {code}"):
+            local = self.root / name
+            local.write_text("só nesta máquina\n", encoding="utf-8")
+            here = subprocess.run(command, shell=True, cwd=self.root, check=False, capture_output=True, text=True)
+            self.assertEqual(here.returncode, 0, "preparo do teste: nesta pasta o comando passa")
+            with self.subTest(name), self.nothing_written(name):
                 out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", _BASE["rule"])
-                self.assert_refused(out, f"exit {code} no --red", str(code))
+                message = self.assert_refused(out, f"HEAD que só passa com {name}", "HEAD", sha(self.root))
+                self.assertIn(f"falta {name}", message, "a recusa deveria mostrar a saída do comando no checkout limpo")
+                self.assertIn("--proof", message, "a recusa deveria sugerir --proof")
+            self.assertTrue(local.exists(), f"a prova não pode apagar {name} da pasta da pessoa")
+            local.unlink()
+        self.assert_no_worktree_left()
+
+    def test_run_refuses_a_red_commit_from_another_line(self):
+        """SPEC-0131:UT-19 — mesma regra e falha de verdade, mas numa branch que o HEAD não contém."""
+        self.found()
+        git(self.root, "checkout", "-q", "-b", "lado", _BASE["bad"])
+        commit(self.root, f"test(a): a mesma regra em outra branch\n\nRefs: {A}", {RULE_FILE: RULE})
+        side = sha(self.root)
+        git(self.root, "checkout", "-q", "work")
+        with self.nothing_written("--red de outra linha"):
+            out = self.cli("guard", A, "ACH-01", *self.WITH, *self.LINT, "--red", side)
+            self.assert_refused(out, "--red que não é ancestral do HEAD", "ancestral")
+        self.assert_no_worktree_left()
 
     def test_run_refuses_head_as_the_red_commit(self):
         """SPEC-0131:UT-05 — um comando instável falha e depois passa no mesmo commit: isso não prova nada."""
