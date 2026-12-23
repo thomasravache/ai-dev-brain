@@ -183,7 +183,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | `upload` | — | ao menos um, à escolha |
 
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-11 e IT-01 em `skills/gluon-spec/tests/test_abuse_cases.py`, com a tag `SPEC-0132:<ID>`, falhando pelo motivo certo
+- [x] Red: UT-01 a UT-11 e IT-01 em `skills/gluon-spec/tests/test_abuse_cases.py`, com a tag `SPEC-0132:<ID>`, falhando pelo motivo certo
 - [ ] Green: `security` no frontmatter e no `sdd-config`, tabela nos modelos, `validate` e `references/security.md`
 - [ ] Green: `SKILL.md`, `gates.md`, modelo do `sdd-config`, CHANGELOG e `sdd-config.yml` deste repositório
 
@@ -198,7 +198,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — c201c50 | 2026-12-23 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=108, skipped=1)) — 9cc5c38 | 2026-12-23 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
