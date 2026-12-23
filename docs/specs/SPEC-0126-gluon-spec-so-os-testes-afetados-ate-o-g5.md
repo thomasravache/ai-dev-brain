@@ -178,7 +178,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; `python3 -m unittest discover -s skills/gluon-spec/tests && python3 -m unittest discover -s skills/photon-brain/tests && python3 -m unittest discover -s skills/boson-atlas/tests && python3 -m unittest discover -s skills/neutrino-vault/tests && python3 -m unittest discover -s tests/plugin && python3 -m unittest discover -s mcp/tests` exit 1 (red: FAILED (failures=15, skipped=1)) — 74c56f7 | 2026-12-23 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 631b5fd | 2026-12-23 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 1b7b967 | 2026-12-23 |
-| G4 Review | PENDING | | |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em 631b5fd, sem blocker, major ou minor em aberto; major anterior resolvido em 51f8f66 e lentidão em 631b5fd — 73629cb | 2026-12-23 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
