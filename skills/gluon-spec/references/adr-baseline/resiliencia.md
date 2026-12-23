@@ -36,6 +36,10 @@ Backup que nunca foi restaurado não é backup, e falhas de dependências extern
 - RPO (perda máxima de dados) e RTO (tempo máximo de recuperação) definidos: {{valores}}.
 - Chamadas externas com timeout e retry com backoff; nunca espera indefinida.
 - Operações repetíveis são idempotentes.
+- A aplicação limita as chamadas por pessoa ou por origem nas operações caras, confere o limite antes de gastar e recusa com clareza (ex.: 429): {{limites}}.
+- A aplicação limita o tamanho do que recebe e do que devolve: requisição, arquivo (também depois de expandido), página e período de consulta.
+- O que custa por uso (IA, SMS, e-mail) tem limite de custo por período, com alerta antes de chegar nele: {{valores}}.
+- Ataque volumétrico (DDoS) é da infraestrutura, não da aplicação: {{CDN, firewall ou provedor responsável}}. Nenhum teste da aplicação prova essa proteção.
 - Falha de dependência não crítica degrada a funcionalidade em vez de derrubar o sistema.
 
 ### Consequências
@@ -43,10 +47,10 @@ Backup que nunca foi restaurado não é backup, e falhas de dependências extern
 - **Ruim**, porque {{o que custa ou limita}}
 
 ### Confirmação (G3)
-Teste de restauração registrado; testes de integração para timeout e idempotência.
+Teste de restauração registrado; testes de integração para timeout, idempotência e limites (acima do limite recusa sem gastar; dentro dele funciona).
 
 ## Prós e Contras das Opções
 {{| Critério (peso) | Opção A | Opção B |}}
 
 ## Mais Informações
-Referências neutras: Google SRE; AWS/Azure/GCP Well-Architected (pilar de confiabilidade). {{Fontes oficiais das ferramentas escolhidas, com versão e data da verificação | "não verificado" + motivo}}
+Referências neutras: Google SRE; AWS/Azure/GCP Well-Architected (pilar de confiabilidade); OWASP Denial of Service Cheat Sheet. {{Fontes oficiais das ferramentas escolhidas, com versão e data da verificação | "não verificado" + motivo}}
