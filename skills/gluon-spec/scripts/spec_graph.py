@@ -92,6 +92,7 @@ PROPERTIES_SECTION = "Propriedades"
 NO_PROPERTY_EXAMPLE = "por que nenhuma regra vale para toda entrada"
 PROPERTY_COLUMNS = ("ID", "Para toda entrada…", "Origem", "Entradas e bordas", "Testes")
 PROPERTY_DEFAULTS = {"policy": "warn", "triggers": ["dinheiro"]}
+DOUBT_SOURCES = ("adr", "padrao", "pesquisa")  # onde o agente procura antes de decidir; também a ordem padrão
 PROPERTY_ID_RE = re.compile(r"\bINV-\d+(?!-?\d)")  # INV-2024-001 é número de fatura
 NO_PROPERTY_RE = re.compile(r"^[ \t>*-]*Nenhuma[ \t*]*[:—–-](.*)", re.MULTILINE)
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
@@ -139,6 +140,7 @@ H1_QUESTION = ("Os contratos e os cenários de teste estão adequados e seguem o
                "Digite 'Aprovado' para prosseguir ou solicite ajustes.")
 H2_QUESTION = ("Onda N integrada: build, testes (unitários, integração, contrato, E2E), arquitetura e CI passando (G5). "
                "Deseja revisar antes de prosseguir? Digite 'Aprovado' para seguir ou solicite ajustes.")
+H2_STEP = f"H2: pergunte exatamente: \"{H2_QUESTION}\""
 GATE_STATUSES = ("N/A", "FAIL", "PENDING", "PASS")
 LEGACY_DIRS = ("proposed", "approved", "implemented", "deprecated")
 RED_TYPES = {"test"}
@@ -150,6 +152,7 @@ DEFAULT_TEST_PATHS = [
     "**/*Tests.*", "**/*Test.*", "**/test_*.py", "**/*_test.*",
 ]
 DEFAULT_SCOPE_EXEMPT = ["docs/specs/**", "docs/adr/**"]
+MANDATES_SCOPE = "docs/mandates/**"  # sempre isento: o scope_exempt do projeto troca o padrão acima
 DEFAULT_ROOT_DOCS = ["README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"]
 DEFAULT_MANIFESTS = [
     "**/package.json", "**/*.csproj", "**/*.fsproj", "**/Directory.Packages.props", "**/packages.config",
@@ -198,6 +201,11 @@ def slugify(text: str, limit: int = 60) -> str:
 
 def today() -> str:
     return dt.date.today().isoformat()
+
+
+def now() -> dt.datetime:
+    """O relógio do mandato, em UTC; só os testes o trocam."""
+    return dt.datetime.now(dt.timezone.utc)
 
 
 def valid_date(value: str) -> bool:
@@ -591,6 +599,7 @@ class Project:
         base = self.spec_root if mode else root / "docs"
         self.specs_dir = base / "specs"
         self.adr_dir = base / "adr"
+        self.mandates_dir = base / "mandates"
         self.config_path = (self.spec_root if mode else self.specs_dir) / "sdd-config.yml"
         self.config = self._load_config()
         self.specs = {}
@@ -643,7 +652,7 @@ class Project:
         docs = self.cfg_list("root_docs", DEFAULT_ROOT_DOCS) + [self.cfg("changelog", "CHANGELOG.md")]
         if not self.private:
             docs += [v.strip() for v in self.cfg_map("living_docs").values() if isinstance(v, str)]
-        return self.cfg_list("scope_exempt", DEFAULT_SCOPE_EXEMPT) + [d for d in docs if d]
+        return self.cfg_list("scope_exempt", DEFAULT_SCOPE_EXEMPT) + [MANDATES_SCOPE] + [d for d in docs if d]
 
     def max_parallel(self) -> int:
         try:
@@ -1773,6 +1782,12 @@ def validate_change_flow(project: Project, add):
                              "— prefira merge commit (ADR de fluxo de mudança) ou registre o commit final no G5")
 
 
+def h2_automatic(project: Project) -> bool:
+    """A política auto-on-green está ligada e tem a aprovação de uma pessoa registrada."""
+    return (project.cfg("h2_policy") == "auto-on-green" and bool(project.cfg("h2_policy_approved_by"))
+            and valid_date(project.cfg("h2_policy_approved_at")))
+
+
 def validate_config(project: Project, add):
     t = project.tracker()
     if t["provider"] != "none":
@@ -1793,23 +1808,22 @@ def validate_config(project: Project, add):
             if doc.status in APPROVED_PLUS and not doc.legacy and not doc.scalar("approved_via"):
                 add("WARN", sid, "h1_policy pr-approval: registre approved_via (ex: \"PR #12\") com o revisor em approved_by")
     policy = project.cfg("h2_policy", "per-wave")
-    policy_approved = bool(project.cfg("h2_policy_approved_by") and valid_date(project.cfg("h2_policy_approved_at")))
+    automatic = h2_automatic(project)
     if policy not in ("per-wave", "auto-on-green"):
         add("ERROR", "sdd-config", f"h2_policy '{policy}' inválida (per-wave | auto-on-green)")
-    elif policy == "auto-on-green" and not policy_approved:
+    elif policy == "auto-on-green" and not automatic:
         add("ERROR", "sdd-config", "h2_policy auto-on-green exige h2_policy_approved_by e h2_policy_approved_at (decisão humana registrada)")
     h2_texts = defaultdict(list)
     for sid, doc in sorted(project.specs.items()):
         evidence = ((gate_table(doc) or {}).get("H2") or {}).get("evidence", "")
         if evidence and not evidence.startswith("política auto-on-green") and not doc.legacy:
             h2_texts[re.sub(r"\s+", " ", evidence.lower())].append(sid)
-    policy_declared = policy == "auto-on-green" and policy_approved
     for evidence, sids in h2_texts.items():
-        if len(sids) >= 3 and not policy_declared:
+        if len(sids) >= 3 and not automatic:
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
     for problem in (suite_config_problems(project) + guardrail_settings(project)[1] + security_settings(project)[1]
-                    + property_settings(project)[1] + release_settings(project)[1]):
+                    + property_settings(project)[1] + release_settings(project)[1] + autonomy_settings(project)[1]):
         add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
@@ -2192,6 +2206,35 @@ def property_settings(project: Project):
     return settings, problems
 
 
+def doubt_sources_problem(sources) -> str:
+    """Por que a ordem de consulta das dúvidas não vale; "" = vale."""
+    if not isinstance(sources, list) or not sources:
+        return f"precisa ser uma lista numa ordem de consulta (ex: [{', '.join(DOUBT_SOURCES)}])"
+    unknown = [str(s) for s in sources if s not in DOUBT_SOURCES]
+    if unknown:
+        return f"fonte desconhecida: {', '.join(unknown)} (use {', '.join(DOUBT_SOURCES)})"
+    if len(set(sources)) < len(sources):
+        return "fonte repetida"
+    return "" if sources[0] == "adr" else "adr é sempre a primeira fonte e não pode sair"
+
+
+def autonomy_settings(project: Project):
+    """(ordem de consulta das dúvidas, problemas) de `autonomy`. Sem a chave, a ordem padrão."""
+    path = project.config_path
+    problems = block_problems(path.read_text(encoding="utf-8"), "autonomy") if path.exists() else []
+    config = project.config.get("autonomy", "")
+    if config in ("", "{}"):
+        return list(DOUBT_SOURCES), problems
+    if not isinstance(config, dict):
+        return list(DOUBT_SOURCES), [*problems, "autonomy precisa ser um mapa com doubt_sources"]
+    problems += [f"autonomy.{key}: chave desconhecida (use doubt_sources)" for key in config if key != "doubt_sources"]
+    sources = config.get("doubt_sources", "")
+    problem = doubt_sources_problem(sources) if sources != "" else ""
+    if problem:
+        problems.append(f"autonomy.doubt_sources: {problem}")
+    return list(DOUBT_SOURCES) if sources == "" or problem else sources, problems
+
+
 def release_config(text: str):
     """(valores de RELEASE_DEFAULTS, problemas) de um sdd-config. Valor inválido fica com o padrão e vira problema."""
     config, settings = parse_yaml_subset(text), dict(RELEASE_DEFAULTS)
@@ -2521,15 +2564,19 @@ def impediment_label(item) -> str:
     return f"{item['ID']} ({kind} → {item['Responsável'] or '?'}, {age_days(item['Aberto em'])})"
 
 
+def question_lines(doc: Doc) -> list:
+    return COMMENT_RE.sub("", doc.section("Questões em Aberto") or "").split("\n")
+
+
+def open_questions(doc: Doc) -> list:
+    return [line for line in question_lines(doc) if re.match(r"^\s*[-*] \[ \]", line)]
+
+
 def validate_questions(doc: Doc, add):
-    content = doc.section("Questões em Aberto")
-    if content is None:
-        return
-    lines = COMMENT_RE.sub("", content).split("\n")
-    pending = [l for l in lines if re.match(r"^\s*[-*] \[ \]", l)]
+    pending = open_questions(doc)
     if pending:
         add("ERROR", doc.id, f"{len(pending)} questão(ões) em aberto sem resposta — responda e registre antes do H1")
-    for line in lines:
+    for line in question_lines(doc):
         if re.match(r"^\s*[-*] \[[xX]\]", line) and not re.search(r"\s[—–-]\s", line.split("]", 1)[1]):
             add("WARN", doc.id, f"questão marcada sem resposta registrada ('pergunta — resposta'): '{line.strip()[6:60]}'")
 
@@ -3180,6 +3227,9 @@ def cmd_index(project: Project, stdout: bool):
     dest.write_text(text, encoding="utf-8")
     print(f"escrito: {project.rel(dest)}")
     return 0
+
+
+GIT_PATHS = {"encoding": "utf-8", "errors": "surrogateescape"}  # caminho fora do UTF-8 volta igual para o sistema
 
 
 def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
@@ -3891,11 +3941,13 @@ def rewrite_doc(doc: Doc, text: str):
     doc.__init__(doc.path, text)
 
 
-# Histórico de reprovações (SPEC-0078): subseção abaixo da tabela do Registro de Gates, escrita só pelo `gate`.
+# Histórico de reprovações (SPEC-0078): subseção abaixo da tabela do Registro de Gates, escrita só pelo `gate` e
+# pelo `resolve` de um impedimento `falha` (a linha RETOMADA, SPEC-0127).
 HISTORY_TITLE = "### Histórico de reprovações"
 HISTORY_LINE_RE = re.compile(r"^- (\S+) (\S+) (\S+) — (.+)$")
 HISTORY_SHA_RE = re.compile(r"^([0-9a-f]{7,40}|\?)(?: \(árvore suja\))?$")
 HISTORY_PASS_RE = re.compile(r"^depois de (\d+) reprovação\(ões\)$")
+HISTORY_RESUME_RE = re.compile(r"^IMP-\d{2,} resolvido$")
 FAIL_STREAK_LIMIT = 3
 
 
@@ -3923,6 +3975,8 @@ def parse_history_line(line: str):
     if status == "PASS":
         after = HISTORY_PASS_RE.match(rest.strip())
         return {"gate": gate, "status": "PASS", "date": date, "after": int(after.group(1))} if after else None
+    if status == "RETOMADA":
+        return {"gate": gate, "status": status, "date": date} if HISTORY_RESUME_RE.match(rest.strip()) else None
     if status != "FAIL" or " — " not in rest:
         return None
     evidence, tail = rest.rsplit(" — ", 1)
@@ -3946,12 +4000,32 @@ def consecutive_fails(doc: Doc, gate: str) -> int:
     return streak_in(gate_history(doc), gate)
 
 
-def streak_in(history, gate: str) -> int:
+def streak_in(history, gate: str, resets=("PASS",)) -> int:
     count = 0
     for h in history:
         if h["gate"] == gate:
-            count = count + 1 if h["status"] == "FAIL" else 0
+            count = count + 1 if h["status"] == "FAIL" else 0 if h["status"] in resets else count
     return count
+
+
+def attempts_since_resume(history, gate: str) -> int:
+    """Como streak_in, mas recomeça também na RETOMADA. Só o mandato conta assim: os avisos de `gate` e `status` não mudam."""
+    return streak_in(history, gate, ("PASS", "RETOMADA"))
+
+
+def put_resume_lines(doc: Doc, item) -> list:
+    """`falha` resolvido: grava a RETOMADA nos gates que pararam a spec (entre eles, os citados em --phase) e os devolve.
+    A linha guarda a ordem: falhar, resolver e falhar de novo cabem no mesmo dia."""
+    history = gate_history(doc)
+    counts = {gate: attempts_since_resume(history, gate) for gate in GATE_ROWS}
+    gates = [g for g, n in counts.items() if n >= FAIL_STREAK_LIMIT] or [g for g, n in counts.items() if n]
+    gates = [g for g in gates if re.search(rf"\b{g}\b", item["Fase/Gate"])] or gates
+    lines = doc.text.split("\n")
+    for gate in gates:
+        put_history_line(lines, f"- {gate} RETOMADA {today()} — {item['ID']} resolvido")
+    if gates:
+        rewrite_doc(doc, "\n".join(lines))
+    return gates
 
 
 def put_history_line(lines, line: str):
@@ -4302,6 +4376,9 @@ def cmd_resolve(project: Project, spec_id: str, iid: str, resolution: str):
             die("impedimento de trabalho se resolve com uma spec existente: cite o SPEC-NNNN criado (use `new` antes)")
     update_record_row(doc, "Registro de Impedimentos", iid, {"Resolução": resolution, "Fechado em": today()})
     print(f"{spec_id}/{iid} resolvido em {today()}: {resolution}")
+    resumed = put_resume_lines(doc, item) if kind == "falha" else []
+    if resumed:
+        print(f"No mandato, a contagem de reprovações recomeça em: {', '.join(resumed)}")
     return 0
 
 
@@ -4417,8 +4494,13 @@ def rule_blob(root: Path, commit: str, rule: str) -> str:
 
 def common_git_dir(folder: Path):
     """Pasta do git que as worktrees de um repositório compartilham; None fora de um repositório."""
-    code, out, _ = run_git(folder, "rev-parse", "--git-common-dir")
-    return (folder / out.strip()).resolve() if code == 0 else None
+    return git_path(folder, "--git-common-dir")
+
+
+def git_path(folder: Path, option: str):
+    """Um caminho do `git rev-parse`, inteiro mesmo com quebra de linha no nome; None se o git falhar."""
+    code, out, _ = run_git(folder, "rev-parse", option, **GIT_PATHS)
+    return Path(os.path.realpath(folder / out.removesuffix("\n"))) if code == 0 else None
 
 
 def relative_rule(rule: str, folders) -> str:
@@ -4516,6 +4598,12 @@ def gate_ok(gates: dict, gate: str) -> bool:
     return gates.get(gate, {}).get("status") in ("PASS", "N/A")
 
 
+def pending_gate(doc: Doc):
+    """O primeiro gate depois do G0 que ainda não está PASS nem N/A; None se todos passaram."""
+    gates = gate_table(doc) or {}
+    return next((g for g in ("G1", "G2", "G3", "G4", "G5", "H2", "G6", "G7") if not gate_ok(gates, g)), None)
+
+
 def has_checklist(doc: Doc) -> bool:
     return bool(CHECKBOX_RE.search(COMMENT_RE.sub("", doc.section("Checklist") or "")))
 
@@ -4573,18 +4661,17 @@ def spec_state(project: Project, doc: Doc):
         step = (f"EXECUTE: `set {doc.id} status=in-progress` e despache o Test-writer (references/multi-agent.md)"
                 if state == "ready" else f"aguardando: {label}")
     else:
-        gates = gate_table(doc) or {}
         steps = {
             "G1": f"G1: Test-writer escreve os testes do plano; depois `verify {doc.id}` + resumo das falhas → registre G1",
             "G2": "G2: Implementer faz os testes passarem seguindo o padrão de referência → registre G2 (build + testes: suíte completa ou suítes afetadas)",
             "G3": "G3: rode arch_test → registre G3",
             "G4": f"G4: Reviewer independente (`verify {doc.id}` + veredito) → registre G4",
             "G5": "G5: aguarde a onda; Integrator faz merge, roda todas as suítes e o CI (`pr-check`) → registre G5",
-            "H2": f"H2: pergunte exatamente: \"{H2_QUESTION}\"",
+            "H2": H2_STEP,
             "G6": "G6: Release publica em staging pelo pipeline (smoke + E2E); produção só após confirmação explícita do usuário",
             "G7": "CLOSE (G7): Relatório de Entrega com Verificação por teste, docs raiz, CHANGELOG, `set status=implemented`",
         }
-        pending = next((g for g in ("G1", "G2", "G3", "G4", "G5", "H2", "G6", "G7") if not gate_ok(gates, g)), None)
+        pending = pending_gate(doc)
         step = steps[pending] if pending else f"todos os gates ok — `set {doc.id} status=implemented` e `validate`"
     t = project.tracker()
     if t["provider"] != "none" and doc.status != "deprecated" and not project.external_ref(doc):
@@ -4656,6 +4743,9 @@ def status_body(project: Project, ids, today=None):
             print(progress_panel(doc, done))
             print(f"\nPróximo passo: {step}\n")
         return 0
+    reminder = mandate_reminder(project)
+    if reminder:
+        print(reminder)
     for path, why in stale_worktrees(project):
         print(f"⚠ worktree esquecida {path}: {why}")
     for path, why in misplaced_worktrees(project):
@@ -4678,6 +4768,469 @@ def status_body(project: Project, ids, today=None):
         print(f"{doc.id}  {doc.status:<11} {phase:<20} {doc.title}")
         print(f"             → {step.splitlines()[0]}")
     return 0
+
+
+# ---------------------------------------------------------------- mandato: trabalho sem a pessoa por perto (SPEC-0127)
+
+MANDATE_ID_RE = re.compile(r"MAND-(\d{4,})")
+MANDATE_LIMIT = dt.timedelta(hours=24)
+MANDATE_ALLOW = ("merge",)
+MANDATE_NEVER = "H1, produção, gastos, apagar dados e credenciais"
+MANDATE_FIELDS = ("id", "granted_by", "granted_at", "until", "scope", "objective", "rule", "allow", "doubt_sources", "status")
+MANDATE_END_FIELDS = ("stopped_by", "stopped_at")
+MANDATE_BODY = f"""
+Autorização para o agente trabalhar sem a pessoa por perto, gravada por `mandate start`. Não edite: um campo fora do formato
+torna o mandato ilegível, e o trabalho para. Nunca libera: {MANDATE_NEVER}.
+Para encerrar antes do prazo: `mandate stop --by <nome>`.
+"""
+NO_MANDATE = "nenhum mandato: só uma pessoa autoriza, com `mandate start`"
+MANDATE_STOP_EXIT = 3
+CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})", re.MULTILINE)
+# Uma worktree na saída sem -z. Fora deste formato, o caminho tem quebra de linha e não dá para saber onde ele termina.
+WORKTREE_BLOCK_RE = re.compile(r"worktree .+\n(?:bare|HEAD [0-9a-f]+(?:\n(?:branch .+|detached))?)"
+                               r"(?:\nlocked(?: .*)?)?(?:\nprunable(?: .*)?)?\n?")
+APPROVAL_FIELD_RE = re.compile(r"^\s*[\"']?(status|approved_by|approved_at)[\"']?\s*:")
+
+
+def printable(text: str) -> str:
+    """Quebra de linha, cor de terminal e caractere invisível viram escapes, como no JSON."""
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in text)
+
+
+def quoted(text: str) -> str:
+    """Texto da pessoa entre aspas e numa linha só, no arquivo e na tela: não vira outro campo nem imita outra linha."""
+    return printable(json.dumps(text, ensure_ascii=False))
+
+
+def parse_instant(value):
+    """Data e hora com fuso, em UTC; None se faltar o fuso ou se não for uma data."""
+    try:
+        instant = dt.datetime.fromisoformat(re.sub(r"[zZ]$", "+00:00", value.strip()))
+        return instant.astimezone(dt.timezone.utc) if instant.tzinfo else None
+    except (AttributeError, ValueError, OverflowError):  # não é texto, não é data, sai do calendário ao mudar de fuso
+        return None
+
+
+def instant_text(instant: dt.datetime) -> str:
+    """No fuso da máquina, que é o de quem lê."""
+    return instant.astimezone().isoformat(sep=" ", timespec="seconds")
+
+
+def read_mandate(path: Path, clock: dt.datetime) -> dict:
+    """Os campos do mandato, com as datas já convertidas. ValueError diz por que o arquivo não vale: na dúvida, não vale."""
+    text = path.read_text(encoding="utf-8")
+    front, _ = split_frontmatter(text)
+    if front is None:
+        raise ValueError("sem frontmatter completo")
+    if CONFLICT_RE.search(text):
+        raise ValueError("conflito de merge")
+    lines = [line for line in front.splitlines() if line.strip()]
+    keys = [YAML_KEY_RE.match(line) for line in lines]
+    unread = next((line for line, key in zip(lines, keys) if not key or unread_block_lines([line], 0)), None)
+    if unread is not None:
+        raise ValueError(f"linha não reconhecida: {quoted(unread[:60])}")
+    names = [key.group(1) for key in keys]
+    fields = parse_yaml_subset(front)
+    known = MANDATE_FIELDS + (MANDATE_END_FIELDS if fields.get("status") == "stopped" else ())
+    wrong = [n for n in MANDATE_FIELDS if n not in names] + [n for n in names if n not in known or names.count(n) > 1]
+    if wrong:
+        raise ValueError(f"campo faltando, repetido ou desconhecido: {', '.join(dict.fromkeys(wrong))}")
+    fields.update(granted_at=parse_instant(fields["granted_at"]), until=parse_instant(fields["until"]))
+    problem = mandate_problem(path, fields, clock)
+    if problem:
+        raise ValueError(problem)
+    return {**fields, "path": path}
+
+
+def mandate_problem(path: Path, fields: dict, clock: dt.datetime) -> str:
+    """O primeiro valor que não vale num mandato com todos os campos; "" = todos valem."""
+    if fields["id"] != path.stem or not MANDATE_ID_RE.fullmatch(path.stem):
+        return "id diferente do nome do arquivo"
+    if any(not isinstance(fields[name], str) or not fields[name].strip() for name in ("granted_by", "objective")):
+        return "granted_by ou objective vazio"
+    if not isinstance(fields["rule"], str):
+        return "rule precisa ser um texto"
+    if fields["granted_at"] is None or fields["until"] is None:
+        return "granted_at ou until não é data e hora com fuso"
+    if fields["granted_at"] > clock:
+        return "granted_at no futuro"
+    if not dt.timedelta(0) < fields["until"] - fields["granted_at"] <= MANDATE_LIMIT:
+        return "o prazo passa de 24 h ou vem antes do início"
+    scope = fields["scope"]
+    if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and SPEC_ID_RE.match(s) for s in scope):
+        return "scope precisa ser uma lista de SPEC-NNNN"
+    if not isinstance(fields["allow"], list) or any(item not in MANDATE_ALLOW for item in fields["allow"]):
+        return f"allow só aceita {', '.join(MANDATE_ALLOW)}"
+    if doubt_sources_problem(fields["doubt_sources"]):
+        return f"doubt_sources: {doubt_sources_problem(fields['doubt_sources'])}"
+    return "" if fields["status"] in ("active", "stopped") else f"status '{fields['status']}' desconhecido"
+
+
+def mandate_number(name: str) -> int:
+    match = MANDATE_ID_RE.match(name)
+    return int(match.group(1)) if match else 0
+
+
+def mandate_files(folder: Path) -> list:
+    """Os arquivos da pasta de mandatos, do mais antigo para o mais novo. OSError se ela existe e não pode ser lida."""
+    try:
+        names = os.listdir(folder)  # o glob esconderia a falta de permissão
+    except FileNotFoundError:
+        return []
+    names = [name for name in names if name.endswith(".md") and name not in ("INDEX.md", "README.md")]
+    return [folder / name for name in sorted(names, key=lambda name: (mandate_number(name), name))]
+
+
+def load_mandates(folder: Path, clock: dt.datetime) -> dict:
+    """mandates: os lidos; active: os ativos entre eles; problems: com qualquer um, nenhum mandato da pasta vale;
+    unread: os problemas de acesso, em que não dá para saber se há mandato ativo."""
+    found = {"mandates": [], "problems": [], "unread": []}
+    try:
+        paths = mandate_files(folder)
+    except OSError as error:
+        paths = []
+        found["unread"].append(printable(f"pasta de mandatos ilegível, {folder}: {error.strerror}"))
+    for path in paths:
+        try:
+            found["mandates"].append(read_mandate(path, clock))
+        except OSError as error:
+            found["unread"].append(printable(f"mandato ilegível, {path}: {error.strerror}"))
+        except ValueError as error:
+            found["problems"].append(printable(f"mandato ilegível, {path}: {error}"))
+    active = found["active"] = [m for m in found["mandates"] if m["status"] == "active" and clock < m["until"]]
+    if len(active) > 1:
+        found["problems"].append(f"mais de um mandato ativo: {', '.join(m['id'] for m in active)}")
+    found["problems"] += found["unread"]
+    return found
+
+
+def listed_worktrees(root: Path):
+    """([linhas do git sobre cada worktree], problemas), a principal primeiro. O caminho vem inteiro, sem aparar."""
+    code, out, _ = run_git(root, "worktree", "list", "--porcelain", "-z", **GIT_PATHS)
+    if code == 0:
+        return [block.split("\0") for block in out.split("\0\0") if block], []
+    code, out, error = run_git(root, "worktree", "list", "--porcelain", **GIT_PATHS)  # git anterior ao 2.36, sem o -z
+    if code != 0:
+        return [], [f"outras worktrees não conferidas, `git worktree list` falhou: {error.strip()}"]
+    blocks = [block for block in out.split("\n\n") if block]
+    unsafe = [block for block in blocks if not WORKTREE_BLOCK_RE.fullmatch(block)]
+    return ([block.split("\n") for block in blocks if block not in unsafe],
+            [f"worktree não conferida, caminho com quebra de linha: {block}" for block in unsafe])
+
+
+def is_worktree(path: Path, repository: Path) -> bool:
+    """A pasta existe, e o git a reconhece como a raiz de uma worktree deste repositório?"""
+    try:
+        return git_path(path, "--git-common-dir") == repository and git_path(path, "--show-toplevel") == Path(os.path.realpath(path))
+    except OSError:
+        return False
+
+
+def is_missing(path: Path) -> bool:
+    try:
+        path.lstat()
+        return False
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
+def main_worktree(root: Path, listed: Path, repository: Path) -> Path:
+    """O checkout principal. Com a pasta do git separada, o git lista essa pasta no lugar dele."""
+    if is_worktree(listed, repository):
+        return listed
+    try:
+        return main_checkout(git_path(root, "--show-toplevel") or root)
+    except (OSError, RuntimeError, ValueError):  # RuntimeError: laço de links no resolve(), até o Python 3.12
+        return listed
+
+
+def worktree_roots(root: Path):
+    """(raízes das worktrees do repositório, o que não deu para conferir). Só fica de fora, sem aviso, a que não existe mais
+    e o git marca para limpeza, e o repositório principal sem arquivos (bare)."""
+    repository = common_git_dir(root)
+    if repository is None:
+        broken = any(os.path.lexists(folder / ".git") for folder in (root, *root.parents))
+        return [], [f"outras worktrees não conferidas: o git não reconhece {root}"] if broken else []
+    entries, problems = listed_worktrees(root)
+    roots = []
+    for number, (first, *marks) in enumerate(entries):
+        listed = path = Path(first[len("worktree "):])
+        if "bare" in marks:
+            continue
+        if number == 0:
+            path = main_worktree(root, listed, repository)
+        if is_worktree(path, repository):
+            roots.append(path)
+        elif not (is_missing(path) and any(mark.startswith("prunable") for mark in marks)):
+            what = "checkout principal não conferido" if number == 0 else "worktree não conferida"
+            problems.append(f"{what}, {listed}: a pasta não pode ser lida ou o git não a reconhece; se existe, rode "
+                            "`mandate stop` nela")
+    return roots, problems
+
+
+def mandate_folders(project: Project):
+    """(pastas de mandatos deste projeto em todas as worktrees, a atual primeiro; o que não deu para conferir). No modo
+    privado, só há uma pasta."""
+    if project.private:
+        return [project.mandates_dir], []
+    roots, problems = worktree_roots(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix", **GIT_PATHS)[1].removesuffix("\n")
+    folders = {}
+    for folder in [project.mandates_dir, *(root / subfolder / "docs" / "mandates" for root in roots)]:
+        folders.setdefault(os.path.realpath(folder), folder)
+    return list(folders.values()), [printable(problem) for problem in problems]
+
+
+def load_everywhere(project: Project, clock: dt.datetime) -> dict:
+    """O load_mandates somado de todas as worktrees; a que não deu para conferir conta como problema de acesso."""
+    folders, unchecked = mandate_folders(project)
+    found = [load_mandates(folder, clock) for folder in folders]
+    found.append({"mandates": [], "active": [], "problems": unchecked, "unread": unchecked})
+    return {key: [item for one in found for item in one[key]] for key in found[0]}
+
+
+def current_mandate(project: Project, clock: dt.datetime):
+    """(mandato ativo, "", "") ou (None, motivo, explicação). Só a worktree atual conta."""
+    found = load_mandates(project.mandates_dir, clock)
+    if found["problems"]:
+        return None, "none", "; ".join(found["problems"])
+    if found["active"]:
+        return found["active"][0], "", ""
+    if not found["mandates"]:
+        return None, "none", NO_MANDATE
+    last = found["mandates"][-1]
+    if last["status"] == "stopped":
+        by = f" por {quoted(last['stopped_by'])}" if last.get("stopped_by") else ""
+        return None, "stopped", f"mandato {last['id']} encerrado{by}"
+    return None, "expired", f"mandato {last['id']} venceu em {instant_text(last['until'])}"
+
+
+def time_left(mandate: dict, clock: dt.datetime) -> str:
+    minutes = int((mandate["until"] - clock).total_seconds() // 60)
+    return f"faltam {minutes // 60}h{minutes % 60:02d}"
+
+
+def mandate_reminder(project: Project) -> str:
+    """A linha do mandato no `status` geral; "" sem mandato ou com o último encerrado por uma pessoa."""
+    clock = now()
+    mandate, reason, detail = current_mandate(project, clock)
+    if mandate:
+        return (f"Mandato {mandate['id']} ativo até {instant_text(mandate['until'])} ({time_left(mandate, clock)}): rode "
+                "`mandate next` antes de cada passo")
+    return "" if reason == "stopped" or detail == NO_MANDATE else f"⚠ {detail}: sem autorização para trabalhar sozinho"
+
+
+def has_h1(doc: Doc) -> bool:
+    by = doc.scalar("approved_by").lower()
+    return doc.status in APPROVED_PLUS and by not in ("", "null", "~") and valid_date(doc.scalar("approved_at"))
+
+
+def damaged_approval(doc: Doc) -> str:
+    """Por que não dá para confiar no status e no H1 da spec; "" = dá. O leitor ficaria com o último valor, sem aviso."""
+    if CONFLICT_RE.search(doc.text):
+        return f"conflito de merge em {doc.path.name}"
+    fields = [m.group(1) for m in map(APPROVAL_FIELD_RE.match, (split_frontmatter(doc.text)[0] or "").splitlines()) if m]
+    repeated = [name for name, count in Counter(fields).items() if count > 1]
+    return f"campo repetido em {doc.path.name}: {', '.join(repeated)}" if repeated else ""
+
+
+def sharing_files(project: Project, doc: Doc, scope) -> list:
+    """Specs em andamento, com arquivos em comum, que vêm antes desta. Entre duas em andamento no escopo, a de menor ID."""
+    return [o.id for o in sorted(project.specs.values(), key=lambda d: d.id)
+            if o.status == "in-progress" and o.tier != "epic" and o.id != doc.id
+            and not (doc.status == "in-progress" and o.id in scope and doc.id < o.id) and touches_overlap(doc, o)]
+
+
+def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
+    """Por que uma spec do escopo não pode andar sem a pessoa; "" = pode, ou já foi entregue. Na dúvida, não pode."""
+    damage = damaged_approval(doc)
+    if damage or doc.status in DONE:
+        return damage
+    epic = project.specs.get(doc.scalar("parent"))
+    stops = [(item, "") for item in open_impediments(doc)]
+    stops += [(item, f" no épico {epic.id}") for item in (open_impediments(epic) if epic else [])]
+    if stops:
+        return "; ".join(f"{i['ID']} aberto{where} ({i['Tipo']} → {i['Responsável'] or '?'}): {i['Descrição']}" for i, where in stops)
+    if not has_h1(doc):
+        return "sem H1: falta a aprovação de uma pessoa"
+    if open_questions(doc):
+        return f"{len(open_questions(doc))} questão(ões) em aberto: a resposta é de uma pessoa"
+    if doc.tier == "epic":
+        return ""
+    history, gates = gate_history(doc), gate_table(doc) or {}
+    for gate in GATE_ROWS:
+        fails = attempts_since_resume(history, gate)
+        if fails >= FAIL_STREAK_LIMIT and not gate_ok(gates, gate):
+            return f"{fails} reprovações seguidas em {gate}: registre `impede {doc.id} --type falha` e aguarde a resolução"
+    if doc.status == "approved":
+        damaged = [dep for dep in doc.list("depends_on") if dep in project.specs and damaged_approval(project.specs[dep])]
+        if damaged:
+            return f"depende de spec com conflito de merge ou campo repetido: {', '.join(damaged)}"
+        state, label = readiness(project, doc)
+        if state != "ready":
+            return label
+    elif pending_gate(doc) == "H2" and not (h2_automatic(project) and gates["G5"]["status"] == "PASS"):
+        return "espera o H2: a integração precisa da aprovação de uma pessoa"
+    if plan is None:
+        return "ciclo em depends_on impede o planejamento: " + "; ".join(" → ".join(c) for c in find_cycles(project))
+    others = sharing_files(project, doc, scope)
+    return f"arquivos em comum com {', '.join(others)}, em andamento" if others else ""
+
+
+def mandate_answer(project: Project, clock: dt.datetime) -> dict:
+    """A resposta de `mandate next`: continue com uma spec do escopo, ou pare."""
+    mandate, reason, detail = current_mandate(project, clock)
+    if mandate is None:
+        return {"action": "stop", "reason": reason, "detail": detail, "skipped": []}
+    plan, scope = compute_waves(project), list(dict.fromkeys(mandate["scope"]))
+    ready, skipped = [], []
+    for sid in scope:
+        doc = project.specs.get(sid)
+        why = skip_reason(project, doc, scope, plan) if doc is not None else "spec não encontrada"
+        if why:
+            skipped.append({"spec": sid, "why": why})
+        elif doc.tier != "epic" and doc.status not in DONE:  # o trabalho do épico são as filhas; fechar o épico fica com a pessoa
+            ready.append(doc)
+    if not ready:
+        return {"action": "stop", "reason": "no_work", "skipped": skipped,
+                "detail": f"{mandate['id']}: nenhuma spec do escopo pode andar sem a pessoa"}
+    # Primeiro a que já está em andamento; depois a ordem do `next` geral (onda e ID).
+    doc = min(ready, key=lambda d: (0 if d.status == "in-progress" else plan[0].get(d.id, 0), d.id))
+    # O skip_reason só deixa passar o H2 automático: em vez da pergunta, o comando que o registra.
+    step = spec_state(project, doc)[1].replace(H2_STEP, f"H2: política auto-on-green, com G5 PASS → rode `gate {doc.id} H2 --run`")
+    return {"action": "continue", "kind": "spec", "mandate": mandate["id"], "spec": doc.id, "step": step,
+            "doubts": {"sources": mandate["doubt_sources"], "rule": mandate["rule"]}, "skipped": skipped}
+
+
+def cmd_mandate_next(project: Project, as_json: bool) -> int:
+    answer = mandate_answer(project, now())
+    going = answer["action"] == "continue"
+    if as_json:
+        print(json.dumps(answer, ensure_ascii=False, indent=2))
+    else:
+        if going:
+            print(f"Continue com {answer['spec']} ({answer['mandate']}): {answer['step']}")
+            print(f"Dúvidas: {doubts_text(answer['doubts']['sources'], answer['doubts']['rule'])}")
+        else:
+            print(f"Pare ({answer['reason']}): {answer['detail']}")
+        for item in answer["skipped"]:
+            print(f"  pulada {item['spec']}: {printable(item['why'])}")
+    return 0 if going else MANDATE_STOP_EXIT
+
+
+def doubts_text(sources: list, rule: str) -> str:
+    return " → ".join(sources) + (f"; regra da pessoa: {quoted(rule)}" if rule else "")
+
+
+def person_name(by: str) -> str:
+    if not by.strip() or not by.isprintable():
+        die("--by precisa do nome da pessoa, numa linha só")
+    return by.strip()
+
+
+def mandate_scope(project: Project, ids) -> list:
+    """As specs do escopo. As filhas do épico entram aqui, uma vez: filha criada ou ligada depois não amplia o mandato."""
+    unknown = [sid for sid in ids if sid not in project.specs or not SPEC_ID_RE.match(sid)]
+    if unknown:
+        die(f"--scope: spec não encontrada: {', '.join(unknown)}")
+    children = {sid: [k.id for k in project.children(sid)] for sid in ids if project.specs[sid].tier == "epic"}
+    return list(dict.fromkeys(s for sid in ids for s in (sid, *children.get(sid, ()))))
+
+
+def cmd_mandate_start(project: Project, by: str, until: str, objective: str, ids, rule: str, allow) -> int:
+    clock, name = now(), person_name(by)
+    if not objective.strip():
+        die("--objective precisa das palavras da pessoa")
+    try:
+        (objective + rule).encode("utf-8")
+    except UnicodeEncodeError:
+        die("--objective e --rule precisam ser texto em UTF-8")
+    deadline = parse_instant(until)
+    if deadline is None:
+        die(f"--until {quoted(until)} precisa ser data e hora ISO 8601 com fuso (ex: 2026-01-31T18:00:00-03:00)")
+    if not dt.timedelta(0) < deadline - clock <= MANDATE_LIMIT:
+        die(f"--until precisa ficar no futuro, a no máximo 24 h de agora ({instant_text(clock)})")
+    scope = mandate_scope(project, ids)
+    sources, problems = autonomy_settings(project)
+    if problems:
+        die("configuração inválida: " + "; ".join(problems))
+    found = load_everywhere(project, clock)
+    if found["problems"]:
+        die("; ".join(found["problems"]) + " — corrija antes de criar outro")
+    if found["active"]:
+        other = found["active"][0]
+        die(f"{other['id']} está ativo até {instant_text(other['until'])} em {printable(str(other['path'].parent))}: encerre com "
+            "`mandate stop --by <nome>`")
+    mid = f"MAND-{max((mandate_number(m['id']) for m in found['mandates']), default=0) + 1:04d}"
+    values = (mid, quoted(name), clock.isoformat(), deadline.isoformat(), fmt_value(scope), quoted(objective), quoted(rule),
+              fmt_value(list(dict.fromkeys(allow))), fmt_value(sources), "active")
+    front = "\n".join(f"{key}: {value}" for key, value in zip(MANDATE_FIELDS, values))
+    path = project.mandates_dir / f"{mid}.md"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as file:  # "x": nunca grava por cima de outro mandato
+            file.write(f"---\n{front}\n---\n\n# {mid}\n{MANDATE_BODY}")
+    except OSError as error:
+        die(f"não foi possível gravar {path}: {error.strerror}")
+    print(f"{mid} criado em {project.rel(path)}: vale até {instant_text(deadline)}, para {', '.join(scope)}")
+    return 0
+
+
+def cmd_mandate_status(project: Project) -> int:
+    clock = now()
+    mandate, _, detail = current_mandate(project, clock)
+    if mandate is None:
+        print(f"Sem mandato ativo — {detail}")
+        return 0
+    merge = "liberado, com H1, G5 e CI verdes" if "merge" in mandate["allow"] else "não liberado"
+    print(f"{mandate['id']} — ativo, autorizado por {quoted(mandate['granted_by'])} em {instant_text(mandate['granted_at'])}")
+    print(f"  Prazo: {instant_text(mandate['until'])} ({time_left(mandate, clock)})")
+    print(f"  Objetivo: {quoted(mandate['objective'])}")
+    print(f"  Escopo: {', '.join(mandate['scope'])}")
+    print(f"  Merge: {merge}")
+    print(f"  Nunca liberado: {MANDATE_NEVER}")
+    print(f"  Dúvidas: {doubts_text(mandate['doubt_sources'], mandate['rule'])}")
+    return 0
+
+
+def end_mandate(mandate: dict, name: str, clock: dt.datetime):
+    text = mandate["path"].read_text(encoding="utf-8")
+    for key, value in (("status", "stopped"), ("stopped_by", name), ("stopped_at", clock.isoformat())):
+        text = set_meta(text, key, value)
+    mandate["path"].write_text(text, encoding="utf-8")
+
+
+def cmd_mandate_stop(project: Project, by: str) -> int:
+    """Encerra os ativos de todas as worktrees, com o mesmo horário: as cópias seguem iguais e não conflitam no merge."""
+    clock, name = now(), person_name(by)
+    found = load_everywhere(project, clock)
+    if not found["active"] and not found["unread"]:
+        die("nada a encerrar: " + ("; ".join(found["problems"]) or current_mandate(project, clock)[2]))
+    failures, changed = found["unread"], []
+    for mandate in found["active"]:
+        folder = printable(str(mandate["path"].parent))
+        try:
+            end_mandate(mandate, name, clock)
+            print(f"{mandate['id']} encerrado por {name} em {instant_text(clock)} — {folder}")
+            changed.append(folder)
+        except (OSError, ValueError) as error:
+            failures.append(f"{mandate['id']} segue ativo em {folder}: {error}")
+    if changed and not project.private:  # no modo privado, o commit sai no fim do comando
+        print("Faça o commit em cada pasta que mudou; sem ele, uma worktree nova traz o mandato ainda ativo:")
+        print("\n".join(f"  {folder}" for folder in dict.fromkeys(changed)))
+    for failure in failures:
+        print(f"erro: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def cmd_mandate(project: Project, args) -> int:
+    if args.action == "start":
+        return cmd_mandate_start(project, args.by, args.until, args.objective, args.scope, args.rule, args.allow)
+    if args.action == "next":
+        return cmd_mandate_next(project, args.json)
+    return cmd_mandate_status(project) if args.action == "status" else cmd_mandate_stop(project, args.by)
 
 
 # ---------------------------------------------------------------- novidades da skill (whats-new)
@@ -6477,6 +7030,20 @@ def main(argv=None):
     p.add_argument("--overwrite", action="store_true", help="substitui também arquivos customizados (workflow, template, hooks)")
     sub.add_parser("waves", help="plano de execução em ondas + próximo lote")
     sub.add_parser("next", help="próximo lote pronto para despachar")
+    p = sub.add_parser("mandate", help="autorização de uma pessoa para o agente trabalhar sozinho, com prazo e escopo")
+    actions = p.add_subparsers(dest="action", required=True)
+    p = actions.add_parser("start", help="grava o mandato com as palavras da pessoa; só quando ela pedir")
+    p.add_argument("--by", required=True, help="quem autoriza")
+    p.add_argument("--until", required=True, help="prazo ISO 8601 com fuso, até 24 h à frente (ex: 2026-01-31T18:00:00-03:00)")
+    p.add_argument("--objective", required=True, help="o que a pessoa pediu, palavra por palavra")
+    p.add_argument("--scope", nargs="+", action="extend", required=True, metavar="SPEC-X", help="specs; um épico inclui as filhas de agora")
+    p.add_argument("--rule", default="", help="regra da pessoa para dúvidas; completa a ordem de autonomy.doubt_sources")
+    p.add_argument("--allow", action="append", choices=MANDATE_ALLOW, default=[], help="limite que a pessoa liberou")
+    p = actions.add_parser("next", help="o que fazer agora (exit 0) ou por que parar (exit 3); só leitura")
+    p.add_argument("--json", action="store_true")
+    actions.add_parser("status", help="mandato ativo, tempo restante, limites e regra para dúvidas")
+    p = actions.add_parser("stop", help="encerra os mandatos ativos de todas as worktrees; exit 1 se algum ficar ativo")
+    p.add_argument("--by", required=True, help="quem encerra")
     p = sub.add_parser("index", help="gera docs/specs/INDEX.md")
     p.add_argument("--stdout", action="store_true")
     p = sub.add_parser("release", help="PR de versão: índice, CHANGELOG e release_prepare com as specs fechadas desde a última")
@@ -6614,11 +7181,14 @@ def main(argv=None):
 
 
 def writes_records(args) -> bool:
-    """Comando que grava registros: `living-docs` só com --init e `whats-new` só com --ack (sem eles, só leem)."""
+    """Comando que grava registros: `living-docs` só com --init e `whats-new` só com --ack (sem eles, só leem).
+    `mandate next` e `mandate status` também só leem."""
     if args.command == "living-docs":
         return args.init
     if args.command == "whats-new":
         return args.ack
+    if args.command == "mandate":
+        return args.action in ("start", "stop")
     return args.command in RECORD_COMMANDS
 
 
@@ -6642,6 +7212,8 @@ def dispatch(args, project: Project):
         return cmd_waves(project)
     if args.command == "next":
         return cmd_next(project)
+    if args.command == "mandate":
+        return cmd_mandate(project, args)
     if args.command == "index":
         return cmd_index(project, args.stdout)
     if args.command == "release":

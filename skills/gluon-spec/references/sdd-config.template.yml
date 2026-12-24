@@ -178,6 +178,14 @@ h2_policy: per-wave
 h2_policy_approved_by: ""
 h2_policy_approved_at: ""
 
+# --- Modo autônomo (mandato) ---
+# Onde o agente procura a resposta de uma dúvida, em ordem, quando trabalha com um mandato (SKILL.md, "Modo autônomo"):
+# adr (o que a spec e os ADRs aceitos já dizem; sempre o primeiro, não pode sair), padrao (o que o projeto já faz e as
+# convenções confirmadas do atlas) e pesquisa (fontes oficiais, sem enviar dados do projeto; tire para desligar a busca fora).
+# Sem a chave, vale a ordem abaixo. O mandato grava a ordem na criação: mudar aqui não muda um mandato que já existe.
+autonomy:
+  doubt_sources: [adr, padrao, pesquisa]
+
 # --- Pull requests ---
 # Título gerado por `spec_graph.py pr` (Conventional Commits). Campos: {conv} {type} {title} {id} {scope}
 pr_title: "{conv}: {title} [{id}]"
