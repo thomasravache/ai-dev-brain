@@ -5,7 +5,7 @@ tier: lite
 type: feature
 user_facing: false
 security: none
-status: approved
+status: in-progress
 created: 2026-12-23
 parent:
 depends_on: [SPEC-0125]
@@ -62,7 +62,12 @@ Nenhuma
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado".
 
 ## 7. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. -->
+- [ ] Red: UT-01 e UT-02, com a tag `SPEC-0143:<ID>`, falhando pelo motivo certo
+- [ ] Green: `ci.yml` com os grupos em paralelo e o job final `ci`
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
@@ -114,3 +119,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
 | Versão | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-24 | (a) São três grupos, não dois: `boson-atlas`, `gluon-spec` e as demais. No PR #111, em 2026-12-24, a gluon-spec levou de 10 a 13 min na CI, contra 4,5 min quando a spec foi escrita; com dois grupos, um passaria de 19 min. (b) O job final se chama `ci`, roda sempre e passa só se todos os outros derem `success`; cancelado ou pulado reprova. (c) O lint e a checagem da versão do plugin ficam num job próprio, com um Python só; a checagem da versão roda só em PR, como hoje, sem fazer o job inteiro ser pulado no push. (d) A suíte do plugin precisa do histórico completo do git; os outros grupos seguem como estão hoje. | Medidas novas da CI | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
