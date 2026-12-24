@@ -7,6 +7,7 @@ import datetime as dt
 import difflib
 import hashlib
 import heapq
+import html
 import json
 import math
 import os
@@ -5040,6 +5041,12 @@ def record_problem(project: Project, old: Doc, doc: Doc, name: str, via: str) ->
     return f"aprovada, o `validate` a reprovaria: {errors[0]}" if errors else ""
 
 
+def with_line_endings(text: str, before) -> str:
+    """O texto com o fim de linha que o arquivo já usava: a leitura troca CRLF por LF. Onde o sistema já grava CRLF, nada a fazer."""
+    crlf = (before or b"").count(b"\r\n")
+    return text.replace("\n", "\r\n") if os.linesep == "\n" and crlf * 2 > (before or b"").count(b"\n") else text
+
+
 def write_all(project: Project, texts: dict, unchanged="nada foi aprovado"):
     """Grava {arquivo: texto}: ou todos, ou nenhum. `unchanged`: o que a pessoa lê quando não deu."""
     for path in texts:
@@ -5048,7 +5055,7 @@ def write_all(project: Project, texts: dict, unchanged="nada foi aprovado"):
     try:
         with exit_on_signals():
             for path, text in texts.items():
-                path.write_text(text, encoding="utf-8")
+                path.write_text(with_line_endings(text, before[path]), encoding="utf-8")
             written = True
     except OSError as error:
         reason = error.strerror
@@ -5161,6 +5168,7 @@ Para encerrar antes do prazo: `mandate stop --by <nome>`.
 """
 NO_MANDATE = "nenhum mandato: só uma pessoa autoriza, com `mandate start`"
 NO_H1 = "sem H1: falta a aprovação de uma pessoa"
+NO_MERGE_GATES = "o merge é da pessoa, porque o G5 ou o H2 está em N/A; feito o merge, falta registrar o G6"
 NO_H2 = "espera o H2: a integração precisa da aprovação de uma pessoa"
 MANDATE_STOP_EXIT = 3
 CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})", re.MULTILINE)
@@ -5578,8 +5586,8 @@ def mandate_wait(project: Project, mandate: dict, plan, skipped: list, clock: dt
 
 
 def scope_work(project: Project, mandate: dict, plan, found) -> tuple:
-    """(specs do escopo que podem andar, [{spec, why}] das puladas). `found`: os mandatos de todas as worktrees, quando este libera
-    o merge; None = o merge é da pessoa."""
+    """(specs do escopo que podem andar, [{spec, why}] das puladas). `found`: os mandatos de todas as worktrees, quando o merge está
+    liberado (merge_allowed); None = o merge é da pessoa."""
     scope, ready, skipped = list(dict.fromkeys(mandate["scope"])), [], []
     decisions = known_decisions(found) if found else []
     for sid in scope:
@@ -5601,6 +5609,12 @@ def work_step(project: Project, doc: Doc, merge: bool) -> str:
     return MERGE_STEP + step[len(G6_STEP):] if merge and step.startswith(G6_STEP) else step
 
 
+def merge_allowed(mandate: dict, found: dict, clock: dt.datetime) -> bool:
+    """`--allow merge` só vale enquanto o mandato está ativo, e em todas as cópias."""
+    return ("merge" in mandate["allow"] and mandate["status"] == "active" and clock < mandate["until"]
+            and mandate_key(mandate) not in ended_mandates(found))
+
+
 def at_merge(project: Project, doc: Doc) -> bool:
     """O próximo passo é o que vem depois do H2? Com erro no `validate`, ainda não: o passo é corrigi-lo."""
     return doc.tier != "epic" and pending_gate(doc) == "G6" and spec_state(project, doc)[1].startswith(G6_STEP)
@@ -5610,14 +5624,19 @@ def merge_problem(project: Project, doc: Doc, decisions: list, unread: list) -> 
     """Por que o agente não pode fazer o merge desta spec; "" = pode. Na dúvida, não pode."""
     gates = gate_table(doc)
     if any(gates[gate]["status"] != "PASS" for gate in ("G5", "H2")):
-        return "o merge pelo agente precisa de G5 e H2 com PASS; com N/A, ele é da pessoa"
+        return NO_MERGE_GATES
     if unread:
         return "merge parado, pode haver decisão pendente que não deu para ler: " + "; ".join(unread)
     mine = decisions_of(decisions, [doc])
     pending = [d["ID"] for d in mine if is_pending(d)]
     if pending:
         return f"o merge espera a pessoa confirmar ou reverter {', '.join(dict.fromkeys(pending))}: veja no `mandate report`"
-    lost = [d["ID"] for d in mine if d["Estado"] == REVERTED and not is_impeded(project, d)]
+    return lost_reverts(project, mine)
+
+
+def lost_reverts(project: Project, decisions: list) -> str:
+    """As revertidas cujo impedimento não está aqui: a spec não sabe que precisa desfazê-las. "" = nenhuma."""
+    lost = [d["ID"] for d in decisions if not is_pending(d) and d["Estado"] == REVERTED and not is_impeded(project, d)]
     return f"{', '.join(lost)} revertida, mas o impedimento dela não está na spec desta worktree: traga o commit do `revert`" if lost else ""
 
 
@@ -5630,6 +5649,7 @@ def mandate_answer(project: Project, clock: dt.datetime, checked: bool = False) 
     found = load_everywhere(project, clock) if "merge" in mandate["allow"] else None
     if found:
         warn_unread(found)
+        found = found if merge_allowed(mandate, found, clock) else None
     ready, skipped = scope_work(project, mandate, plan, found)
     going = {"action": "continue", "kind": "spec", "mandate": mandate["id"],
              "doubts": {"sources": mandate["doubt_sources"], "rule": mandate["rule"]}}
@@ -5775,15 +5795,17 @@ DECISION_COLUMNS = (*DECISION_CONTENT, "Estado", *DECISION_CLOSING)
 DECISION_BASES = (*DOUBT_SOURCES, "recomendada")
 PENDING, CONFIRMED, REVERTED = "pendente", "confirmada", "revertida"
 NO_VALUE = "—"
+REVERTED_BY = "%s revertida por "  # o começo da descrição do impedimento que o `revert` abre
 DEC_ID_RE = re.compile(r"DEC-(0[1-9]|[1-9][0-9]+)")  # sem DEC-001: cada número tem uma escrita só
-# `--undo` que diz que não há jeito, já sem acento, em minúsculas e sem a pontuação das pontas.
-NO_UNDO_RE = re.compile(r"(?:nenhuma?|nada|nao|n/?a|none|null|tbd|irreversivel|impossivel|sem"
-                        r"|nao (?:da|ha|tem|existe|sei|e possivel|se aplica))"
-                        r"(?: (?:como|jeito|forma|maneira|volta|retorno))?(?:(?: \w+){0,3} (?:desfazer|reverter|voltar)(?: atras)?)?"
-                        r"|.*\b(?:irreversivel|(?:impossivel|nao (?:da|ha como|tem como|e possivel))(?: para| pra| de)?"
-                        r" (?:desfazer|reverter))\b.*")
-# Onde a spec diz qual foi o PR: a forma "PR #12" ou o endereço dele.
-PR_REF_RE = re.compile(r"\b[PM]R ?[#!]\d+|https?://[^\s|)>\]]+/(?:pull|merge_requests|pull-requests|pullrequest)/\d+")
+# `--undo` que diz que não há jeito, do começo ao fim da frase, já sem acento, maiúscula, invisível nem pontuação.
+NO_WAY = (r"(?:n ?a|nenhuma?|nada|nao|none|null|tbd|sem|a definir|indefinido|pendente|(?:e )?(?:irreversivel|impossivel)"
+          r"|nao (?:da|ha|tem|existe|sei|definido|(?:se |e )?(?:aplica|aplicavel|possivel|reversivel|desfaz|reverte)))"
+          r"(?: (?:como|jeito|forma|maneira|volta|retorno))?(?:(?: \w+){0,3} (?:desfazer|reverter|voltar)(?: atras)?)?")
+NO_UNDO_RE = re.compile(rf"{NO_WAY}(?: (?:(?:e|pois|porque) )?{NO_WAY})*")
+OPTION_EDGES = " .,;:!?…\"'`´“”‘’«»()[]{}*_-–—"  # não separa opções; `#` e `+` ficam: C, C# e C++ são diferentes
+# Onde o Deploy diz qual foi o PR: "PR #12", "PRs #12 e #13", "pull request 12" ou o endereço dele.
+PR_REF_RE = re.compile(r"\b(?:[PM]R|(?:pull|merge) request)s? ?[#!]?\d+\b(?!\.\d)(?:(?:,| e| and) [#!]\d+)*"
+                       r"|https?://[^\s|)>\]]+/(?:pull|merge_requests|pull-requests|pullrequest)/\d+", re.IGNORECASE)
 
 
 def one_line(text: str) -> str:
@@ -5792,13 +5814,27 @@ def one_line(text: str) -> str:
     return re.sub(r"<(?=[a-zA-Z/!?])", "&lt;", printable(" ".join(text.split())))
 
 
+def seen_text(text: str) -> str:
+    """O que a pessoa vê: sem caractere invisível ou de controle, e com `&nbsp;` e parecidos como aparecem no Markdown."""
+    text = INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", html.unescape(text)))
+    return " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())
+
+
 def is_blank(text: str) -> bool:
     """Nada que se veja, ou só o traço que marca a célula sem valor."""
-    return "".join(c for c in INVISIBLE_RE.sub("", text) if c.isprintable()).strip() in ("", NO_VALUE)
+    return seen_text(text) in ("", NO_VALUE)
 
 
 def no_undo(text: str) -> bool:
-    return is_blank(text) or bool(NO_UNDO_RE.fullmatch(" ".join(norm(text).split()).strip(" .,;:!-—–\"'`()")))
+    """Não diz como desfazer: não sobra letra, ou a frase inteira é uma forma de "não há"."""
+    words = " ".join(re.sub(r"[\W_]", " ", norm(seen_text(text))).split())
+    return not re.search(r"[^\W\d]", words) or bool(NO_UNDO_RE.fullmatch(words))
+
+
+def option_key(option: str) -> str:
+    """Duas opções com a mesma chave são a mesma para quem lê."""
+    text = seen_text(option).casefold()
+    return text.strip(OPTION_EDGES) or text
 
 
 def decision_row(decision: dict) -> str:
@@ -5903,9 +5939,11 @@ def decisions_of(decisions: list, docs) -> list:
 
 
 def is_impeded(project: Project, decision: dict) -> bool:
-    """A spec, nesta worktree, tem o impedimento da decisão revertida, aberto ou já resolvido?"""
+    """A spec, nesta worktree, tem o impedimento que o `revert` desta decisão abriu, ainda aberto ou já resolvido? Outro que só cita
+    o número não conta."""
     doc = project.specs.get(decision["Spec"])
-    return doc is not None and any(re.search(rf"\b{decision['ID']}\b", item["Descrição"]) for item in impediments(doc))
+    return doc is not None and any(normalize_imp_type(item["Tipo"]) == "spec" and item["Descrição"].startswith(
+        REVERTED_BY % decision["ID"]) for item in impediments(doc))
 
 
 def warn_unread(found: dict):
@@ -5982,11 +6020,15 @@ def pattern_source_problem(project: Project, source: str) -> str:
     if path.is_absolute() or ".." in path.parts or not path.parts:
         return "o caminho precisa ser relativo à raiz do projeto, sem `..`"
     try:
-        (project.root / path).resolve(strict=True).relative_to(project.root.resolve())
+        real = (project.root / path).resolve(strict=True)
+        inside = real.relative_to(project.root.resolve())
     except (OSError, RuntimeError):  # RuntimeError: laço de links, até o Python 3.12
         return "o caminho não existe no projeto (ou use atlas:<convenção>)"
     except ValueError:
         return "o caminho sai do projeto"
+    mandates = project.mandates_dir.resolve()
+    if ".git" in map(str.casefold, (*path.parts, *inside.parts)) or mandates in (real, *real.parents):
+        return "a pasta do git e os mandatos são registros, e não um padrão do projeto"
     return ""
 
 
@@ -6007,7 +6049,7 @@ def proof_problems(project: Project, base: str, sources: list, options: list, al
         return [*problems, f"--based-on {base} precisa de --source, sem nenhuma vazia"]
     if base == "pesquisa":
         problems += [] if any(map(is_link, sources)) else ["pesquisa precisa de ao menos um --source com link http(s)"]
-        different = {one_line(option).casefold() for option in options if not is_blank(option)}
+        different = {option_key(option) for option in options if not is_blank(option)}
         return problems + (["pesquisa precisa de ao menos dois --option diferentes"] if len(different) < 2 else [])
     check = approved_source_problem if base == "adr" else pattern_source_problem
     return problems + [f"--source {printable(source)}: {problem}" for source in sources for problem in [check(project, source)] if problem]
@@ -6017,8 +6059,8 @@ def cmd_mandate_decide(project: Project, args) -> int:
     """Grava a decisão que o agente tomou, por confirmar. Sem prova ou sem jeito de desfazer, recusa."""
     clock = now()
     if no_undo(args.undo):
-        die("sem um jeito de desfazer em --undo, a decisão é da pessoa: registre com `impede <SPEC> --type decisão --reason \"...\" "
-            "--owner \"...\"` e siga com `mandate next`")
+        die(f"--undo {quoted(args.undo)} não diz como desfazer. Sem um jeito, a decisão é da pessoa: registre com `impede <SPEC> --type "
+            "decisão --reason \"...\" --owner \"...\"` e siga com `mandate next`. Se há um jeito, descreva os passos")
     found = readable_mandates(project, clock)
     mandate = deciding_mandate(project, found, clock)
     problems = [f"--{name} vazio" for name, value in (("question", args.question), ("choice", args.choice)) if is_blank(value)]
@@ -6107,10 +6149,10 @@ def cmd_mandate_revert(project: Project, dec: str, by: str, reason: str) -> int:
         die(f"nada foi gravado: {damaged_approval(doc) if doc else f'{sid} não está nesta worktree; rode o `revert` onde ela está'}")
     texts, iid = {}, ""
     if doc.status not in DONE:
-        iid, text = with_impediment(doc, "spec", f"{dec} revertida por {name}: {reason}. A decisão era: {decision['Escolha']} "
+        iid, text = with_impediment(doc, "spec", f"{REVERTED_BY % dec}{name}: {reason}. A decisão era: {decision['Escolha']} "
                                     f"({decision['Pergunta']}). Como desfazer: {decision['Como desfazer']}", "Architect")
         item = next((i for i in open_impediments(Doc(doc.path, text)) if i["ID"] == iid), None)
-        if item is None or item["Tipo"] != "spec" or dec not in item["Descrição"]:
+        if item is None or item["Tipo"] != "spec" or not item["Descrição"].startswith(REVERTED_BY % dec):
             die(f"nada foi gravado: a tabela do Registro de Impedimentos de {sid} está fora do formato e perderia o {iid}")
         texts[doc.path] = text  # antes do mandato: parada no meio, a spec já está segura
     texts.update(closed_texts([decision], REVERTED, name, clock, reason))
@@ -6163,23 +6205,32 @@ def report_blocks(project: Project, mandate: dict, found: dict, clock: dt.dateti
     """[(título, linhas)], primeiro o que a pessoa precisa fazer."""
     scope = list(dict.fromkeys(mandate["scope"]))
     docs = [project.specs[sid] for sid in scope if sid in project.specs]
-    skipped = scope_work(project, mandate, compute_waves(project), found if "merge" in mandate["allow"] else None)[1]
+    merge, decisions = merge_allowed(mandate, found, clock), known_decisions(found)
+    skipped = scope_work(project, mandate, compute_waves(project), found if merge else None)[1]
     why = {item["spec"]: item["why"] for item in skipped}
+    merges = [doc.id for doc in docs if why.get(doc.id) == NO_MERGE_GATES]
+    for doc in () if merge else docs:  # o merge que falta é da pessoa, salvo se ela desfez uma decisão e a spec não sabe
+        if doc.id not in why and doc.status not in DONE and at_merge(project, doc):
+            lost = lost_reverts(project, decisions_of(decisions, [doc]))
+            merges += [] if lost else [doc.id]
+            why[doc.id] = lost or "espera o merge do PR, que é da pessoa; depois dele, falta registrar o G6"
     drafts = {doc.id: h1_problem(project, doc) for doc in docs if doc.status == "proposed"}
     waiting = [doc for doc in docs if drafts.get(doc.id) == ""]
     why.update({sid: f"rascunho: {problem}" for sid, problem in drafts.items() if problem and why.get(sid) == NO_H1})
-    return [("Precisa de você", needs_person(project, docs, waiting, why, known_decisions(found))),
+    return [("Precisa de você", needs_person(project, docs, waiting, why, merges, decisions)),
             ("Pronto", ready_lines(docs, mandate["granted_at"].astimezone().date())),
-            ("Andamento e o que foi pulado", progress_lines(project, scope, why, "merge" in mandate["allow"])),
-            ("Tempo parado por falta de H1", waiting_lines(docs, waiting, clock.astimezone().date()))]
+            ("Andamento e o que foi pulado", progress_lines(project, scope, why, merge)),
+            ("Tempo parado por falta de H1 (a espera inteira das specs do escopo, inclusive antes do mandato)",
+             waiting_lines(docs, waiting, clock.astimezone().date()))]
 
 
-def needs_person(project: Project, docs: list, waiting: list, why: dict, decisions: list) -> list:
-    """H1, H2 e perguntas do escopo, as decisões por confirmar de todos os mandatos e os impedimentos abertos."""
+def needs_person(project: Project, docs: list, waiting: list, why: dict, merges: list, decisions: list) -> list:
+    """H1, H2, perguntas e merges do escopo, as decisões por confirmar de todos os mandatos e os impedimentos abertos."""
     lines = [f"- {doc.id} espera o H1: {one_line(doc.title)} (resumo: `brief {doc.id}`)" for doc in waiting]
     for doc in docs:
         if doc.status not in DONE and doc not in waiting and (open_questions(doc) or why.get(doc.id) == NO_H2):
             lines.append(f"- {doc.id}: {one_line(why.get(doc.id) or 'questão em aberto')}")
+    lines += [f"- {sid}: faça o merge do PR, se ele ainda não entrou; os arquivos não dizem. Depois, falta registrar o G6" for sid in merges]
     pending = [decision for decision in decisions if is_pending(decision)]
     for decision in pending:
         lines += decision_lines(decision)
@@ -6212,11 +6263,12 @@ def ready_lines(docs: list, since: dt.date) -> list:
 
 
 def pr_of(doc: Doc) -> str:
-    """O PR que a spec registra: em Deploy ou, sem ele ali, na evidência dos gates depois da integração."""
-    gates = gate_table(doc) or {}
-    places = [sub_text(doc, "Relatório de Entrega", "Deploy"), *(gates.get(g, {}).get("evidence", "") for g in ("G5", "H2", "G6", "G7"))]
-    found = next(filter(None, map(PR_REF_RE.findall, places)), [])
-    return one_line(", ".join(dict.fromkeys(found))) or "PR não registrado"
+    """O PR que o Deploy do Relatório de Entrega registra. Com mais de um, não dá para saber qual é o da spec, e a linha diz isso."""
+    found = list(dict.fromkeys(PR_REF_RE.findall(sub_text(doc, "Relatório de Entrega", "Deploy"))))
+    numbers = {number for ref in found for number in re.findall(r"\d+", ref.rpartition("/")[2])}
+    if len(numbers) > 1:
+        return f"PRs citados no Deploy: {one_line(', '.join(found))}"
+    return one_line(found[0]) if found else "PR não registrado"
 
 
 def progress_lines(project: Project, scope: list, why: dict, merge: bool) -> list:

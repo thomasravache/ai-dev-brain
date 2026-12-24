@@ -292,7 +292,9 @@ mandate start --by <person> --until <ISO 8601 with offset> --objective "<their w
 
 Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`, which covers every worktree of the repository. Commit the file with the other SDD records after every command that changes it (`start`, `stop`, `decide`, `confirm`, `revert`).
 
-A mandate counts only in the worktree where its file is: run `start` and `next` where the specs are updated (the main checkout or the integration branch), not in the worktree of a spec.
+A mandate counts only in the worktree where its file is: run `start`, `next` and `decide` where the specs are updated (the main checkout or the integration branch), not in the worktree of a spec. Commands read the copies in every worktree, but not a branch without one: before removing a worktree, bring in the commit with its decisions.
+
+A merge conflict in the mandate file stops the work. Keep the lines of both sides and remove only the markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`). What appears twice stays once: the section title, the header, and a decision with the same content, in its closed version.
 
 **Before each step, run `mandate next`** and follow only its answer:
 
@@ -324,7 +326,7 @@ mandate decide --spec SPEC-X --question "..." --choice "..." --why "..." --undo 
 
 `--source` is the proof: an accepted ADR or approved spec (`adr`), a path in the project or `atlas:<convention>` (`padrao`), a link, plus two or more `--option` (`pesquisa`); `recomendada` takes none, and `--why` says why the others didn't answer. If the PR is already open, update its body with `pr`, which lists the unconfirmed decisions. A doubt that **can't be undone**, changes the approved contract or goes against an accepted ADR is not yours to decide: `impede --type decisão` (`spec` for a wrong contract) and ask `mandate next` again.
 
-**Closing decisions** takes the person's answer, never yours, and also works after the mandate ends:
+**Closing decisions** takes the person's answer, never yours, and also works after the mandate ends. Recommend that they declare `approvers` in the `sdd-config`; without it, any name closes a decision:
 
 - `mandate confirm DEC-NN [DEC-MM ...] --by <person> --via chat|<https link>`. When the person merges the PR, that confirms the decisions listed in it: use `--via "<PR link>"`.
 - `mandate revert DEC-NN --by <person> --reason "<their words>"`. An open spec gets a `spec` impediment and waits for the amendment; for a delivered one, the output has the `new` command for the spec that undoes it.
