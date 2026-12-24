@@ -161,8 +161,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-10 e IT-01, com a tag `SPEC-0128:<ID>`, falhando pelo motivo certo
-- [ ] Green: `brief`, `approve`, impressão digital do contrato, `h1_policy: pr-comment` e guia do GitHub
-- [ ] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
+- [x] Green: `brief`, `approve`, impressão digital do contrato, `h1_policy: pr-comment` e guia do GitHub
+- [x] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
@@ -206,9 +206,9 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-08 | 2026-12-23T23:37:51Z | review | minor | resposta-que-engana | 8d4e625: brief e check_approvals mostram spec que approve vai recusar | teste:skills/gluon-spec/tests/test_approvals.py::test_a_spec_that_approve_would_refuse_is_not_shown_as_ready | falhou em f3c6db6, antes da correção; passa em 06a26ea (mandato: test_a_spec_that_approve_would_refuse_is_not_to_be_checked) (manual) | 2027-06-21 |
 | ACH-09 | 2026-12-23T23:37:52Z | review | minor | doc-incompleta | 8d4e625: SKILL.md e aviso do validate contraditórios em pr-approval; guia do GitHub não cita o título do PR nem comentário feito por app | teste:skills/gluon-spec/tests/test_approvals.py::test_the_github_guide_closes_the_gaps | falhou em f3c6db6, antes da correção; passa em 06a26ea (SKILL.md: test_the_guide_belongs_to_the_approval_by_comment) (manual) | 2027-06-21 |
 | ACH-10 | 2026-12-23T23:37:52Z | review | minor | regra-sem-teste | 8d4e625: 24 de 34 quebras propositais passam pelos testes, 17 delas em regra que importa | teste:skills/gluon-spec/tests/test_approvals.py::test_a_failure_in_the_middle_of_the_batch_undoes_it | falha com a regra quebrada de propósito numa cópia, como as outras guardas de f3c6db6; passa em f3c6db6 (manual) | 2027-06-21 |
-| ACH-11 | 2026-12-24T00:24:41Z | review | minor | falso-positivo | 06a26ea: nome legítimo (Kassim, Cancelier) e link com "cancel" fazem a aprovação de emenda ser recusada |  |  |  |
-| ACH-12 | 2026-12-24T00:24:41Z | review | minor | resposta-que-engana | 06a26ea: mandate next rodando várias vezes ao mesmo tempo responde stop sem motivo (5 de 240) |  |  |  |
-| ACH-13 | 2026-12-24T00:24:41Z | review | minor | regra-sem-teste | 06a26ea: passam sem a exclusão de null e n/a, sem o separador entre seções e sem comparar --by e --via gravados |  |  |  |
+| ACH-11 | 2026-12-24T00:24:41Z | review | minor | falso-positivo | 06a26ea: nome legítimo (Kassim, Cancelier) e link com "cancel" fazem a aprovação de emenda ser recusada | teste:skills/gluon-spec/tests/test_approvals.py::test_the_name_of_an_approver_is_never_a_refusal | falhou em 34b31a6, antes da correção; passa em b65af87 (link: test_the_address_of_the_comment_is_not_read_as_a_refusal) (manual) | 2027-06-21 |
+| ACH-12 | 2026-12-24T00:24:41Z | review | minor | resposta-que-engana | 06a26ea: mandate next rodando várias vezes ao mesmo tempo responde stop sem motivo (5 de 240) | teste:skills/gluon-spec/tests/test_approvals.py::test_another_process_in_the_folder_does_not_change_the_answer | falhou em 34b31a6, antes da correção; passa em b65af87 (manual) | 2027-06-21 |
+| ACH-13 | 2026-12-24T00:24:41Z | review | minor | regra-sem-teste | 06a26ea: passam sem a exclusão de null e n/a, sem o separador entre seções e sem comparar --by e --via gravados | teste:skills/gluon-spec/tests/test_approvals.py::test_the_contract_is_each_section_in_its_place | falha com a regra quebrada de propósito numa cópia, como test_an_empty_value_is_not_an_approval e test_an_approval_that_would_be_saved_differently_is_refused; passam em 34b31a6 (manual) | 2027-06-21 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
