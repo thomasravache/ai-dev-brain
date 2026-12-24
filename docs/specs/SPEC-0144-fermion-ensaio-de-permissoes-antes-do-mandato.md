@@ -5,7 +5,7 @@ tier: full
 type: feature
 user_facing: false
 security: [acesso]
-status: in-progress
+status: implemented
 created: 2026-12-24
 parent: SPEC-0124
 depends_on: [SPEC-0129]
@@ -182,7 +182,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 4b3d0fa | 2026-12-24 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-24 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-24 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 791ce3f | 2026-12-24 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-24 — CHANGES_REQUESTED em 0edda4d: 3 majors (comandos perigosos comuns aceitos em ensaiar) e 7 minors — f80373f
