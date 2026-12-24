@@ -9,6 +9,22 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 
 ## [Unreleased]
 
+## [2026.12.5] - 2026-12-23
+
+### Added
+- Varreduras de segurança por camada (SPEC-0133): a chave opcional `security.scans` do sdd-config declara um comando para `secrets`, `dependencies`, `code` e `iac`, que rodam no G5 depois dos comandos de hoje, e para `dynamic`, que roda no G6 depois do `smoke_test`. Todas rodam até o fim e qualquer falha reprova o gate. Camada sem comando aparece na evidência como `varredura não configurada`, sem reprovar, e `"N/A — motivo"` dispensa a camada com o motivo na evidência. `security_scan` continua valendo.
+- A camada `secrets` grava e mostra só o código de saída, passe ou falhe: nenhum texto do comando vai para a spec nem para a saída do gate (SPEC-0133).
+- `gate G6 --run --env <ambiente>` (SPEC-0133): em `production` (ou `prod`, `prd`, `producao`, `produção`) a camada `dynamic` não roda, e a evidência diz o motivo. Sem a opção vale ambiente de teste; em outro gate ela é recusada.
+- Exemplos de ferramentas gratuitas por camada em `references/security.md`, com licença, cuidados e a regra de fixar por versão ou hash (SPEC-0133).
+
+### Changed
+- Sem `security.scans` e com `security_scan` vazio, a evidência do G5 avisa `varredura não configurada` (SPEC-0133).
+- Configuração `security` inválida impede o G5 e o G6 de rodar, e a mensagem diz a chave ou a camada (SPEC-0133).
+- Linha do bloco `security` que o leitor de YAML não entende é recusada no `validate`, no G0, no G5, no G6 e no `pr-check`, com o número dela, em vez de sumir em silêncio: chave entre aspas ou repetida, tabulação, recuo diferente, falta de espaço depois dos dois-pontos e valor em mais de uma linha (SPEC-0133).
+
+### Fixed
+- Saída de comando que não é UTF-8 não derruba mais o `gate --run` com traceback: o byte inválido é trocado, e os outros comandos rodam (SPEC-0133).
+
 ## [2026.12.4] - 2026-12-23
 
 ### Added

@@ -100,7 +100,7 @@ Calling or being called by another service, and any key, token or password of th
 | `chave-no-navegador` | look for the secret key in the files and responses that the browser receives | only the server has the key; the browser calls the server | v5.0.0-13.3.1 | build and run with a fake key, and search the public files and the server's responses, errors included: absent; the feature works through the server |
 | `segredo-no-repositorio` | look for keys and passwords in the versioned files | the secret comes from the environment or a vault; the repository has only its name | v5.0.0-13.3.1 | a search in the versioned files and in the git history finds nothing, and fails with a planted fake key; with the variable missing the app says its name, and with a fake value it starts |
 
-A secret scanner in `security_scan` can be the search of `segredo-no-repositorio`; it needs the complete history, not a shallow clone. A key that leaked must be **revoked and replaced**: deleting the line is not enough.
+A secret scanner in `security.scans.secrets` (see *Scans by layer*) can be the search of `segredo-no-repositorio`. Don't put it in the old `security_scan` key, which records the last output line and could leak the value. The scanner needs the complete history, not a shallow clone. A key that leaked must be **revoked and replaced**: deleting the line is not enough.
 
 ## AI (`ia`)
 
@@ -128,6 +128,38 @@ What costs money or capacity per use: AI, SMS and e-mail, report, export, heavy 
 
 **The application's part** is this: limits per person or origin, maximum size, timeout, queue for heavy work, and a spending cap. **The network's part**, a flood of traffic from many machines (DDoS), belongs to the infrastructure (CDN, firewall, provider); no application test proves it. Record it in the infrastructure or in the resilience ADR.
 
+## Scans by layer
+
+`security.scans` declares one command per layer. The project chooses the tools; the gate only runs the commands and records what ran and what is missing.
+
+```yaml
+security:
+  scans:
+    secrets: "gitleaks git --redact=100 ."
+    dependencies: "osv-scanner scan -r ."
+    code: ""                                       # not configured: shown in the evidence
+    iac: "N/A — sem infraestrutura como código"    # waived, with the reason
+    dynamic: "./scripts/zap.sh"                    # G6 only, outside production
+```
+
+| Gate | Layer | Looks for | Free example | License | Care |
+|---|---|---|---|---|---|
+| G5 | `secrets` | keys and passwords in the repository | [Gitleaks](https://github.com/gitleaks/gitleaks): `gitleaks git --redact=100 .` | MIT | keep `--redact=100`, which hides the whole value; `git` reads the history, so a shallow clone hides old leaks; it now receives only security patches |
+| G5 | `dependencies` | packages with known vulnerabilities | [OSV-Scanner](https://google.github.io/osv-scanner/): `osv-scanner scan -r .` | Apache-2.0 | asks the OSV.dev API about the packages (there is an offline mode); exit 128 means that no package was found |
+| G5 | `code` | dangerous patterns in the code | [Semgrep CE](https://docs.semgrep.dev/cli-reference): `semgrep scan --config rules/ --error --metrics=off` | LGPL-2.1 | without `--error` it exits 0 even with findings; `--config auto` contacts the Semgrep registry |
+| G5 | `iac` | insecure infrastructure settings | [Checkov](https://www.checkov.io/2.Basics/CLI%20Command%20Reference.html): `checkov -d . --quiet --compact --skip-download` | Apache-2.0 | `--soft-fail` always exits 0: don't use it here |
+| G6 | `dynamic` | problems in the running application | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/): `docker run -t ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t <staging URL>` | Apache-2.0 | passive scan; a warning alone already exits 2, and `-I` ignores warnings; replace `:stable` with a digest |
+
+The options and licenses were read in the official pages on 2026-12-23, without running the tools: run each command once before declaring it. The person runs the secret scanner, in their own terminal.
+
+- **Pin every tool by version or hash.** A scanner reads all the code and often runs with credentials in CI. In March 2026, [malicious versions of Trivy](https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23) were published and existing tags were moved to them. A tag can move; a hash can't: image by `@sha256:<digest>`, CI action by full commit SHA, binary by version plus checksum.
+- **The exit code decides.** Zero passes, anything else fails, including a tool that isn't installed. Don't end the command with `|| true` or a pipe that hides the code.
+- **All layers of the gate run,** even when one fails, after the gate's other commands. `security_scan` still works, alone or together with the layers, but keep the secret scanner out of it: that key records the last output line.
+- **What is recorded:** the exit code and the last output line, cut at 90 characters. For `secrets`, **only the exit code**, whether it passes or fails: no text from the command reaches the spec or the gate output. An agent never runs a secret scanner directly, only through the gate. To see what it found, the person runs the command in their own terminal.
+- **A missing layer doesn't fail the gate,** but the evidence says `varredura não configurada: code`. Without `security.scans` and with `security_scan` empty, G5 gives the same warning.
+- **Waive** with `"N/A — reason"`; the reason goes to the evidence and **a person decides it**.
+- **`dynamic` never runs in production.** The environment comes from `gate SPEC-X G6 --run --env production`. Case doesn't matter, and `prod`, `prd`, `producao` and `produção` count as production. **Any other name, such as `live` or `prod-eu`, or no `--env`, counts as a test environment and the scan runs.** If your production has another name, pass `--env production`. `--env` is refused in the other gates.
+
 ## Configuration
 
 ```yaml
@@ -137,13 +169,16 @@ security:
     agenda: "reserva de horário"
   waived:                          # not required in the whole project: "reason"
     dinheiro: "o produto não recebe pagamento"
+  scans:                           # one command per layer: see "Scans by layer"
+    secrets: "gitleaks git --redact=100 ."
 ```
 
 - `cases`: what `validate` does with a `proposed` spec without `security`, with `none` without a reason, or with a trigger without a case: error (`fail`), warning (`warn`, the default without the key) or nothing (`off`).
 - `extra`: a new trigger, used like the others.
 - `waived`: a default trigger or one from `extra` that is still accepted, but no longer needs a case. The reason is required and **a person decides it**.
 - When the table exists, its errors always count, in any status and with any `cases`: ID repeated or outside `AB-NN`, unknown trigger, case without a test or with a test that isn't in the plan, and a table row that is outside the table (no first or final bar, blank line in the middle).
-- An invalid `security` configuration fails `validate`, G0 and `pr-check`, and the message says the key.
+- An invalid `security` configuration fails `validate`, G0 and `pr-check`, and G5 and G6 refuse to run; the message says the key or the layer.
+- The same happens with a line of `security` that the reader doesn't understand, and the message says its number: key in quotes or repeated, tab, indentation different from its siblings, no space after the colon, value in more than one line (`>-`, `|`). Write each command in one line; with `: `, ` #` or a `[` at the start, put it in quotes.
 - With `none`, the reason goes on its own line, starting with "N/A" (a list item, quote or bold is fine), and the section has no cases.
 - Specs already approved are not charged for what is missing.
-- `extra` and `waived` take one trigger per line. The one-line form `{upload: "x"}` is refused by `validate`; `{}` means empty.
+- `extra` and `waived` take one trigger per line, and `scans` one layer per line. The one-line form `{upload: "x"}` is refused by `validate`; `{}` means empty.

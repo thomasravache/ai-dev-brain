@@ -1,6 +1,7 @@
 # Configuração SDD do projeto — copiada para docs/specs/sdd-config.yml no primeiro DISCOVER.
 # Lida pelos agentes (comandos dos gates) e por spec_graph.py (base_branch, max_parallel, test_paths,
 # scope_exempt, dependency_manifests). Comandos rodam na raiz do repositório: valide cada um executando-o.
+# Exceção: security.scans.secrets é validado pela pessoa, no terminal dela; a saída pode mostrar o segredo ao agente.
 # Deixe "" quando ainda não existir — e registre o gate como N/A apontando a spec que vai criá-lo.
 
 base_branch: main
@@ -41,7 +42,8 @@ mutation: ""
 # --- Arquitetura e segurança (G3, G5) ---
 # Exemplos: "dotnet test --filter Category=Architecture" | "npx depcruise src" | "lint-imports"
 arch_test: ""
-# Auditoria de dependências + segredos. Exemplos: "npm audit --audit-level=high" | "dotnet list package --vulnerable" | "gitleaks detect"
+# Auditoria de dependências. Exemplos: "npm audit --audit-level=high" | "dotnet list package --vulnerable"
+# Varredura de segredos vai em security.scans.secrets: aqui a última linha da saída é gravada na evidência.
 security_scan: ""
 
 # --- Achados que viram proteção (G4) ---
@@ -53,13 +55,21 @@ guardrails:
   repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
   review_days: 180                 # prazo para rever a proteção; 0 desliga
 
-# --- Casos de abuso (G0) ---
+# --- Casos de abuso (G0) e varreduras por camada (G5, G6) ---
 # A spec declara em `security` o que a mudança toca (acesso, dinheiro, dados-usuario, upload, integracao, ia, recurso-caro)
 # e lista os casos de abuso, cada um com o teste que prova o bloqueio (references/security.md). Sem a chave, vale cases: warn.
 security:
   cases: fail                      # off | warn (só avisa) | fail (reprova o G0), em spec proposed
   extra: {}                        # gatilhos próprios, um por linha: gatilho: "o que ele cobre"
   waived: {}                       # dispensados no projeto inteiro, um por linha: gatilho: "motivo"
+  # Um comando por camada, além do security_scan. "" = não configurada: não reprova, mas aparece na evidência do gate.
+  # Não se aplica? "N/A — motivo". Exemplos de ferramentas gratuitas em references/security.md; fixe a versão ou o hash.
+  scans:
+    secrets: ""                    # G5: segredos no repositório; a evidência guarda só o código de saída
+    dependencies: ""               # G5: dependências com falha conhecida
+    code: ""                       # G5: análise do código
+    iac: ""                        # G5: infraestrutura como código
+    dynamic: ""                    # G6: aplicação no ar; não roda com --env production
 
 # --- CI/CD e ambientes (G5, G6) ---
 # Como conferir o pipeline da branch/PR. Exemplo: "gh pr checks --watch"

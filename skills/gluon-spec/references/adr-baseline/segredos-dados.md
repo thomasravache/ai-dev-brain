@@ -44,7 +44,7 @@ Credencial em código ou log e dado pessoal sem controle são as falhas de segur
 - **Ruim**, porque {{o que custa ou limita}}
 
 ### Confirmação (G3)
-Varredura de segredos em `security_scan`; teste de mascaramento de logs no plano de testes.
+Varredura de segredos em `security.scans.secrets`; teste de mascaramento de logs no plano de testes.
 
 ## Prós e Contras das Opções
 {{| Critério (peso) | Opção A | Opção B |}}

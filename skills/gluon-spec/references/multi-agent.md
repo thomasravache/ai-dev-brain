@@ -58,8 +58,8 @@ Refs: SPEC-0042
 4. Dispatch the **Implementer** → record G2/G3 with `gate SPEC-X G2 --run --cwd <worktree>` and `gate SPEC-X G3 --run --cwd <worktree>` — never copy the Implementer's reported numbers.
    Any report other than DONE/APPROVED → record it at once with `impede` (see *Stops* below) and route it: `SPEC_DEFECT` → Amendment flow; `TEST_DEFECT` → back to the Test-writer; `BLOCKED` → ask the human or create the missing spec.
 5. Dispatch the **Reviewer** → record G4 with `gate SPEC-X G4 --run --cwd <worktree> --by "<reviewer>: <verdict>"`. `CHANGES_REQUESTED` → record each finding with `finding` (the Reviewer suggests the class; the Architect confirms it against `guardrails` and records) → Implementer receives the findings verbatim, with the protection to create for those that ask for a destination (rule commit first, then the fix) → record it with `guard` → Reviewer again. See `references/guardrails.md`.
-6. When every spec of the wave has G4 = PASS → dispatch the **Integrator** → G5 → ask H2 (human).
-7. Dispatch **Release** for staging → G6 (staging). Production only after the user confirms that release in chat → G6 (production).
+6. When every spec of the wave has G4 = PASS → dispatch the **Integrator** → G5 (with the `security.scans` layers; tell the person which ones the evidence shows as not configured) → ask H2 (human).
+7. Dispatch **Release** for staging → G6 (staging). Production only after the user confirms that release in chat, and never with the `dynamic` scan failing → G6 (production), recorded with `--env production` and the staging result in `--evidence` (`references/gates.md`, G6).
 8. G7 for the specs being closed (Relatório de Entrega, docs, changelog) → `index`.
 9. Back to step 1 until `next` is empty and nothing is running.
 
@@ -144,7 +144,8 @@ Report only: VERDICT (APPROVED | CHANGES_REQUESTED); verify result; findings as 
 ```text
 Role: Integrator (SDD) for wave <N> of <epic or spec>.
 Repository: <repo path>. Integration branch <integration branch>. Spec branches with G4 = PASS, in dependency order: <branches>.
-Task: merge each branch (no fast-forward, preserve history), resolving conflicts without dropping behavior — escalate any conflict that needs a design decision. Then run on the merged result: build "<build>", tests "<test>", integration "<test_integration>", E2E "<test_e2e>", architecture "<arch_test>", security "<security_scan>", including contract tests of consumers against real providers. <If the user authorized it: push the integration branch / open the PR and check CI with "<ci>".>
+Task: merge each branch (no fast-forward, preserve history), resolving conflicts without dropping behavior — escalate any conflict that needs a design decision. Then run on the merged result: build "<build>", tests "<test>", integration "<test_integration>", E2E "<test_e2e>", architecture "<arch_test>", security "<security_scan, unless it has a secret scanner>" and the scan layers "<security.scans: dependencies, code, iac>" (all of them, even when one fails), including contract tests of consumers against real providers. <If the user authorized it: push the integration branch / open the PR and check CI with "<ci>".>
+Never run the `secrets` layer or any other secret scanner yourself: it runs only in the Architect's `spec_graph.py gate <SPEC-ID> G5 --run`, which keeps just the exit code, so no secret passes through an agent.
 Do not push, open PRs or merge into <base_branch> unless the packet says the user authorized it.
 Report only: STATUS (DONE | CONFLICT_NEEDS_DECISION | FAIL); merge commit SHAs; G5 evidence (command → result, CI run); failures with diagnosis.
 ```
@@ -157,8 +158,10 @@ Repository: <repo path>. Version/commit to deploy: <SHA or tag> (G5 PASS, H2 app
 <Production only: the user explicitly confirmed this production release in chat at <time>.>
 Read first: the Plano de Rollout of <spec paths>, docs/specs/sdd-config.yml.
 Task: deploy through the pipeline with "<deploy_staging | deploy_production>" using the strategy of the Plano de Rollout (flag, canary, blue-green). Then run smoke "<smoke_test>" and E2E "<test_e2e>" against <staging_url | production_url>, and check the key metrics/alerts listed in the Plano de Rollout for the observation window.
+<Staging only: after the smoke, run the application scan "<security.scans.dynamic>" against <staging_url>.>
+<Production only: never run that scan; the Architect records G6 with `--env production`.>
 Never deploy outside the pipeline. If smoke/E2E fail or metrics degrade: execute the rollback from the Plano de Rollout and report.
-Report only: STATUS (DEPLOYED | ROLLED_BACK | FAIL); pipeline run; version deployed; smoke/E2E results; metrics observed; flag state.
+Report only: STATUS (DEPLOYED | ROLLED_BACK | FAIL); pipeline run; version deployed; smoke/E2E results; application scan result (staging); metrics observed; flag state.
 ```
 
 After G6, the Architect does G7: fills the Relatório de Entrega from the gate evidence (Verificação with one row per test ID), checks the Definition of Done, updates `root_docs` and `changelog` (`spec_graph.py report SPEC-X` as the base), `set <ids> status=implemented`, `validate`, `index`.
