@@ -199,7 +199,7 @@ Present a summary (`brief` for several specs at once) — for an epic: the child
 
 Only after the user answers "Aprovado": `approve <ids> --by <user> --via chat`, and `set <adr-ids> status=accepted` for the ADRs approved with them. One approval of an epic covers the children presented with it. Adjustments → back to step 2.
 
-`h1_policy` can also accept an approval away from the chat, recorded with its link in `--via`: `pr-approval` (teams), the approval of the change request that contains the spec; `pr-comment`, a comment by someone in `approvers` on a change request with only specs. How to read it on each platform, and which comments count: `references/approvals/<platform>.md`. Never write the approval yourself, there or anywhere.
+`h1_policy` can also accept an approval away from the chat, recorded with its link in `--via`. `pr-approval` (teams): the approval of the change request that contains the spec, with the reviewer in `--by`. `pr-comment`: a comment by someone in `approvers` on a change request with only specs. How to read a `pr-comment` on each platform, and which ones count: `references/approvals/<platform>.md`. Never write the approval yourself, there or anywhere.
 
 ### 4. PLAN
 Fill the **Checklist de Implementação** of each approved spec — every phase starts with tests — and append the project's `dod_extra` items to its Definição de Pronto:
@@ -323,7 +323,7 @@ Approved contracts are frozen. When something must change — asked by the user,
 1. Add a row to **Emendas**: new version, date, change, reason, impacted specs.
 2. If the contract changed: bump `contract_version`, update the Mapa de Comportamentos and the test plan, run `validate`.
 3. Run `impacted SPEC-X`. Consumers pinned to the old version become blocked in `waves`/`next` until reviewed.
-4. Ask for human approval (H1) of the amendment, record who and when in the row, and run `approve SPEC-X --by <person> --via ...` (specs with `approved_contract`).
+4. Ask for human approval (H1) of the amendment, record who and when in the row (`<name>, <date>`), and run `approve SPEC-X --by <person> --via ...` (specs with `approved_contract`).
 5. Review every impacted consumer (its own amendment if its contract changes) and update its pin: `set SPEC-Y consumes_contract=[SPEC-X@2]`.
 6. If it came from an impediment: `resolve SPEC-X IMP-NN --resolution "Emenda v2 — ..."`.
 

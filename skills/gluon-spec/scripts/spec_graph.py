@@ -21,7 +21,7 @@ import tempfile
 import time
 import unicodedata
 from collections import Counter, defaultdict, deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 SDD_TOOL_VERSION = "2026.12.7"
@@ -38,8 +38,8 @@ TEST_ID_RE = re.compile(r"\b(?:CH|UT|IT|CT|E2E)-\d{2,}\b")
 TEST_DEF_RE = re.compile(r"\*\*((?:CH|UT|IT|CT|E2E)-\d{2,})\*\*")
 TEST_TAG_RE = re.compile(r"\b(SPEC-\d{4,}):((?:CH|UT|IT|CT|E2E)-\d{2,})\b")
 PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}")
-COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-FENCE_RE = re.compile(r"^[ \t]*```.*?(?:^[ \t]*```[^\n]*$|\Z)", re.DOTALL | re.MULTILINE)
+COMMENT_RE = re.compile(r"<!--(?:-?>|.*?--!?>)", re.DOTALL)  # `<!-->`, `<!--->` e `--!>` também fecham, como no HTML
+FENCE_RE = re.compile(r"^[ \t]*(?P<fence>```|~~~).*?(?:^[ \t]*(?P=fence)[^\n]*$|\Z)", re.DOTALL | re.MULTILINE)
 CONVENTIONAL_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
 WILDCARD_RE = re.compile(r"[*?]")
 CHECKBOX_RE = re.compile(r"^\s*[-*] \[( |x|X)\]", re.MULTILINE)
@@ -319,11 +319,18 @@ def set_meta(text: str, key: str, value) -> str:
     return "\n".join(lines)
 
 
+def fence_after(line: str, fence: str) -> str:
+    """A cerca de código aberta depois desta linha, "```" ou "~~~"; "" = nenhuma. Uma não fecha a outra."""
+    mark = line.lstrip()[:3]
+    if mark not in ("```", "~~~") or fence not in ("", mark):
+        return fence
+    return "" if fence else mark
+
+
 def parse_sections(body: str):
-    sections, heading, buf, fence = [], None, [], False
+    sections, heading, buf, fence = [], None, [], ""
     for line in body.split("\n"):
-        if line.lstrip().startswith("```"):
-            fence = not fence
+        fence = fence_after(line, fence)
         if not fence and line.startswith("## "):
             if heading is not None:
                 sections.append((heading, "\n".join(buf)))
@@ -1810,7 +1817,7 @@ def validate_config(project: Project, add):
     elif h1 == "pr-approval":
         for sid, doc in sorted(project.specs.items()):
             if doc.status in APPROVED_PLUS and not doc.legacy and not doc.scalar("approved_via"):
-                add("WARN", sid, "h1_policy pr-approval: registre approved_via (ex: \"PR #12\") com o revisor em approved_by")
+                add("WARN", sid, "h1_policy pr-approval: registre approved_via (o link https:// do PR) com o revisor em approved_by")
     policy = project.cfg("h2_policy", "per-wave")
     automatic = h2_automatic(project)
     if policy not in ("per-wave", "auto-on-green"):
@@ -4320,10 +4327,9 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
 
 
 def section_bounds(lines, keyword: str):
-    key, start, fence = norm(keyword), None, False
+    key, start, fence = norm(keyword), None, ""
     for i, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            fence = not fence
+        fence = fence_after(line, fence)
         if fence or not line.startswith("## "):
             continue
         if start is not None:
@@ -4818,10 +4824,21 @@ CONTRACT_SECTIONS = {"full": ("Contrato", "Plano de Testes"), "lite": ("Mudança
                      "epic": ("Escopo", "Critérios de Aceite")}
 APPROVED_CONTRACT_RE = re.compile(r"sha256:([0-9a-f]{64});emendas=([0-9]{1,6})")
 # Código fica inteiro: um `<!--` dentro dele aparece para quem lê.
-VISIBLE_RE = re.compile(r"(?P<code>^[ \t]*```.*?(?:^[ \t]*```[^\n]*$|\Z)|`[^`\n]+`)|<!--.*?-->"
-                        r"|(?P<box>^[ \t]*[-*] \[)[xX](?=\])", re.DOTALL | re.MULTILINE)
+VISIBLE_RE = re.compile(rf"(?P<code>{FENCE_RE.pattern}|`[^`\n]+`)|{COMMENT_RE.pattern}"
+                        r"|(?P<box>^[ \t>]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t>]+)+\[)[xX](?=\](?:\s|\Z))", re.DOTALL | re.MULTILINE)
+SECTION_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)*[.)]\s+")
 APPROVAL_LINK_RE = re.compile(r"https://[^\s/?#@]*\w[^\s/?#@]*(?:[/?#]\S*)?")  # sem usuário nem senha antes do host
-NOT_APPROVED_RE = re.compile(r"(?<![a-z])(?:pendente|aguard)|decidido pelo architect")
+# "Aprovado por", já sem acento e em minúsculas: data opcional, o nome e, depois dele, só fim, vírgula, parêntese, travessão ou data.
+DATE_PATTERN = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})"
+APPROVED_CELL = rf"(?:{DATE_PATTERN}\s*(?:[,—–-]\s*)?)?(?P<name>%s)(?:\s*[,(—–].*|\s+(?:-\s+)?{DATE_PATTERN}.*)?"
+ANY_NAME = r"[^\W\d_][^,(—–]*?"  # sem `approvers`, qualquer nome vale
+AGENT_ROLE = r"(?:architect|arquitet[oa]|agente?)"
+NOT_A_NAME_RE = re.compile(rf"\b{AGENT_ROLE}\b|(?:sim|ok|aprovad[oa]|n/a|null|nenhum[a]?)\Z")
+NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|negou|vetad|vetou|cancel|sem aprov|pendent|pendencia"
+                             r"|aguard|falta|conferir|confirmar|em analise|talvez|a definir|tbd\b|not\b|reject|pending"
+                             rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
+# Invisíveis que o isprintable() deixa passar: a célula mostraria um nome e guardaria outro.
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0]")
 # (seção resumida numa linha, seção mostrada em até BRIEF_LINES linhas, título dela no resumo). No lite, o contrato é a mudança.
 BRIEF_SECTIONS = {"full": ("Visão Geral", "Contrato", "Contrato"), "lite": ("", "Mudança Proposta", "O que muda"),
                   "epic": ("Visão", "Escopo", "Escopo")}
@@ -4834,32 +4851,42 @@ def visible(text: str) -> str:
 
 
 def visible_sections(doc: Doc, keyword: str) -> list:
-    return [content for heading, content in parse_sections(visible(doc.body)) if norm(keyword) in norm(heading)]
+    """[(título, conteúdo)] das seções com `keyword` no título, como a pessoa as lê."""
+    return [(heading, content) for heading, content in parse_sections(visible(doc.body)) if norm(keyword) in norm(heading)]
+
+
+def visible_section(doc: Doc, keyword: str) -> str:
+    return next((content for _, content in visible_sections(doc, keyword)), "")
 
 
 def contract_digest(doc: Doc) -> str:
-    """SHA-256 das seções aprovadas. Uma segunda seção com o mesmo nome também conta. Espaço no fim e linha vazia, não."""
+    """SHA-256 das seções aprovadas, com o título sem o número. Uma segunda seção com o mesmo nome também conta. Espaço no fim
+    e linha vazia, não."""
     parts = []
     for keyword in CONTRACT_SECTIONS[doc.tier]:
-        for content in visible_sections(doc, keyword):
-            parts += [f"\0{keyword}", *filter(None, (line.rstrip() for line in content.split("\n")))]
+        for heading, content in visible_sections(doc, keyword):
+            title = SECTION_NUMBER_RE.sub("", heading)
+            parts += [f"\0{keyword}\0{title}", *filter(None, (line.rstrip() for line in content.split("\n")))]
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
 def approved_by_person(cell: str, names: list) -> bool:
-    """A célula "Aprovado por" diz que uma pessoa aprovou? Com `approvers`, precisa citar um deles, pelo nome inteiro."""
-    text = " ".join(re.sub(r"[*`]", " ", norm(cell)).split())
-    if not re.search(r"[^\W_]", text) or text in ("null", "n/a") or NOT_APPROVED_RE.search(text):
+    """A célula "Aprovado por" diz que uma pessoa aprovou, no formato de APPROVED_CELL? Com `approvers`, o nome é um deles, inteiro.
+    Na dúvida, não: recusa, pendência, agente e caractere invisível não contam."""
+    def plain(text):
+        return " ".join(re.sub(r"[*`]", " ", norm(text)).split())
+
+    if not cell.isprintable() or INVISIBLE_RE.search(cell) or NOT_APPROVED_RE.search(plain(cell)):
         return False
-    return not names or any(re.search(rf"(?<![\w.@-]){re.escape(' '.join(norm(name).split()))}(?![\w@-]|\.\w)", text)
-                            for name in names)
+    match = re.fullmatch(APPROVED_CELL % ("|".join(re.escape(plain(name)) for name in names) or ANY_NAME), plain(cell))
+    return bool(match) and not NOT_A_NAME_RE.search(match.group("name"))
 
 
 def approved_amendments(project: Project, doc: Doc) -> int:
     """Quantas linhas de Emendas uma pessoa aprovou. Linha com colunas a mais ou a menos não conta: a célula seria outra."""
     names, problems = approver_settings(project)
     count = 0
-    for header, rows in parse_tables(FENCE_RE.sub("", next(iter(visible_sections(doc, "Emendas")), ""))):
+    for header, rows in parse_tables(FENCE_RE.sub("", visible_section(doc, "Emendas"))):
         cols = [norm(c) for c in header]
         if not problems and "aprovado por" in cols:
             count += sum(len(row) == len(cols) and approved_by_person(row[cols.index("aprovado por")], names) for row in rows)
@@ -4871,22 +4898,32 @@ def contract_record(project: Project, doc: Doc) -> str:
     return f"sha256:{contract_digest(doc)};emendas={approved_amendments(project, doc)}"
 
 
+APPROVED_FORMAT = "\"Aprovado por\" no formato `nome, data` (recusa, pendência e agente não contam)"
+
+
 def contract_problem(project: Project, doc: Doc) -> str:
     """Por que o contrato não é o que a pessoa aprovou; "" = é, ou a spec não tem `approved_contract`."""
     written = approval_fields(doc)["approved_contract"]
     if doc.status not in APPROVED_PLUS or not written:
         return ""
     record = APPROVED_CONTRACT_RE.fullmatch(doc.scalar("approved_contract"))
+    if doc.tier not in TIERS:
+        return f"tier inválido '{doc.tier}': não dá para conferir o contrato aprovado"
     if written > 1 or not record:
         return "approved_contract malformado: é gravado só pelo `approve`; recupere o valor no histórico do git"
     if contract_digest(doc) == record.group(1) or approved_amendments(project, doc) > int(record.group(2)):
         return ""
     return ("contrato ou plano de testes mudou depois do H1, sem emenda aprovada: desfaça a mudança, ou registre a linha em "
-            f"Emendas e, com o nome de quem aprovou, rode `approve {doc.id}`")
+            f"Emendas, com {APPROVED_FORMAT}, e rode `approve {doc.id}`")
 
 
 def h1_problem(project: Project, doc: Doc) -> str:
-    """Por que a spec não está pronta para uma pessoa aprovar; "" = proposta, com G0 PASS. O G0 do épico é o `validate`."""
+    """Por que o `approve` recusaria dar o H1 a esta spec; "" = ela só espera a pessoa."""
+    return g0_problem(project, doc) or record_problem(project, doc, approved_doc(project, doc, "pessoa", "chat"), "pessoa", "chat")
+
+
+def g0_problem(project: Project, doc: Doc) -> str:
+    """Por que a spec não espera o H1; "" = proposta, sem impedimento e com G0 PASS. O G0 do épico é o `validate`."""
     damage = damaged_approval(doc)
     if damage:
         return damage
@@ -4898,7 +4935,7 @@ def h1_problem(project: Project, doc: Doc) -> str:
     errors = spec_errors(project, doc)
     if errors:
         return f"sem G0: o `validate` aponta {len(errors)} erro(s), como: {errors[0]}"
-    if doc.tier != "epic" and (gate_table(doc) or {}).get("G0", {}).get("status") != "PASS":
+    if not passed_g0(project, doc):
         return "sem G0 = PASS no Registro de Gates"
     return ""
 
@@ -4906,14 +4943,16 @@ def h1_problem(project: Project, doc: Doc) -> str:
 def approval_problem(project: Project, doc: Doc) -> str:
     """Por que o `approve` não pode registrar esta spec; "" = pode: espera o H1, ou tem emenda aprovada ainda não registrada."""
     if damaged_approval(doc) or doc.status not in APPROVED_PLUS:
-        return h1_problem(project, doc)
+        return g0_problem(project, doc)
+    if doc.tier not in TIERS:
+        return f"tier inválido '{doc.tier}'"
     if not approval_fields(doc)["approved_contract"]:
         return "já aprovada, sem approved_contract: não dá para saber o que mudou desde o H1"
     record = APPROVED_CONTRACT_RE.fullmatch(doc.scalar("approved_contract"))
     if not record:
         return contract_problem(project, doc)
     if approved_amendments(project, doc) <= int(record.group(2)):
-        return "já aprovada, e nenhuma linha nova de Emendas diz em \"Aprovado por\" que uma pessoa aprovou"
+        return f"já aprovada, e nenhuma linha nova de Emendas tem {APPROVED_FORMAT}"
     return ""
 
 
@@ -4932,15 +4971,15 @@ def cmd_approve(project: Project, ids, by: str, via: str) -> int:
         doc = project.specs.get(sid) if SPEC_ID_RE.match(sid) else None
         problem = approval_problem(project, doc) if doc else "spec não encontrada"
         refused += [f"{sid}: {problem}"] if problem else []
-    if not refused:
-        docs = {sid: project.specs[sid] for sid in ids}
-        for sid, doc in docs.items():  # em memória, para conferir o lote já aprovado antes de gravar
-            project.specs[sid] = approved_doc(project, doc, name, via)
-        refused = [f"{sid}: {problem}" for sid in ids for problem in [record_problem(project, docs[sid], name, via)] if problem]
+    approved = {}
+    for sid in () if refused else ids:  # em memória, para conferir o lote já aprovado antes de gravar
+        approved[sid] = approved_doc(project, project.specs[sid], name, via)
+        problem = record_problem(project, project.specs[sid], approved[sid], name, via)
+        refused += [f"{sid}: {problem}"] if problem else []
     if refused:
         die("nada foi aprovado. " + "; ".join(map(printable, refused)))
-    write_all(project, {project.specs[sid].path: project.specs[sid].text for sid in ids})
-    for sid, doc in docs.items():
+    write_all(project, {doc.path: doc.text for doc in approved.values()})
+    for sid, doc in ((sid, project.specs[sid]) for sid in ids):
         print(f"{sid}: aprovada por {name} em {today()}, via {via}" if doc.status == "proposed" else
               f"{sid}: emenda registrada; o contrato aprovado agora é o atual")
     adrs = list(dict.fromkeys(adr.id for sid in ids for adr in new_adrs(project, project.specs[sid])))
@@ -4960,13 +4999,16 @@ def approved_doc(project: Project, doc: Doc, name: str, via: str) -> Doc:
     return Doc(doc.path, text)
 
 
-def record_problem(project: Project, old: Doc, name: str, via: str) -> str:
-    """O que há de errado na spec já com a aprovação registrada; "" = nada."""
-    doc = project.specs[old.id]
+def record_problem(project: Project, old: Doc, doc: Doc, name: str, via: str) -> str:
+    """O que há de errado em `doc`, que é a spec `old` já com a aprovação registrada; "" = nada."""
     if damaged_approval(doc) or not has_h1(doc) or old.status == "proposed" and (
             (doc.scalar("approved_by"), doc.scalar("approved_via")) != (name, via)):
         return "o frontmatter não guarda essa aprovação como foi dada (confira --by, --via e os campos approved_*)"
-    errors = spec_errors(project, doc)
+    project.specs[old.id] = doc
+    try:
+        errors = spec_errors(project, doc)
+    finally:
+        project.specs[old.id] = old
     return f"aprovada, o `validate` a reprovaria: {errors[0]}" if errors else ""
 
 
@@ -5005,16 +5047,23 @@ def cmd_brief(project: Project, ids) -> int:
     unknown = [sid for sid in ids if sid not in project.specs]
     if unknown:
         die(f"spec não encontrada: {printable(', '.join(unknown))}")
-    problems = {sid: h1_problem(project, project.specs[sid]) for sid in ids or sorted(project.specs)
+    blocked = approver_settings(project)[1]  # com `approvers` malformado, o `approve` recusaria todas
+    problems = {sid: h1_problem(project, project.specs[sid]) or "; ".join(blocked) for sid in ids or sorted(project.specs)
                 if ids or project.specs[sid].status == "proposed"}
     waiting = [sid for sid, problem in problems.items() if not problem]
     print(f"{len(waiting)} spec(s) à espera do H1" if waiting else "Nenhuma spec à espera do H1.")
     for sid in waiting:
         print("\n" + "\n".join(brief_block(project, project.specs[sid])))
-    if ids:
-        for sid in (sid for sid, problem in problems.items() if problem):
-            print(f"\n{sid}, sem resumo: {short(problems[sid])}")
+    for sid, problem in problems.items():
+        if problem and (ids or passed_g0(project, project.specs[sid])):  # rascunho só aparece quando a pessoa pergunta por ele
+            print(f"\n{sid}, sem resumo: {short(problem)}")
     return 0
+
+
+def passed_g0(project: Project, doc: Doc) -> bool:
+    if doc.tier == "epic":
+        return not spec_errors(project, doc)
+    return (gate_table(doc) or {}).get("G0", {}).get("status") == "PASS"
 
 
 def short(text: str, limit: int = 200) -> str:
@@ -5025,13 +5074,14 @@ def short(text: str, limit: int = 200) -> str:
 
 def opening_lines(doc: Doc, keyword: str) -> list:
     """As linhas da seção até a primeira subseção, sem as vazias e sem as cercas dos blocos de código."""
-    lines, fence = [], False
-    for line in next(iter(visible_sections(doc, keyword)), "").split("\n"):
-        if line.lstrip().startswith("```"):
-            fence = not fence
-        elif line.startswith("### ") and not fence:
+    lines, fence = [], ""
+    for line in visible_section(doc, keyword).split("\n"):
+        before, fence = fence, fence_after(line, fence)
+        if before != fence:
+            continue
+        if line.startswith("### ") and not fence:
             break
-        elif line.strip():
+        if line.strip():
             lines.append(line.rstrip())
     return lines
 
@@ -5347,6 +5397,16 @@ def sharing_files(project: Project, doc: Doc, scope) -> list:
             and not (doc.status == "in-progress" and o.id in scope and doc.id < o.id) and touches_overlap(doc, o)]
 
 
+def failed_gate(doc: Doc) -> str:
+    """O gate com reprovações seguidas demais desde a última retomada, e o que fazer; "" = nenhum."""
+    history, gates = gate_history(doc), gate_table(doc) or {}
+    for gate in GATE_ROWS:
+        fails = attempts_since_resume(history, gate)
+        if fails >= FAIL_STREAK_LIMIT and not gate_ok(gates, gate):
+            return f"{fails} reprovações seguidas em {gate}: registre `impede {doc.id} --type falha` e aguarde a resolução"
+    return ""
+
+
 def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
     """Por que uma spec do escopo não pode andar sem a pessoa; "" = pode, ou já foi entregue. Na dúvida, não pode."""
     damage = damaged_approval(doc)
@@ -5360,17 +5420,14 @@ def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
     if open_questions(doc):
         return f"{len(open_questions(doc))} questão(ões) em aberto: a resposta é de uma pessoa"
     if not has_h1(doc):
-        return NO_H1
+        return failed_gate(doc) or NO_H1
     changed = contract_problem(project, doc)
     if changed:
         return changed
     if doc.tier == "epic":
         return ""
-    history, gates = gate_history(doc), gate_table(doc) or {}
-    for gate in GATE_ROWS:
-        fails = attempts_since_resume(history, gate)
-        if fails >= FAIL_STREAK_LIMIT and not gate_ok(gates, gate):
-            return f"{fails} reprovações seguidas em {gate}: registre `impede {doc.id} --type falha` e aguarde a resolução"
+    if failed_gate(doc):
+        return failed_gate(doc)
     if doc.status == "approved":
         damaged = [dep for dep in doc.list("depends_on") if dep in project.specs and damaged_approval(project.specs[dep])]
         if damaged:
@@ -5378,7 +5435,8 @@ def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
         state, label = readiness(project, doc)
         if state != "ready":
             return label
-    elif pending_gate(doc) == "H2" and not (h2_automatic(project) and gates["G5"]["status"] == "PASS"):
+    elif pending_gate(doc) == "H2" and not (
+            h2_automatic(project) and gate_table(doc)["G5"]["status"] == "PASS"):
         return "espera o H2: a integração precisa da aprovação de uma pessoa"
     if plan is None:
         return "ciclo em depends_on impede o planejamento: " + "; ".join(" → ".join(c) for c in find_cycles(project))
@@ -5388,7 +5446,10 @@ def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
 
 def check_note(project: Project):
     """Onde fica a anotação de "conferi as aprovações": na pasta do git desta worktree, fora da árvore; None sem git."""
-    folder = git_path(project.spec_root if project.private else project.root, "--git-dir")
+    try:
+        folder = git_path(project.spec_root if project.private else project.root, "--git-dir")
+    except OSError:  # sem o programa git
+        return None
     return folder / "sdd" / "approvals-checked.json" if folder else None
 
 
@@ -5399,8 +5460,8 @@ def checked_wait(mandate: dict, waiting: list) -> dict:
 
 def already_checked(project: Project, mandate: dict, waiting: list, clock: dt.datetime) -> bool:
     """As aprovações desta espera já foram conferidas dentro do prazo? Na dúvida, não: conferir de novo é barato."""
+    path = check_note(project)
     try:
-        path = check_note(project)
         note = json.loads(path.read_text(encoding="utf-8")) if path else None
     except (OSError, ValueError, RecursionError):
         return False
@@ -5411,17 +5472,31 @@ def already_checked(project: Project, mandate: dict, waiting: list, clock: dt.da
             and at <= clock < at + dt.timedelta(minutes=recheck_minutes(project)[0]))
 
 
-def note_check(project: Project, mandate: dict, waiting: list, clock: dt.datetime):
-    """Anota a conferência. Sem onde gravar, só avisa: quem conferiu recebe a resposta do mesmo jeito."""
+def note_check(project: Project, mandate: dict, waiting: list, clock: dt.datetime, keep: bool) -> str:
+    """Anota a conferência e devolve por que não deu; "" = deu. Com `keep` falso, só descobre se daria, gravando de verdade (disco
+    cheio e ambiente restrito não aparecem nas permissões) e sem deixar nada."""
+    path, temp = check_note(project), None
+    if path is None:
+        return "sem repositório git"
+    new_folder = not path.parent.exists()
     try:
-        path = check_note(project)
-        if path is None:
-            raise OSError(None, "sem repositório git")
+        if path.is_dir():
+            return f"{path.name} é uma pasta"
         path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps({**checked_wait(mandate, waiting), "at": clock.isoformat()}) + "\n", encoding="utf-8")
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as file:
+            temp = Path(file.name)
+            json.dump({**checked_wait(mandate, waiting), "at": clock.isoformat()}, file)
+        if keep:
+            os.replace(temp, path)
+        return ""
     except OSError as error:
-        print(f"aviso: a conferência não ficou anotada ({error.strerror}); o próximo `mandate next` vai pedi-la de novo",
-              file=sys.stderr)
+        return error.strerror or str(error)
+    finally:
+        with suppress(OSError):
+            if temp:
+                temp.unlink(missing_ok=True)
+            if new_folder:
+                path.parent.rmdir()  # com a anotação dentro, não sai
 
 
 def mandate_wait(project: Project, mandate: dict, plan, skipped: list, clock: dt.datetime, checked: bool) -> dict:
@@ -5430,22 +5505,29 @@ def mandate_wait(project: Project, mandate: dict, plan, skipped: list, clock: dt
     problems = {doc.id: h1_problem(project, doc) for doc in pending}
     waiting = sorted(sid for sid, problem in problems.items() if not problem)
     drafts = [doc for doc in pending if problems[doc.id]]
-    if waiting and checked:
-        note_check(project, mandate, waiting, clock)
-    elif waiting and not already_checked(project, mandate, waiting, clock):
-        ids = ", ".join(waiting)
-        return {"kind": "check_approvals", "spec": waiting[0], "step": (
-            f"APPROVAL (H1): {ids} — confira se a pessoa já aprovou, onde a h1_policy manda (references/approvals/). Aprovou: "
-            "`approve <specs> --by <nome> --via <chat ou link>`. Não há aprovação nova: `mandate next --approvals-checked`. "
-            "Nunca aprove por ela")}
+    ids, wait = ", ".join(waiting), ""
+    blocked = "; ".join(approver_settings(project)[1])
+    if waiting and blocked:
+        wait = f"; esperam o H1: {ids}, mas o `approve` recusaria todas: {blocked}"
+    elif waiting:
+        wait = f"; esperam o H1: {ids}"
+        if checked or not already_checked(project, mandate, waiting, clock):
+            unsaved = note_check(project, mandate, waiting, clock, keep=checked)
+            if not unsaved and not checked:
+                return {"kind": "check_approvals", "spec": waiting[0], "step": (
+                    f"APPROVAL (H1): {ids} — confira se a pessoa já aprovou, onde a h1_policy manda (references/approvals/). Aprovou: "
+                    "`approve <specs> --by <nome> --via <chat ou link>`. Não há aprovação nova: `mandate next --approvals-checked`. "
+                    "Nunca aprove por ela")}
+            if unsaved:  # pedir a conferência aqui a repetiria para sempre
+                wait += f". A conferência das aprovações não pôde ser anotada ({printable(unsaved)}): confira uma vez, antes de parar"
     if drafts:
         doc = min(drafts, key=lambda d: (plan[0].get(d.id, 0) if plan else 0, d.id))
         record = "" if doc.tier == "epic" else " e registre o G0 = PASS"
         return {"kind": "write_spec", "spec": doc.id, "step": (
             f"SPEC (G0): escreva {doc.id} até o `validate {doc.id}` sair limpo{record}. Pare aí e nunca a aprove: o H1 é de uma "
-            "pessoa. Dúvida que só ela responde vai para Questões em Aberto")}
-    return {"action": "stop", "reason": "no_work", "detail": (
-        f"{mandate['id']}: nenhuma spec do escopo pode andar sem a pessoa" + (f"; esperam o H1: {', '.join(waiting)}" if waiting else ""))}
+            f"pessoa. Dúvida que só ela responde vai para Questões em Aberto. Falta agora: {short(problems[doc.id], 400)}{wait}")}
+    return {"action": "stop", "reason": "no_work",
+            "detail": f"{mandate['id']}: nenhuma spec do escopo pode andar sem a pessoa{wait}"}
 
 
 def mandate_answer(project: Project, clock: dt.datetime, checked: bool = False) -> dict:
@@ -7157,6 +7239,8 @@ def cmd_set(project: Project, args):
     pairs = [a.split("=", 1) for a in args if "=" in a]
     if not ids or not pairs:
         die("uso: set ID [ID ...] chave=valor [chave=valor ...]")
+    if any("approved_contract" in key for key, _ in pairs):
+        die("approved_contract é a prova do que a pessoa aprovou: só o `approve` a grava")
     docs = []
     for i in ids:
         doc = project.specs.get(i) or project.adrs.get(i)

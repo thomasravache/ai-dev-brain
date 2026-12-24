@@ -172,7 +172,8 @@ change_flow_reason: ""
 # (references/approvals/ da skill). Em todas, `spec_graph.py approve` grava quem, quando, onde e o contrato aprovado.
 h1_policy: chat
 # Quem pode aprovar, como nome=plataforma:login (ex: [ana=github:ana-souza]). O nome é o do `approve --by` e o da coluna
-# "Aprovado por" das Emendas. Lista vazia = qualquer nome vale; com pr-comment ela é obrigatória.
+# "Aprovado por" das Emendas. Lista vazia = qualquer nome vale; com pr-comment ela é obrigatória. Declare desde o começo:
+# mudar a lista depois de um H1 muda quais linhas de Emendas contam.
 approvers: []
 
 # --- Aprovação humana da integração (H2) ---
