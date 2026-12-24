@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0137]
 consumes_contract: [SPEC-0127@2]
-contract_version: 1
+contract_version: 2
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, hooks/**, commands/**, tests/plugin/**, README.md, .claude-plugin/plugin.json]
 adrs: [ADR-0029]
@@ -167,6 +167,17 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-24T13:07:34Z | review | major | escopo-alem-da-worktree | 5822193: no modo privado, o hook continua em qualquer worktree e em outro clone do mesmo repositório |  |  |  |
+| ACH-02 | 2026-12-24T13:07:34Z | review | major | mandato-de-outro-clone | 5822193: mandato que chega pelo git faz a sessão de quem não o autorizou trabalhar, e o health_command do repositório roda sem pedido de permissão |  |  |  |
+| ACH-03 | 2026-12-24T13:07:34Z | review | minor | doc-que-engana | 5822193: o texto não diz o que fazer se a pessoa pedir para parar; o guia não cita monorepo, passo repetido nem hook morto no meio; o comando não mostra que o agente decide dúvidas |  |  |  |
+| ACH-04 | 2026-12-24T13:07:34Z | review | minor | caso-de-borda-sem-saida | 5822193: folga curta para abrir o Python, saída diferente de 0 com stdout fechado e erro cortado no começo do traceback |  |  |  |
+| ACH-05 | 2026-12-24T13:07:35Z | review | minor | texto-invisivel-aceito | 5822193: U+E0100, U+FE0F, U+3164 e U+2800 saem crus no texto do hook |  |  |  |
+| ACH-06 | 2026-12-24T13:07:35Z | review | minor | regra-sem-teste | 5822193: 25 de 45 quebras propositais passam, várias no comando (não esperar o sim, sempre liberar merge) e no guia (laço sem fim) |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
