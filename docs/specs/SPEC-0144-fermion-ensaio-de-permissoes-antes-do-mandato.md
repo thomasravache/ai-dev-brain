@@ -5,7 +5,7 @@ tier: full
 type: feature
 user_facing: false
 security: [acesso]
-status: proposed
+status: approved
 created: 2026-12-24
 parent: SPEC-0124
 depends_on: [SPEC-0129]
@@ -16,8 +16,10 @@ touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, s
 adrs: [ADR-0029]
 external: []
 size: S
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-24
+approved_via: chat
+approved_contract: sha256:8114abe9295afa52c5771d713ae612a80ec48a6e7da0b678ff7cc4c3688b215c;emendas=0
 ---
 
 # SPEC-0144 — fermion: ensaio de permissões antes do mandato
@@ -157,7 +159,16 @@ Nenhuma
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-07 e IT-01, com a tag `SPEC-0144:<ID>`, falhando pelo motivo certo
+- [ ] Green: `mandate rehearse`, aviso no `mandate start` e item no `mandate report`
+- [ ] Green: documentação da skill e modelo do `sdd-config`
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
