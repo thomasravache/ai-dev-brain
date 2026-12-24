@@ -178,7 +178,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; suítes afetadas 4/6: gluon-spec exit 1 (red: FAILED (failures=110, skipped=1)); neutrino-vault exit 0 (verde: OK); plugin exit 0 (verde: OK); mcp exit 0 (verde: OK) — 0016133 | 2026-12-24 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 32029ae | 2026-12-24 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 6297957 | 2026-12-24 |
-| G4 Review | FAIL | CHANGES_REQUESTED em fb62fd6: 1 major (docker-compose aceito em ensaiar) e minors; os achados da primeira revisão estão resolvidos | 2026-12-24 |
+| G4 Review | FAIL | CHANGES_REQUESTED em 3278638: 1 major (executor de tarefas seguido de test esconde deploy); o major do docker-compose está resolvido | 2026-12-24 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -187,11 +187,13 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ### Histórico de reprovações
 - G4 FAIL 2026-12-24 — CHANGES_REQUESTED em 0edda4d: 3 majors (comandos perigosos comuns aceitos em ensaiar) e 7 minors — f80373f
 - G4 FAIL 2026-12-24 — CHANGES_REQUESTED em fb62fd6: 1 major (docker-compose aceito em ensaiar) e minors; os achados da primeira revisão estão resolvidos — 9ce88ec
+- G4 FAIL 2026-12-24 — CHANGES_REQUESTED em 3278638: 1 major (executor de tarefas seguido de test esconde deploy); o major do docker-compose está resolvido — 8a4c79b
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
+| IMP-01 | 2026-12-24 | G4 | falha | terceira reprovação seguida do G4: cada correção da lista de programas abriu uma exceção nova. Falta decidir se a regra perde as exceções ou se a lista segue como está | trocar a regra para só aceitar a forma simples; incluir docker-compose e os executores que chamam outro programa | thomas |  |  |
 
 ## Registro de Achados
 <!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
@@ -211,6 +213,9 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-12 | 2026-12-24T08:40:07Z | review | minor | caso-de-borda-sem-saida | fb62fd6: pasta que não aceita trava faz o --record falhar sempre, e a lista não avisa quando o .lock não abre | teste:skills/gluon-spec/tests/test_rehearsal.py::test_a_file_system_without_locks | falhou em bc752b0, antes da correção; passa em 3278638 (também test_a_lock_that_does_not_open) (manual) | 2027-06-22 |
 | ACH-13 | 2026-12-24T08:40:07Z | review | minor | cautela-demais | fb62fd6: php artisan test, php -l, node --check, node --test e deno task lint caem em só mostrar | teste:skills/gluon-spec/tests/test_rehearsal.py::test_real_checks_of_many_languages_are_rehearsed | falhou em bc752b0, antes da correção; passa em 3278638 (manual) | 2027-06-22 |
 | ACH-14 | 2026-12-24T08:40:07Z | review | minor | regra-sem-teste | fb62fd6: 10 de 40 quebras propositais passam: palavras em português, --push/--prod, executor com opção no meio ou com texto, valor de atribuição e gravação sem fcntl | teste:skills/gluon-spec/tests/test_rehearsal.py::test_only_the_simple_form_is_rehearsed | com os testes de bc752b0, 36 quebras propositais numa cópia foram pegas, inclusive as cinco do achado (manual) | 2027-06-22 |
+| ACH-15 | 2026-12-24T08:57:43Z | review | major | comando-perigoso-aceito | 3278638: executor de tarefas (turbo, nx, lerna, mise run) seguido de test esconde o resto da linha, e npx turbo run test deploy fica em ensaiar |  |  |  |
+| ACH-16 | 2026-12-24T08:57:43Z | review | minor | texto-invisivel-aceito | 3278638: seletor ideográfico dentro de uma palavra faz "não aprovado" contar como aprovação |  |  |  |
+| ACH-17 | 2026-12-24T08:57:43Z | review | minor | regra-sem-teste | 3278638: 5 de 16 quebras propositais passam: mise sem olhar o --, opção no lugar do programa e qualquer erro de trava aceito como sem trava |  |  |  |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
