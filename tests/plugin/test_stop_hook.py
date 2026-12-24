@@ -6,7 +6,9 @@ Interface que estes testes exigem de `hooks/stop.py`, a mesma do `hooks/session_
 
 - `PLUGIN_ROOT`: a pasta acima de hooks/ (`Path(__file__)`), nunca o cwd;
 - `run_cli(argv, cwd, timeout) -> subprocess.CompletedProcess`: único ponto que abre processo (lista de argumentos, sem
-  shell). Não engole exceções: passou do prazo, encerra o processo e levanta `subprocess.TimeoutExpired`;
+  shell). Não engole exceções. Passou do prazo: pede ao processo que termine (SIGTERM), espera até `GRACE_SECONDS`, só então o
+  mata, e levanta `subprocess.TimeoutExpired`;
+- `GRACE_SECONDS`: a folga entre o pedido e a morte, lida na hora do uso; somada ao prazo, fica abaixo dos 5 s;
 - `main(stdin=None, stdout=None, stderr=None, runner=run_cli) -> int`: devolve sempre 0. `runner(argv, cwd, timeout)` é
   chamado no máximo uma vez, com `[<python>, <PLUGIN_ROOT>/skills/gluon-spec/scripts/spec_graph.py, "mandate", "next",
   "--json"]`, a raiz do repositório do `cwd` e no máximo 4 s;
@@ -20,7 +22,8 @@ processo; tarefa em segundo plano de tipo desconhecido, ou sem `status`, conta c
 que `action` e código de saída não combinam é erro. Tarefa com `status` completed, failed ou killed já terminou e não conta.
 
 O IT-01 e o CT-01 usam a CLI real num repositório temporário, com HOME e configuração do git próprios. O prazo é provado com um
-executor falso, e o `run_cli`, com um processo que dorme e um prazo curto: nenhum teste espera os 4 s.
+executor falso, e o `run_cli`, com processos de verdade e prazos curtos: nenhum teste espera os 4 s. Um processo só é conferido ou
+encerrado pelo PID que o próprio teste recebeu dele.
 """
 import datetime as dt
 import importlib.util
@@ -29,12 +32,14 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 HOOK = REPO / "hooks" / "stop.py"
@@ -107,9 +112,30 @@ class FakeRunner:
         return subprocess.CompletedProcess(argv, self.code, stdout=out, stderr=self.stderr)
 
 
+class ShortRunner(FakeRunner):
+    """O `run_cli` de verdade com um prazo curto no lugar do que o hook pediu; `argv` troca o comando."""
+
+    def __init__(self, hook, seconds, argv=None):
+        super().__init__()
+        self.hook, self.seconds, self.argv = hook, seconds, argv
+
+    def __call__(self, argv, cwd=None, timeout=None):
+        self.calls.append({"argv": list(argv), "cwd": cwd, "timeout": timeout})
+        return self.hook.run_cli(self.argv or argv, cwd, self.seconds)
+
+
+def running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class HookTest(unittest.TestCase):
     def setUp(self):
         need_hook(self)
+        self.gone = set()
         self.hook = load_module(HOOK, "fermion_stop")
         for name in ("main", "run_cli"):
             self.assertTrue(callable(getattr(self.hook, name, None)), f"hooks/stop.py não define {name}()")
@@ -166,6 +192,33 @@ class HookTest(unittest.TestCase):
         out, err = self.run_hook(FakeRunner(answer), **extra)
         self.assertEqual(err, "")
         return self.reason_of(out)
+
+    def with_growing_deadline(self, mark, argv, event):
+        """Passa do prazo com o processo já pronto, isto é, depois de gravar `mark`: numa máquina ocupada, tenta com mais tempo.
+        Devolve (o primeiro PID de `mark`, segundos que o hook levou)."""
+        for seconds in (1, 2, 3):
+            started = time.monotonic()
+            result = self.run_raw(io.StringIO(json.dumps(event)), ShortRunner(self.hook, seconds, argv))
+            elapsed = time.monotonic() - started
+            self.pids = [int(pid) for pid in mark.read_text().split()] if mark.exists() else []
+            for pid in self.pids:
+                self.addCleanup(self.end, pid)
+            self.assert_gave_up(result)
+            if self.pids:
+                return self.pids[0], elapsed
+        self.fail("o processo não ficou pronto em 3 s")
+
+    def end(self, pid):
+        """Encerra o que o teste iniciou e ainda roda; o que já se viu terminado não é tocado, porque o número pode ser de outro."""
+        if pid not in self.gone and running(pid):
+            os.kill(pid, signal.SIGKILL)
+
+    def assert_gone(self, *pids):
+        end = time.monotonic() + 1  # quem recolhe um órfão é o sistema, um instante depois
+        while time.monotonic() < end and any(running(pid) for pid in pids if pid not in self.gone):
+            time.sleep(0.02)
+        self.gone.update(pid for pid in pids if not running(pid))
+        self.assertEqual([pid for pid in pids if pid not in self.gone], [], "processo que continuou rodando")
 
     def assert_silent(self, result):
         """Deixou parar sem interferir: nada na saída, nem aviso."""
@@ -467,6 +520,41 @@ class ProcessTest(HookTest):
         time.sleep(0.2)
         self.assertEqual(mark.read_text() if mark.exists() else "", before, "o processo continuou rodando")
 
+    def test_the_grace_fits_in_the_timeout_of_the_hook(self):
+        """SPEC-0130:UT-03 — prazo do comando mais a folga, com sobra para o Python abrir e ler a entrada."""
+        runner = FakeRunner()
+        self.run_hook(runner)
+        self.assertGreater(self.hook.GRACE_SECONDS, 0)
+        self.assertLessEqual(runner.calls[0]["timeout"] + self.hook.GRACE_SECONDS, HOOK_TIMEOUT - 0.3)
+
+    @unittest.skipUnless(os.name == "posix", "o sistema não tem sinal de término")
+    def test_who_ends_when_asked_has_time_to_clean_up(self):
+        """SPEC-0130:UT-03 — o pedido vem antes da morte, e o hook não espera a folga inteira de quem já saiu."""
+        clean = self.base / "limpo"
+        code = ("import pathlib, signal, sys, time\n"
+                f"def leave(*_):\n    time.sleep(0.3)\n    pathlib.Path({str(clean)!r}).touch()\n    sys.exit()\n"
+                "signal.signal(signal.SIGTERM, leave)\n")
+        with mock.patch.object(self.hook, "GRACE_SECONDS", 10):
+            pid, elapsed = self.past_the_deadline(code)
+        self.assertTrue(clean.exists(), "morreu sem tempo de limpar")
+        self.assertLess(elapsed, HOOK_TIMEOUT)
+        self.assert_gone(pid)
+
+    @unittest.skipUnless(os.name == "posix", "o sistema não tem sinal de término")
+    def test_who_ignores_the_request_is_killed(self):
+        """SPEC-0130:UT-03 — dentro dos 5 s."""
+        with mock.patch.object(self.hook, "GRACE_SECONDS", 0.3):
+            pid, elapsed = self.past_the_deadline("import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n")
+        self.assertLess(elapsed, HOOK_TIMEOUT)
+        self.assert_gone(pid)
+
+    def past_the_deadline(self, code):
+        """Roda o hook com um comando que prepara os sinais com `code`, diz o PID e dorme. Devolve (PID, segundos)."""
+        mark = self.base / "pid"
+        code += (f"import os, pathlib, time\nready = pathlib.Path({str(mark)!r})\nready.with_name('novo').write_text(str(os.getpid()))\n"
+                 "ready.with_name('novo').replace(ready)\nfor _ in range(200):\n    time.sleep(0.1)\n")  # acaba sozinho em 20 s
+        return self.with_growing_deadline(mark, [sys.executable, "-c", code], self.event())
+
     def test_as_a_script_it_always_ends_with_zero(self):
         """SPEC-0130:UT-03 — processo de verdade: entrada estragada, pasta sem projeto e terminal sem UTF-8."""
         env = isolated_env(self.base / "env")
@@ -493,7 +581,7 @@ class ProcessTest(HookTest):
 
 # ---------------------------------------------------------------- IT-01 e CT-01
 
-class RealProjectTest(unittest.TestCase):
+class RealProjectTest(HookTest):
     """Repositório temporário com a CLI real: a SPEC-0001, aprovada, e a SPEC-0002, ainda rascunho."""
 
     @classmethod
@@ -523,10 +611,8 @@ class RealProjectTest(unittest.TestCase):
                               capture_output=True, encoding="utf-8", timeout=60, check=False)
 
     def setUp(self):
-        need_hook(self)
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name).resolve() / "projeto com espaço"
+        super().setUp()
+        self.root = self.base / "projeto com espaço"
         shutil.copytree(self.shared / "base", self.root)
 
     def mandate(self, *args):
@@ -548,7 +634,7 @@ class RealProjectTest(unittest.TestCase):
         return json.dumps({"session_id": "it", "cwd": str(cwd or self.root), "hook_event_name": "Stop", "stop_hook_active": False,
                            "last_assistant_message": SECRET, "background_tasks": [], "session_crons": []})
 
-    def hook(self, cwd=None):
+    def at_stop(self, cwd=None):
         """O hook como o Claude Code o chama, de outra pasta; devolve o texto de continuação, ou None quando deixou parar."""
         started = time.monotonic()
         out = subprocess.run([sys.executable, str(HOOK)], input=self.stdin(cwd).encode(), cwd=self.shared, env=self.env,
@@ -564,7 +650,7 @@ class RealProjectTest(unittest.TestCase):
     def test_it_continues_with_a_mandate_and_stops_after_it_ends(self):
         """SPEC-0130:IT-01"""
         before = files(self.root)
-        self.assertIsNone(self.hook(), "sem mandato, não interfere")
+        self.assertIsNone(self.at_stop(), "sem mandato, não interfere")
         self.assertEqual(files(self.root), before)
         self.start()
         step = json.loads(self.cli(self.root, *NEXT).stdout)["step"]
@@ -572,13 +658,13 @@ class RealProjectTest(unittest.TestCase):
         inner = self.root / "src"
         inner.mkdir()
         for cwd in (self.root, inner):
-            reason = self.hook(cwd)
+            reason = self.at_stop(cwd)
             self.assertIsNotNone(reason, "com mandato ativo, continua")
             self.assertIn("SPEC-0001", reason)
             self.assertIn(step, reason)
         self.assertEqual(files(self.root), before, "o hook não escreve no projeto")
         self.mandate("stop", "--by", "ana")
-        self.assertIsNone(self.hook(), "depois do `mandate stop`, para")
+        self.assertIsNone(self.at_stop(), "depois do `mandate stop`, para")
 
     def test_the_machine_reaches_the_reason(self):
         """SPEC-0130:IT-01 — ritmo reduzido e espera vindos de um `health_command` de verdade."""
@@ -586,10 +672,22 @@ class RealProjectTest(unittest.TestCase):
         for code, words in ((1, ("SPEC-0001", "memória curta")), (2, ("5 minutos", "memória curta"))):
             with self.subTest(code=code):
                 self.health(f"echo memória curta; exit {code}")
-                reason = self.hook()
+                reason = self.at_stop()
                 self.assertIsNotNone(reason)
                 for word in words:
                     self.assertIn(word, reason)
+
+    @unittest.skipUnless(os.name == "posix", "o sistema não tem sinal de término")
+    def test_a_slow_machine_check_leaves_nothing_behind(self):
+        """SPEC-0130:IT-01 — o `mandate next` passa do prazo com o `health_command` rodando: os dois terminam."""
+        self.start()
+        mark = self.base / "pids"
+        self.health(f"echo $$ $PPID > '{mark}.novo'; mv '{mark}.novo' '{mark}'; exec sleep 20")
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(self.hook, "GRACE_SECONDS", 2):
+            _, elapsed = self.with_growing_deadline(mark, None, self.event(cwd=str(self.root)))
+        self.assertLess(elapsed, HOOK_TIMEOUT)
+        self.assertEqual(len(self.pids), 2)
+        self.assert_gone(*self.pids)
 
     def real_answer(self, code, keys):
         out = self.cli(self.root, *NEXT)
@@ -601,8 +699,8 @@ class RealProjectTest(unittest.TestCase):
     def read_by_hook(self, out):
         """O texto que o hook tira desta resposta da CLI; None quando ele deixou parar."""
         stdout, stderr = io.StringIO(), io.StringIO()
-        code = load_module(HOOK, "fermion_stop").main(stdin=io.StringIO(self.stdin()), stdout=stdout, stderr=stderr,
-                                                      runner=FakeRunner(out.stdout, out.returncode))
+        code = self.hook.main(stdin=io.StringIO(self.stdin()), stdout=stdout, stderr=stderr,
+                              runner=FakeRunner(out.stdout, out.returncode))
         self.assertEqual((code, stderr.getvalue()), (0, ""))
         return json.loads(stdout.getvalue())["reason"] if stdout.getvalue() else None
 
