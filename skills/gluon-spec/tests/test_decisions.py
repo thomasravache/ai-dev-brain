@@ -127,6 +127,11 @@ DISGUISED_NO_UNDO = ("-", "...", "?", "nenhum\u200b", "nen\u200bhum", "N.A.", "n
 REAL_UNDO = ("reverter o commit (`git revert`) e rodar os testes.", "é só reverter a migração nº 3!", "voltar o status para pendente",
              "voltar à opção anterior: “dólar”", "trocar a constante; não há dado para migrar")
 
+# O limite do `--undo` e os textos repetidos que uma expressão regular descuidada leva anos para recusar.
+UNDO_LIMIT = 500
+SLOW_UNDO = ("nada como desfazer ", "sem jeito de desfazer ")
+SLOW = 10  # segundos para o processo inteiro: a regra é 1, e a máquina da CI pode estar ocupada
+
 # Duas opções que a pessoa leria como a mesma.
 SAME_OPTIONS = {
     "espaço invisível no fim": ("real", "real\u200b"),
@@ -265,6 +270,19 @@ class DecisionTest(ApprovalTest):
         root = (p or self.p).root
         git(root, "add", "-A")
         git(root, "commit", "-qm", message, "--allow-empty")
+
+    def quick(self, *args, p=None):
+        """`mandate` num processo à parte, com o relógio do teste: se ele travar, o teste falha em vez de travar junto."""
+        code = ("import datetime, sys; sys.path.insert(0, sys.argv.pop(1)); import spec_graph as sg; "
+                "clock = datetime.datetime.fromisoformat(sys.argv.pop(1)); sg.now = lambda: clock; sys.exit(sg.main())")
+        try:
+            out = subprocess.run([sys.executable, "-c", code, str(Path(sg.__file__).parent), self.clock.isoformat(), "mandate", *args],
+                                 check=False, cwd=(p or self.p).root, capture_output=True, encoding="utf-8", timeout=SLOW,
+                                 env=dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1"))
+        except subprocess.TimeoutExpired:
+            self.fail(f"`mandate {args[0]}` não respondeu em {SLOW} segundos")
+        self.assertNotIn("Traceback", out.stderr, seen(out))
+        return out
 
     def add_adrs(self, p=None):
         """ADR-0001 aceito, ADR-0002 proposto e ADR-0003 substituído."""
@@ -463,6 +481,58 @@ class RefusedTest(DecisionTest):
             with self.subTest(undo=undo):
                 self.assertIn(undo, self.row(self.decide(undo=undo)))
 
+    def test_the_way_to_undo_has_a_limit(self):
+        """SPEC-0129:UT-02 — `--undo` vai até 500 caracteres; com um a mais, exit 2 com o limite no motivo, e nada gravado."""
+        self.started()
+        text = ("reverter o commit e rodar os testes de novo; " * 20)[:UNDO_LIMIT - 1] + "."
+        self.assertIn(text, self.row(self.decide(undo=text)))
+        before = files(self.p.root)
+        for longer in (text + ".", text * 20):
+            with self.subTest(size=len(longer)):
+                out = self.try_decide(undo=longer)
+                self.assert_refused(out, before)
+                self.assertRegex(out.stderr, rf"\b{UNDO_LIMIT}\b")
+
+    def test_a_repeated_text_is_answered_at_once(self):
+        """SPEC-0129:UT-02 — texto repetido até o limite ou muito acima dele: o `decide` responde logo, aceite ou não."""
+        self.started()
+        for words in SLOW_UNDO:
+            for size in (UNDO_LIMIT, 20 * UNDO_LIMIT):
+                with self.subTest(words=words, size=size):
+                    before = files(self.p.root)
+                    undo = (words * size)[:size].strip()
+                    out = self.quick("decide", f"--spec={FIRST}", f"--question={QUESTION}", f"--choice={CHOICE}", f"--why={WHY}",
+                                     f"--undo={undo}", "--based-on=padrao", "--source=README.md")
+                    if size > UNDO_LIMIT or out.returncode:
+                        self.assert_refused(out, before)
+
+    def test_what_would_be_written_unreadable_is_refused(self):
+        """SPEC-0129:UT-08 — (guarda) um texto que passa na entrada, mas a leitura do mandato recusaria: exit 2, nada gravado."""
+        self.started()
+        self.decide()
+        before = files(self.p.root)
+        for why in ("&nbsp;", "\u3164"):
+            with self.subTest(why=why):
+                self.assert_refused(self.try_decide(why=why), before)
+        self.assertEqual(self.decide(), "DEC-02")
+
+    def test_two_active_mandates(self):
+        """SPEC-0129:UT-08 — (guarda) dois mandatos ativos, sem decisão nenhuma: exit 2 com os dois; o agente não escolhe um deles."""
+        for label in ("na mesma pasta", "em worktrees diferentes"):
+            with self.subTest(label):
+                self.p = self.project()
+                self.started()
+                self.commit()
+                other = self.worktree(self.p, "entrega") if label != "na mesma pasta" else self.p
+                mandate_path(other, 2).write_text(self.text().replace("MAND-0001", "MAND-0002"), encoding="utf-8")
+                if other is not self.p:
+                    mandate_path(other).unlink()
+                before = files(other.root)
+                out = self.try_decide()
+                self.assert_refused(out, files(self.p.root), msg=label)
+                self.assert_shown(out.stderr, "MAND-0001", "MAND-0002")
+                self.assertEqual(files(other.root), before)
+
     def test_disguised_equal_options_are_one_option(self):
         """SPEC-0129:UT-08 — opções que só mudam em invisível, largura, maiúscula, acento composto ou pontuação das pontas: exit 2."""
         self.started()
@@ -653,6 +723,21 @@ class DamagedTest(DecisionTest):
         mandate_path(self.p).write_text(text.replace("confirmada", "pendente"), encoding="utf-8")
         self.assertIn("MAND-0001", self.assert_stops("none")["detail"])
         self.assert_refused(self.try_decide(), files(self.p.root))
+
+    def test_a_long_way_to_undo_written_by_hand(self):
+        """SPEC-0129:UT-01 — texto longo e repetido posto à mão no mandato: lido ou recusado, mas logo, e sem traceback."""
+        self.started()
+        self.decide()
+        good = self.text()
+        self.assertEqual(good.count(UNDO), 1, "preparo do teste")
+        for words in SLOW_UNDO:
+            for size in (UNDO_LIMIT, 20 * UNDO_LIMIT):
+                mandate_path(self.p).write_text(good.replace(UNDO, (words * size)[:size].strip()), encoding="utf-8")
+                for command in ("next", "report"):
+                    with self.subTest(words=words, size=size, command=command):
+                        out = self.quick(command)
+                        if out.returncode != 0:
+                            self.assertIn("MAND-0001", out.stdout + out.stderr)
 
     def test_the_line_endings_are_kept(self):
         """SPEC-0129:UT-01 — mandato com CRLF continua com CRLF em todas as linhas depois de `decide`, `confirm` e `revert`."""
@@ -911,6 +996,30 @@ class CloseTest(DecisionTest):
                 self.assert_refused(self.confirm("DEC-01", by=name), before)
                 self.assert_refused(self.revert("DEC-01", by=name), before)
 
+    def test_an_impediment_that_could_not_be_read_is_not_written(self):
+        """SPEC-0129:UT-09 — (guarda) a tabela de impedimentos da spec perdeu uma coluna, ou está num comentário: o impedimento sumiria
+        na leitura; exit 2, e a decisão segue pendente."""
+        def section(edit):
+            return lambda: change(self.p, FIRST, lambda text: re.sub(
+                r"(?ms)^(## [^\n]*Registro de Impedimentos\n)(.*?)(?=^## |\Z)", lambda m: m[1] + edit(m[2]), text))
+
+        cases = {
+            "sem a coluna Tipo": section(lambda text: text.replace("| Tipo |", "| Classe |")),
+            "sem a coluna Descrição": section(lambda text: text.replace("| Descrição |", "| O que houve |")),
+            "sem a coluna ID": section(lambda text: text.replace("| ID |", "| Nº |")),
+            "tabela num comentário": section(lambda text: re.sub(r"(?m)((?:^\|.*\n)+)", r"<!--\n\1-->\n", text)),
+        }
+        for label, damage in cases.items():
+            with self.subTest(label):
+                self.p = self.project()
+                self.started()
+                self.decide()
+                text = self.p.path(FIRST).read_text(encoding="utf-8")
+                damage()
+                self.assertNotEqual(self.p.path(FIRST).read_text(encoding="utf-8"), text, "preparo do teste")
+                self.assert_refused(self.revert("DEC-01"), files(self.p.root), msg=label)
+                self.assertIn("pendente", self.row("DEC-01"))
+
     def test_reverting_with_a_damaged_spec_changes_nothing(self):
         """SPEC-0129:UT-09 — (guarda) spec com conflito ou status repetido: não dá para saber se está aberta; exit 2, nada muda."""
         for label, old, new in (("conflito", "**Design:**", "<<<<<<< HEAD\n=======\n>>>>>>> outra\n**Design:**"),
@@ -1071,6 +1180,44 @@ class ReportTest(DecisionTest):
                             self.assertNotRegex(line, r"(?i)faça o merge|mandato libera")
                 set_gate(self.p, FIRST, "G6", "2026-03-10")
                 self.assertNotRegex(self.blocks(self.report())["precisa de você"], r"(?i)\bmerge\b", "com o G6, o merge já saiu")
+
+    def test_the_merge_of_a_reverted_decision_is_never_asked(self):
+        """SPEC-0129:UT-04 — decisão revertida em outra worktree, sem o impedimento nesta: o relatório não pede o merge a ninguém e diz
+        o motivo, com G5 e H2 em PASS ou N/A e o mandato ativo ou vencido."""
+        for gates in ((), ("H2",), ("G5",), ("G5", "H2")):
+            for expired in (False, True):
+                with self.subTest(sem_prova=gates, vencido=expired):
+                    self.p, self.clock = self.project(), NOW
+                    self.at_gate(FIRST, "G6")
+                    for gate in gates:
+                        set_gate(self.p, FIRST, gate, "2026-03-10", "N/A")
+                    self.started(None, "--allow", "merge")
+                    self.commit()
+                    other = self.worktree(self.p, "entrega")
+                    self.decide(other)
+                    self.clock = UNTIL + HOUR if expired else NOW
+                    if gates or expired:
+                        self.confirmed("DEC-01", p=other)
+                        self.assertRegex(self.blocks(self.report())["precisa de você"], rf"(?i){FIRST}.*\bmerge\b", "confirmada, pede")
+                        text = self.text(other)
+                        mandate_path(other).write_text(text.replace("confirmada", "revertida"), encoding="utf-8")
+                    else:
+                        self.reverted("DEC-01", p=other)
+                    text = self.report()
+                    self.assertNotRegex(self.blocks(text)["precisa de você"], r"(?i)\bmerge\b")
+                    self.assertNotRegex(text, r"(?i)fa(?:ça|zer) o merge|mandato libera|espera o merge")
+                    self.assertRegex(self.blocks(text)["andamento"], rf"(?i){FIRST}.*DEC-01.*revertida")
+
+    def test_a_pending_decision_holds_the_merge_in_the_report_too(self):
+        """SPEC-0129:UT-04 — (guarda) com `--allow merge` e uma decisão por confirmar, o relatório não manda o agente fazer o merge."""
+        self.at_gate(FIRST, "G6")
+        self.started(None, "--allow", "merge")
+        self.decide()
+        blocks = self.blocks(self.report())
+        self.assertRegex(blocks["andamento"], rf"{FIRST}.*DEC-01")
+        self.assertNotRegex(blocks["andamento"], r"(?i)faça o merge|mandato libera")
+        self.confirmed("DEC-01")
+        self.assertRegex(self.blocks(self.report())["andamento"], rf"(?i){FIRST}.*\bmerge\b")
 
     def test_the_h2_and_the_questions_are_for_the_person(self):
         """SPEC-0129:UT-04 — (guarda) spec à espera do H2 ou com questão em aberto está em "Precisa de você"."""
@@ -1667,6 +1814,20 @@ class WorktreesTest(DecisionTest):
                             self.assert_shown(out.stderr, "DEC-01", *(str(q.root) for q in projects), msg="a recusa diz onde estão")
                     self.assertEqual([files(p.root) for p in projects], before)
 
+    def test_the_person_is_warned_that_the_copies_differ(self):
+        """SPEC-0129:UT-10 — (guarda) o relatório e o PR avisam que as cópias não dizem o mesmo; com cópias iguais, não há aviso."""
+        other = self.shared()
+
+        def shown():
+            return self.blocks(self.report())["precisa de você"], self.pr(FIRST).stdout
+
+        for text in shown():
+            self.assertIn("DEC-01", text)
+            self.assertNotRegex(text, r"(?i)cópias")
+        mandate_path(other).write_text(self.text(other).replace(UNDO, "apagar o arquivo da moeda"), encoding="utf-8")
+        for text in shown():
+            self.assertRegex(text, r"(?i)cópias.*\bnão\b.*\bmesmo\b|cópias.*diferen")
+
     def test_confirmed_in_one_copy_and_reverted_in_another(self):
         """SPEC-0129:UT-10 — (guarda) duas respostas para a mesma decisão: ela aparece, segura o merge, e nada a fecha até acertar."""
         self.at_gate(FIRST, "G6")
@@ -1730,6 +1891,35 @@ class WorktreesTest(DecisionTest):
                 self.assert_shown(self.blocks(self.report())["precisa de você"], "a daqui", "a de lá", *["a escolha comum"] * shared_table)
                 self.assertEqual(len(table(self.text())), 2 + shared_table)
                 self.confirmed(*table(self.text()))
+
+    def test_the_recipe_solves_a_conflict_with_the_base_shown(self):
+        """SPEC-0129:UT-10 — (guarda) `diff3` e a seção criada nos dois lados: a receita do SKILL.md, linhas dos dois lados, sem os
+        marcadores e com título, nota e cabeçalho uma vez só, devolve um mandato que se lê, com as duas decisões."""
+        self.started(scope=(FIRST, SECOND_SPEC))
+        self.commit()
+        other = self.worktree(self.p, "entrega")
+        self.decide(choice="a daqui")
+        self.decide(other, choice="a de lá", sid=SECOND_SPEC)
+        self.commit()
+        self.commit(other)
+        merge = subprocess.run(["git", "-c", "merge.conflictStyle=diff3", "merge", "-q", "--no-edit", "entrega"], check=False,
+                               cwd=self.p.root, capture_output=True, encoding="utf-8")
+        self.assertNotEqual(merge.returncode, 0, "preparo do teste: os dois lados escreveram no mesmo lugar")
+        lines = self.text().splitlines()
+        self.assertEqual(len([line for line in lines if line.startswith("|||||||")]), 1, "preparo do teste: a base aparece")
+        start = lines.index(next(line for line in lines if line.startswith("<<<<<<<")))
+        kept = lines[:start]
+        for line in lines[start:]:
+            marker = re.match(r"<{7}|\|{7}|={7}|>{7}", line)
+            if not marker and (not line.strip() or line not in kept):
+                kept.append(line)
+        self.assertEqual(sum("Decisões" in line for line in kept), 1, "preparo do teste")
+        mandate_path(self.p).write_text("\n".join(kept) + "\n", encoding="utf-8")
+        self.commit(message="chore: merge")
+        self.assert_works_on(FIRST)
+        self.assert_shown(self.blocks(self.report())["precisa de você"], "DEC-01", "a daqui", "DEC-02", "a de lá")
+        self.confirmed("DEC-01", "DEC-02")
+        self.assertEqual(self.decide(), "DEC-03")
 
     def test_a_worktree_that_cannot_be_read_is_told(self):
         """SPEC-0129:UT-10 — mandato ilegível em outra worktree: `pr` e `report` mostram o resto e avisam no stderr; `decide`
@@ -1817,6 +2007,17 @@ class SkillTest(DecisionTest):
         """SPEC-0129:UT-10 — conflito de merge no mandato: manter as linhas dos dois lados e tirar só os marcadores."""
         self.assert_skill_says("conflito no mandato, linhas dos dois lados, só os marcadores", r"\bconflict", r"\bmandate",
                                r"\bboth (?:sides|copies|branches)\b|\beach side\b", r"\bmarkers?\b")
+
+    def test_the_recipe_says_what_stays_once(self):
+        """SPEC-0129:UT-10 — no conflito do mandato, o título, a nota e o cabeçalho ficam uma vez só."""
+        self.assert_skill_says("conflito: título, nota e cabeçalho uma vez só", r"\bmerge conflict", r"\bonce\b", r"\btitle\b",
+                               r"\bnote\b", r"\bheader\b")
+
+    def test_the_agent_does_not_choose_between_two_answers(self):
+        """SPEC-0129:UT-10 — no conflito do mandato, decisão fechada de dois jeitos: o agente pergunta à pessoa."""
+        self.assert_skill_says("conflito: duas respostas para a mesma decisão, perguntar à pessoa", r"\bmerge conflict",
+                               r"\b(?:clos|confirm|revert)[\s\S]{0,200}\bask\b[^.]{0,40}\bperson\b"
+                               r"|\bask\b[^.]{0,40}\bperson\b[\s\S]{0,200}\b(?:clos|confirm|revert)")
 
     def test_where_to_run_decide(self):
         """SPEC-0129:UT-10 — `decide` roda no mesmo lugar do `next`."""
