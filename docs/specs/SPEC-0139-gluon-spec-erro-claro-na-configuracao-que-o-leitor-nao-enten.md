@@ -38,7 +38,7 @@ A conferência de `security` procura a chave linha a linha, sem saber se a linha
 
 ## 3. Mudança Proposta
 - `scans` na raiz, `security` com maiúscula e a chave com `?`, `&` ou `!!` viram erro no `validate`, no G0, no G5, no G6 e no `pr-check`, com a linha.
-- Linha dentro do texto de outra chave (`|` ou `>`) ou de uma lista de mapas não é conferida.
+- Linha dentro do texto de outra chave (`|` ou `>`) ou de uma lista de mapas não é conferida, nem em `security` nem em `properties` (SPEC-0135).
 - Barra invertida inválida entre aspas duplas vira erro com o arquivo, a linha e a sugestão de usar aspas simples, também no frontmatter das specs.
 - Caractere que a máquina não consegue imprimir é trocado, em vez de derrubar a ferramenta; o código de saída não muda.
 - Não muda: o que o leitor aceita hoje e o valor que ele devolve.

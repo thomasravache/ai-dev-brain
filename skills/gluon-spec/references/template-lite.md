@@ -43,6 +43,12 @@ approved_at:
 |---|---|---|---|---|---|
 | {{AB-01}} | {{acesso}} | {{ex: usuário B abre o pedido do usuário A trocando o ID na URL}} | {{ex: 404 para B, sem nenhum dado; A continua vendo o pedido}} | {{v5.0.0-8.2.2}} | {{UT-01}} |
 
+### Propriedades
+<!-- Regras que valem para toda entrada, provadas por testes com muitas entradas geradas: como escolher em references/testing.md da skill ("Properties"). Pedida quando `security` tem um gatilho de `properties.triggers` do sdd-config (padrão: dinheiro). Todo ID é INV-NN, e toda linha tem origem (regra de negócio, contrato, defeito) e cita um teste da seção 4 — o G0 verifica. Sem propriedade, troque a tabela por "Nenhuma — " e o motivo. -->
+| ID | Para toda entrada… | Origem | Entradas e bordas | Testes |
+|---|---|---|---|---|
+| {{INV-01}} | {{ex: o cupom é aceito no máximo uma vez}} | {{ex: regra de negócio}} | {{ex: zero, limites, repetidas e simultâneas}} | {{UT-01}} |
+
 ## 4. Plano de Testes (TDD)
 <!-- Mínimo: um teste de regressão que reproduz o problema e FALHA antes da correção, no nível em que o defeito aparece (IT para fronteiras de I/O, E2E para jornadas de usuário). Código sem cobertura: primeiro CH-xx fixando o comportamento atual. Tag no código: `{{id}}:<ID>`. Modo privado: sem tag no código; aponte o teste no fim da linha com `→ caminho::nome` (ex.: `→ tests/test_soma.py::test_soma`). Categoria sem teste: "N/A — motivo" SEM ID. -->
 - {{CH-01 — comportamento atual preservado | Caracterização: N/A — área já coberta}}
