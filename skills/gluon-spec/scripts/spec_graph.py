@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import difflib
+import errno
 import hashlib
 import heapq
 import html
@@ -4941,7 +4942,7 @@ NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|
                              rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
 # Invisíveis que o isprintable() deixa passar: a célula mostraria um nome e guardaria outro.
 INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
-                          "\U00016fe4\U0001d159\U000e0100-\U000e01ef]")
+                          "\U00016fe4\U0001d159]")
 # (seção resumida numa linha, seção mostrada em até BRIEF_LINES linhas, título dela no resumo). No lite, o contrato é a mudança.
 BRIEF_SECTIONS = {"full": ("Visão Geral", "Contrato", "Contrato"), "lite": ("", "Mudança Proposta", "O que muda"),
                   "epic": ("Visão", "Escopo", "Escopo")}
@@ -6045,15 +6046,18 @@ FIND_ACTION_RE = re.compile(r"-(?:exec|ok|delete|fprint|fls)")
 # Rodam outro programa, que só dá para achar conhecendo as opções de cada um; e palavras do shell que abrem um bloco.
 RUNS_ANOTHER = word_set(
     "sudo doas su runuser xargs parallel watch nohup setsid stdbuf ionice taskset chroot unshare flock strace busybox script expect entr fd "
-    "docker podman nerdctl ssh eval exec command builtin trap awk gawk mawk sed timeit pdb if for while until case select function coproc")
+    "docker docker-compose podman podman-compose nerdctl nix nix-shell devbox nvm env-cmd cross-env-shell concurrently sops workspaces ssh eval exec command builtin trap awk gawk mawk sed timeit pdb if for while until case select function coproc")
 # Falam com serviços de fora, ou encerram e movem coisas nesta máquina.
 TALKS_OUTSIDE = word_set(
     "gh glab hub tea aws gcloud gsutil bq az doctl oci heroku fly flyctl vercel netlify wrangler firebase supabase rclone s3cmd crontab at "
-    "ansible ansible-playbook scp sftp rsync ftp telnet nc curl wget http https xh mail sendmail psql mysql mongosh redis-cli mv dd kill shutdown "
+    "ansible ansible-playbook scp sftp rsync ftp telnet nc curl wget http https xh aws-vault chamber doppler infisical vault op mail sendmail psql mysql mongosh redis-cli mv dd kill shutdown "
     "reboot")
 PREFIXES = word_set("env nice time timeout")
 RUNNERS = word_set("uv uvx npx npm pnpm pnpx yarn bunx poetry pipenv pipx pdm hatch rye bundle conda mamba")  # `uv run x`, `npx x`
 RUNNER_WORDS = word_set("run exec x dlx tool")
+# Só preparam o ambiente e chamam o programa que vem depois: `cross-env CI=1 x`, `direnv exec . x`, `mise exec node@22 -- x`.
+EXECUTORS = word_set("mise rtx asdf direnv cross-env dotenv dotenvx pyenv rbenv nodenv corepack lerna turbo nx")
+CALLS_LIMIT = 10  # programas que chamam programas, num comando só
 INTERPRETERS = word_set("python pypy py ipython node nodejs ts-node tsx deno bun ruby perl php lua pwsh rscript julia groovy "
                         "tclsh sh bash zsh dash ksh fish csh tcsh")
 RUNTIME_CHECKS = word_set("lint check test fmt")  # `deno lint`, `bun test`
@@ -6110,10 +6114,14 @@ def subcommand(words: list, i: int) -> int:
     return min(i, len(words))
 
 
+def is_script(word: str) -> bool:
+    return bool(PLAIN_NAME_RE.fullmatch(word)) and not word.startswith("-") and ("/" in word or "." in word)
+
+
 def program_doubt(words: list, i: int) -> str:
     """Por que o programa words[i], com o que vem logo depois dele, não pode ser ensaiado; "" = pode."""
     name, after = program_name(words[i]), words[i + 1:i + 3]
-    first = after[0] if after else ""
+    first, second = (*after, "", "")[:2]
     if name in RUNS_ANOTHER:
         return f"`{name}` roda outro comando"
     if name in TALKS_OUTSIDE:
@@ -6122,10 +6130,13 @@ def program_doubt(words: list, i: int) -> str:
         return f"`{name}` com opções"
     if name in INTERPRETERS:
         module = name == "python" and first == "-m"
-        check = name in ("deno", "bun") and first in RUNTIME_CHECKS
-        named = name == "bun" and first == "run" and len(after) == 2 and not after[1].startswith("-")
-        script = PLAIN_NAME_RE.fullmatch(first) and not first.startswith("-") and ("/" in first or "." in first)
-        return "" if module or check or named or script else f"`{name}` sem um arquivo de script logo depois do nome"
+        check = (name in ("deno", "bun") and first in RUNTIME_CHECKS) or (name == "php" and after == ["artisan", "test"])
+        named = (name, first) in (("bun", "run"), ("deno", "task")) and second and not second.startswith("-")
+        # `php -l x.php`, `node --check x.js` e `node --test`, sem outra opção depois, que poderia trazer código escrito na linha.
+        flag = (name, first) == ("node", "--test") or ((name, first) in (("php", "-l"), ("node", "--check")) and is_script(second))
+        flag = flag and not any(words[k].startswith("-") for k in range(i + 2, len(words)))
+        known = module or check or named or flag or is_script(first)
+        return "" if known else f"`{name}` sem um arquivo de script logo depois do nome"
     at = subcommand(words, i + 1) if name in READING_SUBCOMMANDS else len(words)
     return f"`{name} {short(words[at], 40)}` não é só leitura" if at < len(words) and words[at] not in READING_SUBCOMMANDS[name] else ""
 
@@ -6140,8 +6151,17 @@ def next_program(words: list, i: int) -> int:
         while name == "env" and start < len(words) and ASSIGNMENT_RE.match(words[start]):
             start += 1
         return start
-    while name in RUNNERS and start < len(words) and words[start] in RUNNER_WORDS:
+    if name == "yarn" and words[start:start + 1] == ["workspace"]:
+        start += 2
+    while name in RUNNERS | EXECUTORS and start < len(words) and words[start] in RUNNER_WORDS:
         start += 1
+    if name in EXECUTORS:  # uma opção antes do programa fica no lugar dele, e o comando só é mostrado
+        start += name == "direnv"  # a pasta
+        if name in ("mise", "rtx") and "--" in words[start:]:  # antes do `--` vêm as versões das ferramentas
+            start = words.index("--", start)
+        while start < len(words) and (words[start] == "--" or ASSIGNMENT_RE.match(words[start])):
+            start += 1
+        return start if start < len(words) else i
     return start if name in RUNNERS and start < len(words) and not words[start].startswith("-") else i
 
 
@@ -6158,8 +6178,8 @@ def command_doubt(raw: list) -> str:
     """Por que um comando da forma simples não pode ser ensaiado; "" = pode."""
     start = next((i for i, word in enumerate(raw) if not ASSIGNMENT_RE.match(word)), len(raw))
     words = ["".join(shlex.split(word)) for word in raw]
-    while True:
-        if start >= len(words) or not PLAIN_NAME_RE.fullmatch(words[start]):
+    for _ in range(CALLS_LIMIT):
+        if start >= len(words) or words[start].startswith("-") or not PLAIN_NAME_RE.fullmatch(words[start]):
             return "o nome do programa não está por extenso"
         doubt, called = program_doubt(words, start), next_program(words, start)
         if doubt:
@@ -6167,6 +6187,8 @@ def command_doubt(raw: list) -> str:
         if called == start:
             break
         start = called
+    else:
+        return "tem programas demais, um chamando o outro"
     name, end = program_name(words[start]), len(words)
     if any(map(FIND_ACTION_RE.match, words)) and "find" in map(program_name, words):
         return "`find` com uma ação sobre o que encontra"
@@ -6192,9 +6214,13 @@ def outside_effect(command: str) -> str:
     return next(filter(None, map(command_doubt, commands)), "")
 
 
+# Os seletores ideográficos fazem parte de nomes de pessoas, e por isso só contam como invisíveis num comando.
+HIDDEN_IN_COMMAND_RE = re.compile(f"{INVISIBLE_RE.pattern}|[\U000e0100-\U000e01ef]")
+
+
 def shown_command(command: str) -> str:
     """O comando como está na configuração, numa linha só, com o que o terminal não mostraria em escapes."""
-    return INVISIBLE_RE.sub(lambda match: json.dumps(match.group())[1:-1], printable(command))
+    return HIDDEN_IN_COMMAND_RE.sub(lambda match: json.dumps(match.group())[1:-1], printable(command))
 
 
 def has_deploy(project: Project, command: str) -> bool:
@@ -6290,7 +6316,8 @@ def cmd_mandate_rehearse(project: Project, args) -> int:
     if args.record is not None:
         return record_rehearsal(project, args.record, args.result, items, clock)
     items += described_items(project, scope, args.allow)
-    problem = save_note(shared_file(project, "rehearsal.json"), "{}", keep=False)
+    path = shared_file(project, "rehearsal.json")
+    problem = save_note(path, "{}", keep=False) or lock_problem(path.with_suffix(".lock"))
     if problem:
         print(f"aviso: não vai dar para anotar os resultados do ensaio ({printable(problem)})", file=sys.stderr)
     if args.json:
@@ -6360,7 +6387,21 @@ def try_lock(file) -> bool:
         fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return False
+    except OSError as error:
+        if error.errno in (errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS):  # o sistema de arquivos não aceita trava
+            return True
+        raise
     return True
+
+
+def lock_problem(path: Path) -> str:
+    """Por que a trava que já existe não abre; "" = abre, ou ainda não existe. Não trava nem cria nada."""
+    try:
+        if os.path.lexists(path):
+            path.open("rb+").close()
+    except OSError as error:
+        return f"{path.name}: {error.strerror or error}"
+    return ""
 
 
 def record_rehearsal(project: Project, command: str, result: str, items: list, clock: dt.datetime) -> int:
