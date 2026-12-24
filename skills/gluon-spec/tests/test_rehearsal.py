@@ -6,13 +6,13 @@ O projeto, o relógio (`self.clock`, no lugar de `spec_graph.now()`) e os ajudan
 test_decisions.py. A CLI roda no mesmo processo e só pode iniciar o git, e só para ler: qualquer outro programa reprova o teste
 antes de começar. Os comandos perigosos das tabelas são só texto; os que rodariam de verdade criam um arquivo na pasta do teste.
 
-O que o contrato não fixa e os testes combinam:
+O que o contrato não fixa, e os testes combinam ou a seção 15 da spec esclareceu:
 - na saída em texto, cada grupo começa numa linha com o nome dele ("Ensaiar", "Só mostrar"), e o comando sai inteiro numa linha;
 - no `--json`, `command` é o texto exato, que o `--record` aceita; o que o terminal não mostraria sai escapado no próprio JSON;
-- enviar a branch, abrir o PR e o merge são itens de "só mostrar" que citam as specs do escopo;
+- enviar a branch, abrir o PR e o merge são itens de "só mostrar", com `command` nulo, que citam as specs do escopo;
 - o mesmo comando numa chave de "ensaiar" e noutra de "só mostrar" fica em "só mostrar";
 - o texto de `deploy_staging` ou `deploy_production` nunca fica em "ensaiar", nem repetido em outra chave;
-- sem poder gravar a anotação, `--record` diz por quê e não sai com 0; a lista sai do mesmo jeito, com aviso no stderr.
+- sem poder gravar a anotação, `--record` diz por quê e sai com 1; a lista sai do mesmo jeito, com aviso no stderr.
 """
 import contextlib
 import datetime as dt
@@ -228,8 +228,8 @@ class RehearsalTest(DecisionTest):
     def described(self, items: list, *commands) -> list:
         """O texto dos itens que não são comando da configuração: enviar a branch, abrir o PR e o merge."""
         found = [item for item in items if item["command"] not in commands]
-        self.assertEqual({item["group"] for item in found}, {SHOW}, f"só para mostrar: {found}")
-        return [f"{item['command'] or ''} {item['purpose']}" for item in found]
+        self.assertEqual({(item["group"], item["command"]) for item in found}, {(SHOW, None)}, f"só para mostrar, sem comando: {found}")
+        return [item["purpose"] for item in found]
 
     def sections(self, text: str) -> dict:
         """{grupo: as linhas dele} da saída em texto."""
@@ -312,18 +312,42 @@ class ListTest(RehearsalTest):
         purposes = {self.item(command, items)["purpose"] for command in TO_REHEARSE.values()}
         self.assertEqual(len(purposes), len(TO_REHEARSE), f"cada chave serve para uma coisa: {purposes}")
 
-    def test_slow_or_foreign_keys_are_never_rehearsed(self):
-        """SPEC-0144:UT-01 — fumaça, cobertura, mutação, suítes e o comando que chama o agente: se aparecem, só para mostrar."""
-        commands = {"smoke_test": "pytest tests/fumaca", "coverage": "pytest --cov", "mutation": "mutmut run", "agent_command": "agente --modo x"}
-        self.setup(lint=LINT, **commands)
+    def slow(self, **commands) -> dict:
+        """Configura cobertura, mutação, suítes e varreduras, com uma vazia e uma dispensada; {de onde veio: comando}."""
+        found = {"coverage": "pytest --cov", "mutation": "mutmut run", "suíte api": "pytest tests/api", "suíte web": "npm run test:web",
+                 "secrets": "gitleaks detect", "code": "bandit -r src", "dynamic": "zap-baseline.py -t http://localhost:8000"}
+        self.setup(coverage=found["coverage"], mutation=found["mutation"], **commands)
         path = self.p.root / test_mandate.CONFIG
-        path.write_text(f'{path.read_text(encoding="utf-8")}test_suites:\n  api:\n    paths: ["src/**"]\n    run: "pytest tests/api"\n',
-                        encoding="utf-8")
-        items = self.items()
-        self.assertEqual(self.item(LINT, items)["group"], REHEARSE)
-        for item in items:
-            if item["command"] in (*commands.values(), "pytest tests/api"):
-                self.assertEqual(item["group"], SHOW, item)
+        suites = "".join(f'  {name}:\n    paths: ["{name}/**"]\n    run: "{run}"\n'
+                         for name, run in (("api", found["suíte api"]), ("web", found["suíte web"]), ("docs", "")))
+        scans = "".join(f'    {name}: "{run}"\n' for name, run in (
+            ("secrets", found["secrets"]), ("dependencies", ""), ("code", found["code"]), ("iac", "N/A — sem infraestrutura como código"),
+            ("dynamic", found["dynamic"])))
+        path.write_text(f"{path.read_text(encoding='utf-8')}test_suites:\n{suites}security:\n  scans:\n{scans}", encoding="utf-8")
+        self.assertEqual(self.errors(), [], "preparo do teste")
+        return found
+
+    def test_the_other_slow_keys_are_only_shown(self):
+        """SPEC-0144:UT-01 — cobertura, mutação, cada suíte e cada varredura em "só mostrar"; a vazia e a dispensada não entram."""
+        found = self.slow(lint=LINT, **TO_SHOW)
+        items, sections = self.items(), self.sections(self.rehearse().stdout)
+        for name, command in {**found, **TO_SHOW}.items():
+            with self.subTest(name):
+                self.assertEqual(self.item(command, items)["group"], SHOW)
+                self.assertTrue([line for line in sections[SHOW] if command in line], sections[SHOW])
+        self.assertEqual({item["command"] for item in items}, {LINT, *found.values(), *TO_SHOW.values(), None})
+        self.record(found["suíte api"], "refused")
+        self.assert_last(found["suíte api"], "refused")
+
+    def test_smoke_and_agent_commands_never_appear(self):
+        """SPEC-0144:UT-01 — `smoke_test` e `agent_command` não aparecem em nenhum grupo e não podem ser anotados."""
+        commands = {"smoke_test": "pytest tests/fumaca", "agent_command": "agente --modo x"}
+        self.setup(lint=LINT, **commands)
+        shown = self.rehearse("--json").stdout + self.rehearse().stdout
+        self.assertIn(LINT, shown)
+        for command in commands.values():
+            self.assertNotIn(command, shown)
+            self.assertEqual(self.try_record(command).returncode, 2, command)
 
     def test_the_text_has_the_two_groups(self):
         """SPEC-0144:UT-01 — a pessoa lê os dois grupos, com cada comando inteiro no dele."""
@@ -444,7 +468,9 @@ class KeysTest(RehearsalTest):
                 ("duas vezes na lista", (LINT, LINT), {}, REHEARSE),
                 ("duas chaves de só mostrar", (), {"build": LINT, "ci": LINT}, SHOW),
                 ("ensaiar e suíte demorada", (), {"lint": LINT, "test": LINT}, SHOW),
-                ("ensaiar e CI", (), {"arch_test": LINT, "ci": LINT}, SHOW)):
+                ("ensaiar e CI", (), {"arch_test": LINT, "ci": LINT}, SHOW),
+                ("lista e suíte demorada", (LINT,), {"test": LINT}, SHOW),
+                ("lista e cobertura", (LINT,), {"coverage": LINT}, SHOW)):
             with self.subTest(label):
                 self.setup(*rehearsal, **commands)
                 self.assertEqual(self.item(LINT)["group"], group)
@@ -677,7 +703,7 @@ class RecordTest(RehearsalTest):
         self.assert_last(LINT, "refused", msg="na hora certa, ela vale")
 
     def assert_not_recorded(self, out):
-        self.assertNotEqual(out.returncode, 0, f"o agente não pode achar que anotou{seen(out)}")
+        self.assertEqual(out.returncode, 1, f"o agente não pode achar que anotou{seen(out)}")
         self.assertTrue(out.stderr.strip(), "diz por quê")
         out = self.rehearse("--json")
         self.assertIsNone(self.item(LINT, self.read_items(out))["last"])
@@ -720,7 +746,7 @@ class RecordTest(RehearsalTest):
         self.record(LINT, "refused")
         before = self.note_path().read_bytes()
         out = self.bounded("rehearse", f"--record={SHORT_TEST}", "--result=ok", limits=[(resource.RLIMIT_FSIZE, 10)])
-        self.assertNotEqual(out.returncode, 0, seen(out))
+        self.assertEqual(out.returncode, 1, seen(out))
         self.assertTrue(out.stderr.strip())
         self.assertEqual({path.name: path.read_bytes() for path in self.note_path().parent.iterdir()}, {"rehearsal.json": before})
 
@@ -869,6 +895,16 @@ class ReportTest(RehearsalTest):
         self.record(LINT, "refused")
         line = next(line for line in self.needs_you().splitlines() if LINT in line)
         self.assertEqual(instants(line), {self.clock})
+
+    def test_an_old_refusal_still_needs_the_person(self):
+        """SPEC-0144:UT-06 — a recusa de mais de 24 h continua no relatório, com o horário dela, até um resultado novo."""
+        self.record(LINT, "refused")
+        self.clock = NOW + DAY + HOUR
+        self.started(until=self.clock + HOUR)
+        lines = [line for line in self.needs_you().splitlines() if LINT in line]
+        self.assertEqual([instants(line) for line in lines], [{NOW}], lines)
+        self.record(LINT)
+        self.assertNotIn(LINT, self.report())
 
     def test_out_of_the_config_it_is_not_shown(self):
         """SPEC-0144:UT-06 — o recusado que saiu da configuração não aparece; o que ficou, sim."""
