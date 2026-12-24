@@ -177,7 +177,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-12, IT-01 e IT-02, com a tag `SPEC-0137:<ID>`, falhando pelo motivo certo
+- [x] Red: UT-01 a UT-12, IT-01 e IT-02, com a tag `SPEC-0137:<ID>`, falhando pelo motivo certo
 - [ ] Green: `machine.py` com `keep-awake`, `check` e `supervise`, e `health_command` no `mandate next`
 - [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
 
@@ -192,7 +192,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — d02d3c3 | 2026-12-23 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; suítes afetadas 4/6: gluon-spec exit 1 (red: FAILED (failures=224, skipped=1)); neutrino-vault exit 0 (verde: OK); plugin exit 1 (red: FAILED (failures=1)); mcp exit 0 (verde: OK) — 0ec7f8a | 2026-12-24 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
