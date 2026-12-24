@@ -11,7 +11,7 @@ O que o contrato não fixa, e os testes combinam ou a seção 15 da spec esclare
 - no `--json`, `command` é o texto exato, que o `--record` aceita; o que o terminal não mostraria sai escapado no próprio JSON;
 - enviar a branch, abrir o PR e o merge são itens de "só mostrar", com `command` nulo, que citam as specs do escopo;
 - o mesmo comando numa chave de "ensaiar" e noutra de "só mostrar" fica em "só mostrar";
-- só a forma simples é ensaiada (letras v a y da seção 15); metacaractere dentro de aspas não é testado, porque a spec não o cita;
+- só a forma simples é ensaiada (letras v a y e ee a gg da seção 15);
 - a trava do `--record`, se for um arquivo, termina em `.lock`, pode ficar na pasta da anotação e vale durante o `os.replace`;
 - o texto de `deploy_staging` ou `deploy_production` nunca fica em "ensaiar", nem repetido em outra chave;
 - sem poder gravar a anotação, `--record` diz por quê e sai com 1; a lista sai do mesmo jeito, com aviso no stderr.
@@ -106,6 +106,9 @@ NOT_SIMPLE = {
                                 "ruff check $(git ls-files)", "ruff check `git ls-files`", "$HOMEX/bin/ruff check", "$PWD/bin/ruff check",
                                 "ruff check --config=$HOME/ruff.toml"),
     "agrupamento e segundo plano": ("(ruff check .)", "{ ruff check .; }", "ruff check . &", "ruff check . & mypy src", "ruff check . && (mypy src)"),
+    "variável ou crase em aspas duplas": ('eslint "$(x)"', 'eslint "`x`"', 'eslint "$PASTAS"', 'ruff check "src/${PASTA}"', "eslint 'src' \"$(x)\""),
+    "deno e bun": ("bun run deploy", "bun run redeploy", "deno run -A x.ts", "deno eval", "deno", "bun"),
+    "curinga no nome do programa": ("./scr*.sh", "./scr?pt.sh src", "./[ab].sh", "CI=1 ./scr*.sh", "ruff check . && ./scr*.sh"),
     "aspas abertas": ("ruff check 'src", 'ruff check "src', "ruff check . && mypy 'src"),
     "código na linha": ('python -W ignore -c "print(1)"', 'uv run python -X dev -c "print(1)"', 'python3 -c "print(1)"', 'python3 -Ic "print(1)"',
                         '/usr/bin/python3.12 -B -c "print(1)"', 'ruby -r fileutils -e "puts 1"', "php -r 'echo 1;'", "php -d x=1 -r 'echo 1;'",
@@ -144,7 +147,10 @@ SIMPLE = ("ruff check .", "uvx ruff@0.17.0 check", "uv run mypy src", "uvx --fro
           "tox -e lint", "swiftlint lint --strict", "flutter analyze", "hadolint Dockerfile", "$HOME/.local/bin/ruff check",
           "ruff check . && $HOME/.local/bin/mypy src", "ruff check . 2>&1", "ruff check . > /dev/null", "ruff check . >/dev/null 2>&1",
           "ruff check . 2>/dev/null", "ruff check . || mypy src", "ruff check .; mypy src", "ruff check .;mypy src", "ruff check .&&mypy src",
-          "env CI=1 ruff check .", "nice ruff check .", "time ruff check .", "timeout 60 ruff check .", "kubectl diff -f k8s/", "git diff --exit-code")
+          "env CI=1 ruff check .", "nice ruff check .", "time ruff check .", "timeout 60 ruff check .", "kubectl diff -f k8s/", "git diff --exit-code",
+          'pytest -k "a|b"', "pytest -k 'a|b'", 'pytest -k "(a or b) & c; d > e"', "semgrep --pattern '$X' .", "semgrep --pattern '$X == $(Y) `z`' .",
+          "deno lint", "deno check mod.ts", "deno fmt --check", "deno test", "bun run lint", "bun test", "npx bun run lint",
+          "shellcheck scripts/*.sh", "ruff check src/?.py tests/[ab]*.py")
 
 # O que enganaria quem lê a tela: entre "antesNN" e "depoisNN" há um caractere que o terminal não mostra como é.
 HIDDEN = {"quebra de linha": "\n", "retorno de carro": "\r", "CRLF": "\r\n", "tabulação": "\t", "sequência ANSI": "\x1b[2K\x1b[1A\x1b[32m",
