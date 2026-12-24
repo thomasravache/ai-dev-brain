@@ -318,6 +318,8 @@ class RehearsalTest(DecisionTest):
             block += "autonomy:\n  rehearsal:\n" + "".join(f"    - {json.dumps(command)}\n" for command in rehearsal)
         if isinstance(p, PrivateProject):
             (p.e.spec_root / "sdd-config.yml").write_text(f"base_branch: main\n{block}", encoding="utf-8")
+            git(p.e.spec_root, "config", "user.name", "t")  # só neste repositório: a máquina da CI não tem identidade
+            git(p.e.spec_root, "config", "user.email", "t@example.invalid")
             git(p.e.spec_root, "commit", "-qam", "chore: preparo do teste", "--allow-empty")
         else:
             self.config(p or self.p, block)
