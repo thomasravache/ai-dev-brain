@@ -167,8 +167,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -258,7 +258,7 @@ N/A — `type: feature`. Red em 7d5f31f e 79fb7f6 (G1), f3c6db6, 34b31a6 e 8b938
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -269,7 +269,7 @@ N/A — `type: feature`. Red em 7d5f31f e 79fb7f6 (G1), f3c6db6, 34b31a6 e 8b938
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 32d3ee6.
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 32d3ee6; CI verde no PR #109 em c27e3d4 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51478210904 e 51478210886).
 
 ### Pendências
 - SPEC-0129, SPEC-0137 e SPEC-0130 (aprovadas) completam o modo autônomo.
