@@ -195,11 +195,14 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; suítes afetadas 4/6: gluon-spec exit 1 (red: FAILED (failures=224, skipped=1)); neutrino-vault exit 0 (verde: OK); plugin exit 1 (red: FAILED (failures=1)); mcp exit 0 (verde: OK) — 0ec7f8a | 2026-12-24 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — 963216d | 2026-12-24 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 24ff018 | 2026-12-24 |
-| G4 Review | PENDING | | |
+| G4 Review | FAIL | CHANGES_REQUESTED em e3fc912: 3 majors (saída sem limite do health_command, dois agentes na mesma árvore, aviso tardio da suspensão) e 9 minors | 2026-12-24 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
+
+### Histórico de reprovações
+- G4 FAIL 2026-12-24 — CHANGES_REQUESTED em e3fc912: 3 majors (saída sem limite do health_command, dois agentes na mesma árvore, aviso tardio da suspensão) e 9 minors — 9386bef
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
