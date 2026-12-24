@@ -227,6 +227,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-11 | 2026-12-24T06:34:31Z | review | minor | resumo-que-nao-resume | 5f0aa73: quedas seguidas com códigos de saída diferentes viram uma linha só, com o último código | teste:skills/gluon-spec/tests/test_machine.py::test_falls_with_different_codes_stay_apart | falhou em ff26507, antes da correção; passa em c5971a3 (manual) | 2027-06-22 |
 | ACH-12 | 2026-12-24T06:34:31Z | review | minor | doc-incompleta | 5f0aa73: machine.md não diz que dois projetos no mesmo repositório dividem travas e registro, nem que filho solto pode anular a resposta | teste:skills/gluon-spec/tests/test_machine.py::test_the_reference_tells_the_accepted_limits | falhou em ff26507, antes da correção; passa em c5971a3 (manual) | 2027-06-22 |
 | ACH-13 | 2026-12-24T06:34:31Z | review | minor | regra-sem-teste | 5f0aa73: 8 de 43 quebras propositais passam, 5 delas em regra que importa | teste:skills/gluon-spec/tests/test_machine.py::test_a_log_that_is_not_a_common_file | com as guardas novas de ff26507: 5 quebras propositais numa cópia, 5 pegas (manual) | 2027-06-22 |
+| ACH-14 | 2026-12-24T07:37:13Z | ci | minor | ambiente-diferente-da-ci | 52c4fe6: o conferidor de arquitetura reprova msvcrt no Python 3.9 do Linux, porque ali não há a lista de módulos padrão | teste:skills/gluon-spec/tests/test_architecture.py::test_modules_of_another_system_without_the_list_of_names | falha sem a correção; passa em 9365820, com a lista de módulos ausente simulada (manual) | 2027-06-22 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
@@ -244,7 +245,7 @@ Sem as chaves novas, o `mandate next` responde como antes; o relatório ganha o 
 
 ### Como foi feito
 - **Núcleo agnóstico (ADR-0029):** o `spec_graph.py` só conhece um comando declarado no `sdd-config.yml` e o código de saída dele. O que é de cada sistema fica no `machine.py`, que pode ser trocado por outro monitor.
-- **Revisão independente:** a primeira pediu mudanças (3 majors: memória sem limite, dois agentes na mesma árvore e aviso tardio da suspensão). Os 13 achados e as suas proteções estão no Registro de Achados.
+- **Revisão independente:** a primeira pediu mudanças (3 majors: memória sem limite, dois agentes na mesma árvore e aviso tardio da suspensão). Os 14 achados e as suas proteções estão no Registro de Achados. O último veio da CI: no Python 3.9, o conferidor de arquitetura não reconhecia um módulo padrão do Windows; a correção (9365820) só muda testes, e a CI a confere no resultado final.
 - **Decisões do Architect no modo autônomo, para o thomas conferir:** os esclarecimentos da seção 15, sem mudança de contrato. Os de maior efeito: `supervise` morto à força leva o agente junto (x), um agente por árvore (ee) e saída 2 sem motivo conta como conferência quebrada (o).
 - **Limites aceitos,** detalhados em `references/machine.md`:
   - a tela acesa, a tampa fechada, queda de energia e desligamento pela pessoa não são cobertos;
