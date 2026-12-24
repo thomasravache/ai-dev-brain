@@ -180,7 +180,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; suítes afetadas 4/6: gluon-spec exit 1 (red: FAILED (failures=307, skipped=1)); neutrino-vault exit 0 (verde: OK); plugin exit 0 (verde: OK); mcp exit 0 (verde: OK) — 5dd2953 | 2026-12-23 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — b57f116 | 2026-12-24 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — f80a806 | 2026-12-24 |
-| G4 Review | FAIL | Reviewer independente: CHANGES_REQUESTED em bdb2664 — 3 majors (ACH-01 a ACH-03) e 5 grupos de minors | 2026-12-23 |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em 8d7b7f0, depois de CHANGES_REQUESTED em bdb2664; 12 achados com proteção — 943642b | 2026-12-24 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
@@ -188,6 +188,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-23 — Reviewer independente: CHANGES_REQUESTED em bdb2664 — 3 majors (ACH-01 a ACH-03) e 5 grupos de minors — 80f88e2
+- G4 PASS 2026-12-24 — depois de 1 reprovação(ões)
 
 ## 13. Registro de Impedimentos
 <!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
