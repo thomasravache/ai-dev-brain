@@ -322,6 +322,8 @@ A merge conflict in the mandate file stops the work. Keep the lines of both side
 
 `health_command` in the `sdd-config` (empty = off) is what `mandate next` runs to check the machine. The ready-made check, how to keep the machine from suspending and how to have the agent called again after a crash: `references/machine.md`. Offer them to the person when they ask for a mandate; `agent_command` is written by them, never by you.
 
+At the end of a turn something has to ask `mandate next` again: a hook of the agent, which only works in a worktree marked for that mandate, `supervise` or a shell loop. How to set each one up, what to check before the person leaves and the limits: `references/autonomy.md`.
+
 **A step you can't finish** must not hold the rest of the scope. Record it with `impede` (what is missing or was refused, and why), do what doesn't depend on it, and run `mandate next` again, which moves on to another spec. That is the case when the step:
 
 - depends on a merge the mandate doesn't allow, on CI, on an access or on an answer from the person;

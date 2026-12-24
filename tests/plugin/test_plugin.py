@@ -46,10 +46,13 @@ MARKETPLACE_KEYS = {"name", "owner", "plugins", "metadata"}
 # SPEC-0058 (Emenda v2): workflows/, themes/ e .lsp.json também são vigiados.
 ROOT_COMPONENT_DIRS = ("hooks", "agents", "commands", "output-styles", "monitors", "bin", "workflows", "themes")
 ROOT_COMPONENT_ROOT_FILES = (".mcp.json", ".lsp.json")
-ROOT_COMPONENT_FILES = ("commands/deliver.md", "hooks/hooks.json", "hooks/session_start.py")
+# SPEC-0130: commands/autopilot.md e hooks/stop.py entram no contrato.
+ROOT_COMPONENT_FILES = ("commands/autopilot.md", "commands/deliver.md", "hooks/hooks.json", "hooks/session_start.py", "hooks/stop.py")
 HOOKS_CONTRACT = {"hooks": {"SessionStart": [{"matcher": "startup|resume|clear|compact|fork", "hooks": [
     {"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"],
-     "timeout": 30}]}]}}
+     "timeout": 30}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/stop.py"],
+                         "timeout": 5}]}]}}  # SPEC-0130: o evento Stop não tem matcher
 # Campos de plugin.json que declaram caminho de componente (manifest-reference); o contrato não declara nenhum.
 # A exceção é "mcpServers" (emenda v3): só o servidor fermion da SPEC-0054, inline, exatamente como FERMION_MCP.
 COMPONENT_KEYS = ("commands", "agents", "skills", "hooks", "outputStyles", "lspServers", "monitors",
