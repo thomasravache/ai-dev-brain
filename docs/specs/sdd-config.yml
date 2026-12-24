@@ -61,6 +61,14 @@ arch_test: "python3 -m unittest discover -s skills/gluon-spec/tests -p test_arch
 # Auditoria de dependências + segredos. Exemplos: "npm audit --audit-level=high" | "dotnet list package --vulnerable" | "gitleaks detect"
 security_scan: ""
 
+# --- Achados que viram proteção (G4) ---
+# Achado grave ou repetido (`finding`) precisa de um destino (`guard`) antes do G4 (SPEC-0131, references/guardrails.md).
+guardrails:
+  policy: fail                     # off | warn (só avisa) | fail (reprova o G4 e o pr-check)
+  severities: [blocker, major]     # sempre pedem destino
+  repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
+  review_days: 180                 # prazo para rever a proteção; 0 desliga
+
 # --- CI/CD e ambientes (G5, G6) ---
 # Como conferir o pipeline da branch/PR. Exemplo: "gh pr checks --watch"
 ci: "gh pr checks --watch"

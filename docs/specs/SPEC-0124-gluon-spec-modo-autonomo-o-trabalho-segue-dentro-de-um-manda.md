@@ -3,13 +3,13 @@ id: SPEC-0124
 title: "gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora"
 tier: epic
 type: feature
-status: proposed
+status: approved
 created: 2026-12-23
 depends_on: []
-adrs: [ADR-0029]
+adrs: [ADR-0029, ADR-0031]
 external: []
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0124 — gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora (Épico)
@@ -24,10 +24,12 @@ O modo muda **quando** a pessoa aprova, nunca **se** aprova.
 ## 2. Escopo
 **Objetivos (dentro do escopo):**
 - **Tirar o que faz o trabalho parar ou se repetir**, com ou sem modo autônomo: conflito entre PRs (SPEC-0125) e suíte completa em todo gate (SPEC-0126).
+- **Falha que não se repete:** todo achado grave ou repetido vira proteção automática ou motivo registrado (SPEC-0131).
 - **Mandato e laço:** objetivo, prazo, escopo e limites num arquivo, e um comando que diz o que fazer agora ou por que parar (SPEC-0127).
 - **Aprovação que não trava:** em lote antes de sair e por comentário no PR quando a pessoa está fora (SPEC-0128).
 - **Volta rápida:** relatório gerado e decisões a confirmar (SPEC-0129).
-- **Adaptadores opcionais:** máquina ligada, memória e Claude Code (SPEC-0130).
+- **Máquina que não para:** sem suspender, com memória, disco e energia vigiados, e retomada se o agente cair (SPEC-0137).
+- **Conforto no Claude Code:** um comando para sair e a continuação automática (SPEC-0130).
 
 **Não-objetivos (fora do escopo):**
 - H1 provisório ou aprovação dada por agente. Se o relatório mostrar muito tempo parado por falta de H1, o assunto volta com esses números.
@@ -48,34 +50,36 @@ mandate next ── continue: SPEC-X, passo ──► agente segue a gluon-spec 
    │   ├── check_approvals ──► lê o comentário no PR ──► approve --via <link>         │
    │   └── stop: prazo, sem trabalho, encerrado ──► mandate report ──► pessoa         │
    └──────────────────────────────────────────────────────────────────────────────────┘
-Fora do núcleo, opcionais: keep_awake, hook de parada, /fermion:autopilot, laço de shell
+Fora do núcleo, opcionais: machine.py (não suspender, vigiar, retomar), hook de parada, /fermion:autopilot
 ```
 
-**Decisões (ADRs):** ADR-0029 — autonomia por mandato em arquivo, núcleo agnóstico e adaptadores opcionais. A SPEC-0125 traz um ADR próprio, porque muda a regra de versão do ADR-0005.
+**Decisões (ADRs):** ADR-0029 — autonomia por mandato em arquivo, núcleo agnóstico e adaptadores opcionais. ADR-0031 — índice, CHANGELOG e versão mudam só num PR de versão; muda a regra de versão do ADR-0005.
 
 **Regras de arquitetura a garantir (G3):**
 - O `spec_graph.py` continua arquivo único, só com biblioteca padrão e sem rede (ADR-0001).
-- O núcleo não cita agente, plataforma de PR nem sistema operacional dos adaptadores (SPEC-0130:UT-06).
+- O núcleo não cita agente, plataforma de PR nem sistema operacional dos adaptadores (SPEC-0130:UT-04).
 - Nenhum comando amplia ou renova um mandato (SPEC-0127).
 
 ## 4. Decomposição
 | Spec | Título | Tier | Tipo | Tamanho | Depende de | Consome contrato de |
 |---|---|---|---|---|---|---|
+| SPEC-0126 | Só os testes afetados até o G5 | full | feature | M | — | — |
+| SPEC-0131 | Achado grave ou repetido vira proteção | full | feature | M | — | — |
 | SPEC-0125 | PRs sem conflito de índice e versão | full | feature | M | — | — |
-| SPEC-0126 | Só os testes afetados até o G5 | full | feature | S | — | — |
-| SPEC-0127 | Mandato e laço | full | feature | M | — | — |
+| SPEC-0127 | Mandato e laço | full | feature | M | SPEC-0131 | — |
 | SPEC-0128 | Fila, aprovação em lote e pelo celular | full | feature | M | SPEC-0127 | — |
 | SPEC-0129 | Relatório de volta e decisões a confirmar | full | feature | S | SPEC-0127 | — |
-| SPEC-0130 | Adaptadores (máquina ligada, memória e Claude Code) | full | feature | M | SPEC-0127 | SPEC-0127@1 |
+| SPEC-0137 | Máquina ativa, vigiada e com retomada | full | feature | M | SPEC-0129 | — |
+| SPEC-0130 | Autopilot e continuação automática no Claude Code | full | feature | S | SPEC-0137 | SPEC-0127@1 |
 
-Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência**, na ordem da tabela, mesmo quando não dependem uma da outra.
+Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência**, na ordem da tabela, mesmo quando não dependem uma da outra. As proteções vêm antes da autonomia (thomas, 2026-12-23): o épico de segurança, SPEC-0065, entra entre a SPEC-0131 e a SPEC-0125.
 
 ## 5. Estratégia de Entrega
 - **Ambientes:** não há servidor. Cada filha entra por PR e chega pelo plugin ou pela cópia da pasta da skill.
 - **Entrega por onda:** cada filha serve sozinha.
   - Com a 0125 e a 0126, o trabalho de hoje já fica mais rápido.
   - Com a 0127, já dá para sair e deixar specs aprovadas andando.
-  - A 0128 evita a parada por falta de aprovação, a 0129 encurta a volta e a 0130 dá conforto.
+  - A 0128 evita a parada por falta de aprovação, a 0129 encurta a volta, a 0137 evita e supera as quedas e a 0130 dá conforto.
 - **Feature flags:** N/A — sem mandato e sem as chaves novas do `sdd-config.yml`, nada muda.
 - **Rollback:** reverter o merge da filha.
 - **Métricas de sucesso pós-release:** nos três primeiros mandatos, contar specs que chegaram ao PR, conflitos entre PRs, tempo parado por falta de H1 e decisões revertidas.
@@ -85,20 +89,22 @@ Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência*
 - **Trabalho em cima de contrato ruim.** Mitigação: só anda spec com H1; o `brief` deixa a leitura curta, e o contrato aprovado tem impressão digital (SPEC-0128).
 - **Laço sem fim.** Mitigação: prazo obrigatório de até 24 h, 3 falhas pulam a spec e a dúvida sempre responde "pare" (SPEC-0127).
 - **Falha que só aparece no G5.** Mitigação: arquivo sem mapa roda tudo, e nada entra na base sem a suíte completa (SPEC-0126).
-- **Máquina sem memória.** Em 2026-12-23 havia 5,7 GB disponíveis e o swap cheio. Mitigação: limite de paralelismo pela memória livre (SPEC-0130).
+- **Parada inesperada** (suspensão, memória, disco, bateria, erro da API, limite de uso). Em 2026-12-23 esta máquina tinha cerca de 5 GB livres e o swap cheio. Mitigação: conferência antes de cada passo, uma suíte pesada por vez e retomada pelos arquivos (SPEC-0137). Queda de energia e atualização forçada não dá para evitar, só retomar.
 - **O agente para e pede permissão.** O mandato não resolve isso. Mitigação: checagem antes de a pessoa sair (SPEC-0130).
 
 ## 7. Critérios de Aceite do Épico
 - [ ] Dois PRs de specs diferentes entram na base, em sequência, sem conflito de índice ou versão — SPEC-0125:IT-02
 - [ ] Uma mudança em um módulo roda só a suíte dele no G2 e todas no G5 — SPEC-0126:IT-01
+- [ ] Um achado grave reprova o G4 até ter proteção provada — SPEC-0131:IT-01
 - [ ] Um mandato anda de spec em spec, pula a que travou e para no prazo — SPEC-0127:IT-01
 - [ ] Specs são aprovadas em lote, e contrato mudado depois do H1 é acusado — SPEC-0128:IT-01
 - [ ] O relatório mostra o que está pronto, o que travou e o que precisa da pessoa — SPEC-0129:IT-01
-- [ ] No Claude Code, o trabalho continua enquanto o mandato está ativo e para com ele — SPEC-0130:IT-02
+- [ ] Um agente morto no meio do trabalho é chamado de novo e continua na mesma spec, sem perder mudança — SPEC-0137:IT-02
+- [ ] No Claude Code, o trabalho continua enquanto o mandato está ativo e para com ele — SPEC-0130:IT-01
 
 ## 8. Questões em Aberto
 - [x] H1 provisório para specs criadas na ausência? — Não; aprovação em lote e por comentário (thomas, 2026-12-23)
-- [ ] As duas abordagens novas que o thomas vai trazer mudam este épico, ou viram épicos próprios? (thomas)
+- [x] As abordagens novas mudam este épico, ou viram épicos próprios? — Regra por falha entra aqui (SPEC-0131), antes do mandato; casos de abuso e testes de propriedade vão para a SPEC-0065; prova formal e reescrita ficam anotadas para o futuro (thomas, 2026-12-23)
 
 ## 9. Aprovação (H1)
 Uma aprovação humana cobre o épico e as specs filhas apresentadas junto com ele. Registrada no frontmatter (`approved_by`, `approved_at`) do épico e de cada filha.

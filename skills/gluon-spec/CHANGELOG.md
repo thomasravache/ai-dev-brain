@@ -9,6 +9,21 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 
 ## [Unreleased]
 
+## [2026.12.3] - 2026-12-23
+
+### Added
+- Achado grave ou repetido vira proteção automática (SPEC-0131): `finding` registra o achado de revisão, CI ou produção no `Registro de Achados` da spec e avisa quando a classe se repete no projeto; `guard` dá o destino (API, tipo, lint, arquitetura, teste, spec nova ou motivo aceito por uma pessoa) e, com `--run`, gera a prova: o comando do projeto falha no commit que tem a regra e ainda não tem a correção (um ancestral do atual) e passa no atual, cada um num checkout temporário limpo; `guardrails` lista classes, repetições, destinos e revisões vencidas, também em JSON. A chave opcional `guardrails` do sdd-config diz quais severidades pedem destino, a partir de quantas repetições, o prazo de revisão e a política: `fail` reprova o G4 e o `pr-check` (e o `validate`, em spec `implemented`), `warn` só avisa, `off` não cobra. Sem a chave vale `warn`, e specs sem achados não mudam. Guia em `references/guardrails.md`.
+
+### Changed
+- Tabela de testes de arquitetura do `gates.md`: ArchUnitNET antes do NetArchTest, que não tem release no GitHub desde 2021 (SPEC-0131).
+- O Reviewer sugere a classe de cada achado; quem registra é o Architect (SPEC-0131).
+
+### Fixed
+- Texto com `{{...}}` em `impede`, `resolve` e na evidência do `gate` não faz mais o `validate` acusar marcador não preenchido (SPEC-0131).
+- `resolve` numa tabela sem uma das colunas diz qual falta, sem traceback (SPEC-0131).
+- `gate G1 --at` num projeto em subpasta do repositório roda o teste na pasta do projeto, não na raiz: antes o vermelho podia ser só falta do arquivo (SPEC-0131).
+- `gate G1 --at` interrompido ou com falha no checkout não deixa worktree temporária para trás (SPEC-0131).
+
 ## [2026.12.2] - 2026-12-23
 
 ### Added

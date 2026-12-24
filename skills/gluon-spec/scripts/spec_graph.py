@@ -11,15 +11,18 @@ import math
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from collections import Counter, defaultdict, deque
+from contextlib import contextmanager
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.12.2"
+SDD_TOOL_VERSION = "2026.12.3"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -59,6 +62,19 @@ DELIVERY_SUBSECTIONS = ("O que foi entregue", "Como foi feito", "Verificação",
 IMPEDIMENT_TYPES = ("spec", "decisão", "trabalho", "externo", "falha")
 IMPEDIMENT_COLUMNS = ("ID", "Aberto em", "Fase/Gate", "Tipo", "Descrição", "Tentativas", "Responsável", "Resolução", "Fechado em")
 IMP_ID_RE = re.compile(r"^IMP-(\d{2,})$")
+# Registro de Achados (SPEC-0131): o achado grave ou repetido precisa de um destino antes do G4.
+FINDINGS_SECTION = "Registro de Achados"
+FINDING_COLUMNS = ("ID", "Data", "Origem", "Severidade", "Classe", "Achado", "Destino", "Prova", "Revisar em")
+FINDING_ORIGINS = ("review", "ci", "production")
+FINDING_SEVERITIES = ("blocker", "major", "minor")
+FINDING_CLASS_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+ACH_ID_RE = re.compile(r"^ACH-(\d{2,})$")
+FINDING_DATE = "%Y-%m-%dT%H:%M:%SZ"  # UTC com segundos: dá a ordem das repetições no mesmo dia
+GUARD_TYPES = ("api", "tipo", "lint", "arquitetura", "teste", "spec")
+NO_GUARD = "nenhum:"            # Destino de `guard --none`: "nenhum: <motivo>", com quem aceitou na Prova
+ACCEPTED_BY = "aceito por "
+GUARDRAIL_POLICIES = ("off", "warn", "fail")
+GUARDRAIL_DEFAULTS = {"policy": "warn", "severities": ["blocker", "major"], "repeat_threshold": 2, "review_days": 180}
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 EXTERNAL_RE = re.compile(r"^([a-z][a-z0-9-]*):(\S+)$")
@@ -327,7 +343,14 @@ def find_sub(subs, keyword: str):
 
 
 def md_cell(text: str) -> str:
-    return re.sub(r"\r\n?|\n", " ", str(text).replace("|", "\\|"))
+    """Texto livre numa célula: `|` não abre coluna, quebra vira espaço e `{{` não vira marcador por preencher (G0)."""
+    text = re.sub(r"\{(?=\{)", r"{\\", str(text).replace("|", "\\|"))
+    return re.sub(r"\r\n?|\n", " ", text)
+
+
+def cell_text(cell: str) -> str:
+    """O texto original de uma célula escrita com md_cell."""
+    return re.sub(r"\{\\(?=\{)", "{", cell.replace("\\|", "|"))
 
 
 # ---------------------------------------------------------------- globs
@@ -465,8 +488,8 @@ def plan_test_ids(doc: Doc):
 
 PRIVATE_BANNER = "MODO PRIVADO"
 # Comandos que gravam registros: em modo privado, cada um termina com um commit no git do spec_root.
-RECORD_COMMANDS = {"new", "new-adr", "set", "gate", "impede", "resolve", "index", "upgrade", "living-docs",
-                   "whats-new"}
+RECORD_COMMANDS = {"new", "new-adr", "set", "gate", "impede", "resolve", "finding", "guard", "index", "upgrade",
+                   "living-docs", "whats-new"}
 
 
 def normalize_remote(url: str) -> str:
@@ -779,7 +802,7 @@ def cmd_private(project: Project, action: str, spec_root, sync):
 
 
 LEAK_SECTION_TITLES = ("Mapa de Comportamentos", "Registro de Gates", "Relatório de Entrega",
-                       "Registro de Impedimentos", "Questões em Aberto", "Definição de Pronto")
+                       "Registro de Impedimentos", FINDINGS_SECTION, "Questões em Aberto", "Definição de Pronto")
 TEAM_HOOK_MARKERS = ((".husky", "husky"), ("lefthook.yml", "lefthook"), (".lefthook.yml", "lefthook"),
                      (".pre-commit-config.yaml", "pre-commit"))
 
@@ -1166,9 +1189,12 @@ def validate(project: Project, only=None):
     for level, subject, msg in project.load_issues:
         if only is None or subject in only:
             add(level, subject, msg)
+    pending = defaultdict(list)  # uma vez por execução: a repetição olha os achados do projeto inteiro
+    for sid, item in pending_findings(project):
+        pending[sid].append((sid, item))
     for sid in sorted(project.specs):
         if only is None or sid in only:
-            validate_spec(project, project.specs[sid], add)
+            validate_spec(project, project.specs[sid], add, pending[sid])
     for cycle in find_cycles(project):
         if only is None or any(n in only for n in cycle):
             add("ERROR", cycle[0], "ciclo em depends_on: " + " → ".join(cycle))
@@ -1756,7 +1782,7 @@ def validate_config(project: Project, add):
         if len(sids) >= 3 and not policy_declared:
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
-    for problem in suite_config_problems(project):
+    for problem in suite_config_problems(project) + guardrail_settings(project)[1]:
         add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
@@ -1770,7 +1796,7 @@ def validate_config(project: Project, add):
                                       "— rode `vendor --force` para atualizar")
 
 
-def validate_spec(project: Project, doc: Doc, add):
+def validate_spec(project: Project, doc: Doc, add, pending=()):
     sid = doc.id
     if not SPEC_ID_RE.match(sid):
         add("ERROR", sid or doc.path.name, "id inválido (esperado SPEC-NNNN)")
@@ -1814,6 +1840,7 @@ def validate_spec(project: Project, doc: Doc, add):
             add("ERROR", sid, f"seção vazia: '{keyword}'")
     validate_questions(doc, add)
     validate_impediments(project, doc, add)
+    validate_findings(project, doc, add, pending)
     if doc.tier == "epic":
         validate_epic(project, doc, add)
     else:
@@ -2058,23 +2085,25 @@ def normalize_imp_type(value: str):
     return next((t for t in IMPEDIMENT_TYPES if norm(t) == key), None)
 
 
-def impediments(doc: Doc):
-    content = doc.section("Registro de Impedimentos")
-    if content is None:
-        return []
+def record_rows(content: str, columns) -> list:
+    """Linhas de um registro da spec (impedimentos, achados) como dicts com todas as `columns`."""
     items = []
-    for header, rows in parse_tables(COMMENT_RE.sub("", content)):
+    for header, rows in parse_tables(content):
         cols = [norm(c) for c in header]
         if "id" not in cols:
             continue
-        idx = {name: cols.index(norm(name)) for name in IMPEDIMENT_COLUMNS if norm(name) in cols}
+        idx = {name: cols.index(norm(name)) for name in columns if norm(name) in cols}
         for row in rows:
-            item = {name: (row[i].strip().replace("\\|", "|") if i < len(row) else "") for name, i in idx.items()}
-            for name in IMPEDIMENT_COLUMNS:
+            item = {name: (cell_text(row[i].strip()) if i < len(row) else "") for name, i in idx.items()}
+            for name in columns:
                 item.setdefault(name, "")
             if item["ID"]:
                 items.append(item)
     return items
+
+
+def impediments(doc: Doc):
+    return record_rows(COMMENT_RE.sub("", doc.section("Registro de Impedimentos") or ""), IMPEDIMENT_COLUMNS)
 
 
 def open_impediments(doc: Doc):
@@ -2151,6 +2180,126 @@ def validate_impediments(project: Project, doc: Doc, add):
             for ref in ADR_REF_RE.findall(resolution):
                 if ref not in project.adrs:
                     add("ERROR", sid, f"{iid}: resolução cita {ref}, que não existe em docs/adr/")
+
+
+def guardrail_settings(project: Project):
+    """(valores de `guardrails`, problemas): valor ausente ou inválido fica com o padrão, e o inválido vira problema."""
+    settings, problems = dict(GUARDRAIL_DEFAULTS), []
+    config = project.config.get("guardrails")
+    if config in (None, "", "{}"):
+        return settings, problems
+    if not isinstance(config, dict):
+        return settings, [f"guardrails precisa ser um mapa com {', '.join(GUARDRAIL_DEFAULTS)}"]
+    problems += [f"guardrails.{key}: chave desconhecida (use {', '.join(GUARDRAIL_DEFAULTS)})"
+                 for key in config if key not in GUARDRAIL_DEFAULTS]
+    for key in GUARDRAIL_DEFAULTS:
+        value = config.get(key, "")
+        if value == "":
+            continue
+        if key == "policy":
+            valid, expected = value in GUARDRAIL_POLICIES, " | ".join(GUARDRAIL_POLICIES)
+        elif key == "severities":
+            value = value if isinstance(value, list) else [value]
+            valid, expected = all(s in FINDING_SEVERITIES for s in value), f"lista com {', '.join(FINDING_SEVERITIES)}"
+        else:
+            valid, expected = bool(re.fullmatch(r"[0-9]{1,6}", str(value))), "número inteiro de 0 a 999999; 0 desliga"
+            value = int(value) if valid else value
+        if valid:
+            settings[key] = value
+        else:
+            problems.append(f"guardrails.{key} '{value}' inválido ({expected})")
+    return settings, problems
+
+
+def findings(doc: Doc) -> list:
+    """Linhas do Registro de Achados. Sem tirar comentários: o texto de um achado pode citar `<!--`."""
+    return record_rows(doc.section(FINDINGS_SECTION) or "", FINDING_COLUMNS)
+
+
+def findings_by_class(project: Project) -> dict:
+    """classe → [(spec, achado)] do projeto inteiro, do mais antigo ao mais novo (no mesmo segundo: por spec e por ID)."""
+    classes = defaultdict(list)
+    for sid, doc in project.specs.items():
+        for item in findings(doc):
+            classes[item["Classe"]].append((sid, item))
+
+    def order(entry):
+        sid, item = entry
+        return item["Data"], len(sid), sid, len(item["ID"]), item["ID"]
+    return {name: sorted(entries, key=order) for name, entries in classes.items()}
+
+
+def pending_findings(project: Project, spec_id=None) -> list:
+    """[(spec, achado)] que pedem destino e não têm; só os da spec, quando informada. Vazio com `policy: off`.
+    A repetição cobra da ocorrência `repeat_threshold` em diante: as anteriores não mudam."""
+    settings, _ = guardrail_settings(project)
+    if settings["policy"] == "off" or (spec_id and not findings(project.specs[spec_id])):
+        return []
+    return [(sid, item) for entries in findings_by_class(project).values()
+            for position, (sid, item) in enumerate(entries, start=1)
+            if spec_id in (None, sid) and not item["Destino"]
+            and (item["Severidade"] in settings["severities"] or 0 < settings["repeat_threshold"] <= position)]
+
+
+def pending_text(pending) -> str:
+    shown = sorted(pending, key=lambda entry: entry[1]["ID"])
+    return "achado sem destino: " + ", ".join(f"{i['ID']} ({i['Severidade']}, {i['Classe']})" for _, i in shown)
+
+
+def guard_problem(project: Project, spec_id: str, target: str) -> str:
+    """Por que `target` não serve de destino (`<tipo>:<referência>`); "" quando serve."""
+    kind, _, ref = target.partition(":")
+    if kind not in GUARD_TYPES or not ref:
+        return f"'{target}' fora do formato <tipo>:<referência> (tipos: {' | '.join(GUARD_TYPES)})"
+    if kind == "spec" and ref == spec_id:
+        return f"{ref} é a própria spec do achado — cite a spec que vai criar a proteção"
+    if kind == "spec" and ref not in project.specs:
+        return f"{ref} não existe em docs/specs"
+    return ""
+
+
+def validate_findings(project: Project, doc: Doc, add, pending):
+    """`pending` = achados desta spec que pedem destino (pending_findings)."""
+    sid, items, seen = doc.id, findings(doc), set()
+    for item in items:
+        iid, target = item["ID"], item["Destino"]
+        if not ACH_ID_RE.match(iid):
+            add("ERROR", sid, f"achado com ID inválido '{iid}' (esperado ACH-NN)")
+        if iid in seen:
+            add("ERROR", sid, f"achado {iid} duplicado")
+        seen.add(iid)
+        try:  # ida e volta: o strptime sozinho aceita mês e hora sem o zero à esquerda, o que quebraria a ordem
+            dated = dt.datetime.strptime(item["Data"], FINDING_DATE).strftime(FINDING_DATE) == item["Data"]
+        except ValueError:
+            dated = False
+        if not dated:
+            add("ERROR", sid, f"{iid}: 'Data' deve ser data e hora em UTC, como 2026-12-23T14:05:31Z")
+        for column, accepted in (("Origem", FINDING_ORIGINS), ("Severidade", FINDING_SEVERITIES)):
+            if item[column] not in accepted:
+                add("ERROR", sid, f"{iid}: {column} '{item[column]}' inválida ({' | '.join(accepted)})")
+        if not FINDING_CLASS_RE.fullmatch(item["Classe"]):
+            add("ERROR", sid, f"{iid}: Classe '{item['Classe']}' inválida (minúsculas, números e hífens)")
+        if not item["Achado"]:
+            add("ERROR", sid, f"{iid}: sem descrição do achado")
+        if not target:
+            continue
+        problem = guard_problem(project, sid, target)
+        if target.startswith(NO_GUARD):
+            if not item["Prova"].startswith(ACCEPTED_BY):
+                add("ERROR", sid, f"{iid}: sem proteção e sem quem aceitou — use `guard --none ... --accepted-by`")
+        elif problem:
+            add("ERROR", sid, f"{iid}: Destino {problem}")
+        elif not item["Prova"]:
+            add("ERROR", sid, f"{iid}: Destino sem prova")
+        if item["Revisar em"] not in ("", "—") and not valid_date(item["Revisar em"]):
+            add("ERROR", sid, f"{iid}: 'Revisar em' deve ser uma data YYYY-MM-DD ou —")
+    policy = guardrail_settings(project)[0]["policy"]
+    if pending:
+        add("ERROR" if policy == "fail" and doc.status == "implemented" else "WARN", sid,
+            f"{pending_text(pending)} — rode `guard {sid} ACH-NN`")
+    if (not items and policy != "off" and doc.status in ("approved", "in-progress")
+            and any(h["gate"] == "G4" and h["status"] == "FAIL" for h in gate_history(doc))):
+        add("WARN", sid, f"G4 reprovado no histórico sem nenhum achado registrado — registre com `finding {sid}`")
 
 
 def validate_epic(project: Project, doc: Doc, add):
@@ -2987,14 +3136,83 @@ GATE_PILLAR = {"G3": "arquitetura", "G6": "entrega"}
 MANUAL_PREFIX = "MANUAL:"
 
 
-def run_shell(command: str, cwd: Path):
-    try:
-        result = subprocess.run(command, shell=True, check=False, cwd=cwd, capture_output=True, text=True, timeout=1800)
-    except subprocess.TimeoutExpired:
-        return 124, "timeout (30 min)"
-    lines = [l.strip() for l in (result.stdout + "\n" + result.stderr).splitlines() if l.strip()]
+def run_shell(command: str, cwd: Path, own_group=False):
+    """(exit, última linha da saída). own_group: o comando roda num grupo próprio, para uma interrupção encerrar também
+    os filhos dele."""
+    with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=own_group) as process:
+        try:
+            out, err = process.communicate(timeout=1800)
+        except subprocess.TimeoutExpired:
+            stop_process(process, own_group)
+            return 124, "timeout (30 min)"
+        except BaseException:  # inclusive SystemExit (exit_on_signals) e Ctrl-C
+            stop_process(process, own_group)
+            raise
+    lines = [l.strip() for l in (out + "\n" + err).splitlines() if l.strip()]
     summary = next((l for l in reversed(lines) if not l.startswith("---")), "")
-    return result.returncode, summary[:90]
+    return process.returncode, summary[:90]
+
+
+STOP_GRACE_SECONDS = 5
+
+
+def stop_process(process, own_group: bool):
+    """Encerra o comando. Com grupo próprio, pede a todos os processos dele que saiam e, depois do prazo, força."""
+    if own_group and hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            end = time.monotonic() + STOP_GRACE_SECONDS
+            while time.monotonic() < end:
+                process.poll()  # recolhe o shell: sem isso o grupo nunca fica vazio
+                os.killpg(process.pid, 0)
+                time.sleep(0.05)
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass  # o grupo já terminou
+    else:
+        process.kill()
+    process.wait()
+
+
+@contextmanager
+def exit_on_signals():
+    """Enquanto o bloco roda, SIGTERM e SIGHUP viram SystemExit, e os `finally` limpam o que foi criado. Sinal que não
+    existe no sistema ou que a pessoa mandou ignorar (nohup) fica como está."""
+    handled = []
+
+    def leave(number, _frame):
+        for sig in handled:
+            signal.signal(sig, signal.SIG_IGN)  # um segundo sinal não interrompe a limpeza
+        raise SystemExit(128 + number)
+
+    try:
+        for sig in (getattr(signal, name, None) for name in ("SIGTERM", "SIGHUP")):
+            if sig is None or signal.getsignal(sig) != signal.SIG_DFL:
+                continue
+            try:
+                signal.signal(sig, leave)
+            except ValueError:  # fora da thread principal não há como tratar sinais
+                continue
+            handled.append(sig)
+        yield
+    finally:
+        for sig in handled:
+            signal.signal(sig, signal.SIG_DFL)
+
+
+@contextmanager
+def hold_signals():
+    """Segura SIGINT, SIGTERM e SIGHUP até o fim do bloco, aqui e nos processos que ele abrir: a limpeza termina e só
+    depois o sinal vale. Sem efeito em sistema sem máscara de sinais."""
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 
 # Gates que aceitam a seleção de suítes; o G5 e o CI rodam sempre a suíte completa.
@@ -3338,6 +3556,11 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
     pending = [g for g in order[:order.index(gate)] if not gate_ok(gates, g)]
     if pending:
         die(f"{gate} só depois de {', '.join(pending)} (PASS ou N/A)")
+    if gate == "G4" and not run and pending_findings(project, spec_id):  # com --run, quem cobra é o gate_run
+        text = f"{pending_text(pending_findings(project, spec_id))} — rode `guard {spec_id} ACH-NN`"
+        if guardrail_settings(project)[0]["policy"] == "fail":
+            die(f"G4 não passa com {text}")
+        print(f"aviso: {text}")
 
     if na:
         if len(na.strip()) < 15:
@@ -3374,29 +3597,42 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
         print(f"{spec_id} {gate} = PASS (manual) — {evidence}")
         return 0
 
-    branch_dir = workdir
     if gate == "G1" and not at and project.private:
         reds = [c for c in spec_commits(project, spec_id, workdir, project.cfg("base_branch", "main"))[2]
                 if c["kind"] == "red"]
         at = reds[-1]["sha"] if reds else None
-    temp_dir = None
     if gate == "G1" and at:
         if run_git(workdir, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}")[0] != 0:
             die(f"--at {at}: commit não encontrado")
-        temp_dir = Path(tempfile.mkdtemp(prefix="sdd-g1-"))
-        code, _, err = run_git(workdir, "worktree", "add", "--detach", str(temp_dir / "wt"), at)
-        if code != 0:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            die(f"git worktree add falhou: {err.strip()}")
-        workdir = temp_dir / "wt"
-    try:
-        return gate_run(project, doc, spec_id, gate, workdir, branch_dir, by, allow_dirty, expect_green, bool(at),
-                        evidence, full)
-    finally:
-        if temp_dir:
-            if run_git(branch_dir, "worktree", "remove", "--force", str(workdir))[0] != 0:
-                print(f"aviso: remova a worktree temporária com `git worktree remove --force {workdir}`", file=sys.stderr)
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        with temp_worktree(project, workdir, at, "sdd-g1-") as folder:
+            return gate_run(project, doc, spec_id, gate, folder, workdir, by, allow_dirty, expect_green, True, evidence, full)
+    return gate_run(project, doc, spec_id, gate, workdir, workdir, by, allow_dirty, expect_green, bool(at), evidence, full)
+
+
+@contextmanager
+def temp_worktree(project: Project, repo: Path, commit: str, prefix: str, hooks=True):
+    """Pasta do projeto numa worktree temporária de `repo` no commit indicado (a raiz dela, ou a subpasta em que o projeto
+    fica no repositório). Removida na saída, mesmo com falha ou interrupção. hooks=False: sem os hooks de checkout."""
+    same_repo = common_git_dir(repo) == common_git_dir(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix")[1].strip() if same_repo else ""
+    with exit_on_signals():
+        temp_dir = Path(tempfile.mkdtemp(prefix=prefix))
+        folder = temp_dir / "wt"
+        options = () if hooks else ("-c", f"core.hooksPath={temp_dir / 'sem-hooks'}")  # pasta que não existe
+        try:
+            code, _, err = run_git(repo, *options, "worktree", "add", "--detach", str(folder), commit)
+            if code != 0:
+                die(f"git worktree add falhou: {err.strip()}")
+            if not (folder / subfolder).is_dir():
+                die(f"a pasta do projeto ({subfolder}) não existe no commit {commit}")
+            yield folder / subfolder
+        finally:
+            with hold_signals():
+                # --force duas vezes: um `worktree add` interrompido deixa a worktree trancada.
+                code = run_git(repo, "worktree", "remove", "--force", "--force", str(folder))[0]
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                if code != 0 and temp_dir.name in run_git(repo, "worktree", "list", "--porcelain")[1]:
+                    print(f"aviso: remova a worktree temporária com `git worktree remove --force {folder}`", file=sys.stderr)
 
 
 def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_dir: Path, by, allow_dirty, expect_green,
@@ -3404,13 +3640,15 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
     sha, dirty = head_ref(workdir)
     if dirty and not allow_dirty and gate != "G0":
         die(f"há alterações não commitadas em {workdir}: a evidência precisa apontar um commit (commite ou use --allow-dirty)")
-    parts, ok = [], True
+    parts, notices, ok = [], [], True
     if gate == "G0":
         errors = [m for lvl, s, m in validate(project, {spec_id}) if lvl == "ERROR" and s == spec_id]
         ok = not errors
         parts.append(f"validate: {len(errors)} erro(s)")
     elif gate in ("G1", "G4"):
-        _, results = verify_spec(project, spec_id, None, git_root=workdir)
+        # No checkout temporário o verify olha o repositório inteiro: os testes podem ficar fora da pasta do projeto.
+        top = run_git(workdir, "rev-parse", "--show-toplevel")[1].strip() if workdir != branch_dir else workdir
+        _, results = verify_spec(project, spec_id, None, git_root=top)
         wanted = {"G1"} if gate == "G1" else {"G1", "G4"}
         fails = [m for lvl, g, m in results if lvl == "FAIL" and g in wanted]
         ok = not fails
@@ -3434,6 +3672,16 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
             if "APPROVED" not in by.upper():
                 ok = False
             parts.append(f"revisão: {by}")
+            settings, problems = guardrail_settings(project)
+            pending = pending_findings(project, spec_id)
+            if pending and settings["policy"] == "fail":
+                ok = False
+                parts.append(pending_text(pending))
+            elif pending:
+                notices.append(f"aviso: {pending_text(pending)} — rode `guard {spec_id} ACH-NN`")
+            if problems:
+                ok = False
+                parts.append(problems[0])
     elif gate == "G7":
         issues = []
         plan = set(plan_test_ids(doc))
@@ -3473,8 +3721,8 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
     if project.private and gate in ("G1", "G2", "G3", "G4", "G5"):
         write_commit_ledger(project, doc, branch_dir)
     print(f"{spec_id} {gate} = {'PASS' if ok else 'FAIL'} — {evidence_text}")
-    if warning:
-        print(warning)
+    for notice in notices + ([warning] if warning else []):
+        print(notice)
     return 0 if ok else 1
 
 
@@ -3492,16 +3740,48 @@ def section_bounds(lines, keyword: str):
     return (start, len(lines)) if start is not None else None
 
 
-def impediment_table_lines(doc: Doc):
+def record_table_lines(doc: Doc, section: str, needed=()):
+    """(linhas da spec, índices das linhas da tabela, cabeçalho normalizado). Para se faltar uma coluna de `needed`."""
     lines = doc.text.split("\n")
-    bounds = section_bounds(lines, "Registro de Impedimentos")
+    bounds = section_bounds(lines, section)
     if bounds is None:
-        die(f"{doc.id} não tem a seção 'Registro de Impedimentos' — atualize a spec para o template atual")
+        die(f"{doc.id} não tem a seção '{section}' — atualize a spec para o template atual")
     table = [i for i in range(bounds[0] + 1, bounds[1]) if lines[i].strip().startswith("|")]
     if len(table) < 2:
-        die(f"{doc.id}: tabela do Registro de Impedimentos não encontrada")
+        die(f"{doc.id}: tabela do {section} não encontrada")
     header = [norm(c.strip()) for c in CELL_SPLIT_RE.split(lines[table[0]].strip()[1:-1])]
+    missing = [name for name in needed if norm(name) not in header]
+    if missing:
+        die(f"{doc.id}: tabela do {section} sem a coluna {', '.join(missing)} — restaure o cabeçalho (o git tem a versão anterior)")
     return lines, table, header
+
+
+def check_findings_table(doc: Doc):
+    """Para, dizendo a coluna, se a tabela de achados foi editada à mão e perdeu uma. Sem a seção, nada a conferir."""
+    if section_bounds(doc.text.split("\n"), FINDINGS_SECTION) is not None:
+        record_table_lines(doc, FINDINGS_SECTION, FINDING_COLUMNS)
+
+
+def add_record_row(doc: Doc, section: str, values: dict):
+    """Acrescenta uma linha no fim da tabela do registro; coluna sem valor fica vazia."""
+    lines, table, header = record_table_lines(doc, section)
+    by_column = {norm(name): value for name, value in values.items()}
+    lines.insert(table[-1] + 1, "| " + " | ".join(md_cell(by_column.get(col, "")) for col in header) + " |")
+    rewrite_doc(doc, "\n".join(lines))
+
+
+def update_record_row(doc: Doc, section: str, row_id: str, values: dict):
+    """Troca as colunas de `values` na linha `row_id` do registro; o resto do arquivo não muda."""
+    lines, table, header = record_table_lines(doc, section, values)
+    for idx in table[2:]:
+        cells = [c.strip() for c in CELL_SPLIT_RE.split(lines[idx].strip()[1:-1])]
+        if cells and cells[0] == row_id:
+            cells += [""] * (len(header) - len(cells))
+            for name, value in values.items():
+                cells[header.index(norm(name))] = md_cell(value)
+            lines[idx] = "| " + " | ".join(cells) + " |"
+            break
+    rewrite_doc(doc, "\n".join(lines))
 
 
 def cmd_impede(project: Project, spec_id: str, kind: str, reason: str, owner: str, phase, tried):
@@ -3511,14 +3791,11 @@ def cmd_impede(project: Project, spec_id: str, kind: str, reason: str, owner: st
     normalized = normalize_imp_type(kind)
     if normalized is None:
         die(f"tipo '{kind}' inválido ({' | '.join(IMPEDIMENT_TYPES)})")
-    lines, table, header = impediment_table_lines(doc)
     numbers = [int(m.group(1)) for item in impediments(doc) for m in [IMP_ID_RE.match(item["ID"])] if m]
     iid = f"IMP-{max(numbers, default=0) + 1:02d}"
-    values = {"ID": iid, "Aberto em": today(), "Fase/Gate": phase or "—", "Tipo": normalized,
-              "Descrição": reason, "Tentativas": tried or "—", "Responsável": owner, "Resolução": "", "Fechado em": ""}
-    cells = [md_cell(values.get(next((n for n in IMPEDIMENT_COLUMNS if norm(n) == col), ""), "")) for col in header]
-    lines.insert(table[-1] + 1, "| " + " | ".join(cells) + " |")
-    doc.path.write_text("\n".join(lines), encoding="utf-8")
+    add_record_row(doc, "Registro de Impedimentos",
+                   {"ID": iid, "Aberto em": today(), "Fase/Gate": phase or "—", "Tipo": normalized,
+                    "Descrição": reason, "Tentativas": tried or "—", "Responsável": owner})
     print(f"{spec_id}/{iid} aberto: {normalized} → {owner} — {reason}")
     return 0
 
@@ -3540,17 +3817,213 @@ def cmd_resolve(project: Project, spec_id: str, iid: str, resolution: str):
         refs = SPEC_REF_RE.findall(resolution)
         if not refs or any(r not in project.specs for r in refs):
             die("impedimento de trabalho se resolve com uma spec existente: cite o SPEC-NNNN criado (use `new` antes)")
-    lines, table, header = impediment_table_lines(doc)
-    for idx in table[2:]:
-        cells = [c.strip() for c in CELL_SPLIT_RE.split(lines[idx].strip()[1:-1])]
-        if cells and cells[0] == iid:
-            cells += [""] * (len(header) - len(cells))
-            cells[header.index(norm("Resolução"))] = md_cell(resolution)
-            cells[header.index(norm("Fechado em"))] = today()
-            lines[idx] = "| " + " | ".join(cells) + " |"
-            break
-    doc.path.write_text("\n".join(lines), encoding="utf-8")
+    update_record_row(doc, "Registro de Impedimentos", iid, {"Resolução": resolution, "Fechado em": today()})
     print(f"{spec_id}/{iid} resolvido em {today()}: {resolution}")
+    return 0
+
+
+# ---------------------------------------------------------------- achados (SPEC-0131)
+
+# Comandos que `guard --run` aceita: os dos gates que verificam código, nunca os de deploy nem um texto livre.
+GUARD_COMMANDS = tuple(dict.fromkeys(key for gate in ("G2", "G3", "G5") for key in GATE_COMMANDS[gate]))
+NOT_RUN_EXITS = (124, 126, 127)  # timeout do run_shell e comando que o shell não conseguiu rodar
+
+
+def cmd_finding(project: Project, spec_id: str, origin: str, severity: str, name: str, what: str):
+    doc = project.specs.get(spec_id)
+    if doc is None:
+        die(f"{spec_id} não encontrada")
+    if not FINDING_CLASS_RE.fullmatch(name):
+        die(f"--class '{name}' inválida: use minúsculas, números e hífens (ex: preco-negativo)")
+    if not what.strip():
+        die("--what vazio: diga o que está errado")
+    check_findings_table(doc)
+    if section_bounds(doc.text.split("\n"), FINDINGS_SECTION) is None:
+        create_findings_section(doc)
+    numbers = [int(m.group(1)) for item in findings(doc) for m in [ACH_ID_RE.match(item["ID"])] if m]
+    iid = f"ACH-{max(numbers, default=0) + 1:02d}"
+    dates = {item["Data"] for _, item in findings_by_class(project).get(name, [])}
+    date = dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE)
+    while date in dates:  # mesmo segundo de outro achado da classe: espera virar, para a ordem ser a do registro
+        time.sleep(0.05)
+        date = dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE)
+    add_record_row(doc, FINDINGS_SECTION, {"ID": iid, "Data": date, "Origem": origin, "Severidade": severity,
+                                           "Classe": name, "Achado": what.strip()})
+    print(f"{spec_id}/{iid} registrado: {severity}, {name} — {what.strip()}")
+    entries = findings_by_class(project)[name]
+    if len(entries) > 1:
+        print(f"classe {name}: {len(entries)} vezes, contando esta; antes em " + ", ".join(
+            f"{sid}/{item['ID']} ({item['Destino'] or 'sem destino'})" for sid, item in entries
+            if (sid, item["ID"]) != (spec_id, iid)))
+    for sid, item in pending_findings(project):
+        if item["Classe"] == name:
+            print(f"pede destino: `guard {sid} {item['ID']} --with <tipo>:<referência>` ou `--none \"motivo\" --accepted-by <pessoa>`")
+    warn_guardrail_problems(project)
+    return 0
+
+
+def create_findings_section(doc: Doc):
+    """Seção vazia antes do Relatório de Entrega (no fim do arquivo, se a spec não tiver o relatório)."""
+    lines = doc.text.split("\n")
+    bounds = section_bounds(lines, "Relatório de Entrega")
+    block = [f"## {FINDINGS_SECTION}",
+             "<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->",
+             "| " + " | ".join(FINDING_COLUMNS) + " |", "|" + "---|" * len(FINDING_COLUMNS), ""]
+    if bounds is None:
+        lines += ([""] if lines[-1].strip() else []) + block
+    else:
+        lines[bounds[0]:bounds[0]] = block
+    rewrite_doc(doc, "\n".join(lines))
+
+
+def warn_guardrail_problems(project: Project):
+    for problem in guardrail_settings(project)[1]:
+        print(f"aviso: {problem} — usando o padrão", file=sys.stderr)
+
+
+def cmd_guard(project: Project, spec_id: str, iid: str, target, run, red, rule, cwd, proof, none_reason, accepted_by):
+    doc = project.specs.get(spec_id)
+    if doc is None:
+        die(f"{spec_id} não encontrada")
+    check_findings_table(doc)
+    if not any(item["ID"] == iid for item in findings(doc)):
+        die(f"{spec_id}: achado {iid} não encontrado")
+    settings, problems = guardrail_settings(project)
+    if problems:
+        die(f"{problems[0]} — corrija o sdd-config")
+    if run is None and any(option is not None for option in (red, rule, cwd)):
+        die("--red, --rule e --cwd só valem com --run <chave>")
+    if none_reason is not None:
+        if run is not None or proof is not None:
+            die("--none é a falta de proteção: não leva --run nem --proof")
+        if not none_reason.strip() or not (accepted_by or "").strip():
+            die("--none exige o motivo e --accepted-by <pessoa>: só uma pessoa aceita ficar sem proteção")
+        target, evidence = f"{NO_GUARD} {none_reason.strip()}", f"{ACCEPTED_BY}{accepted_by.strip()}"
+    else:
+        if accepted_by is not None:
+            die("--accepted-by só vale com --none")
+        target = ":".join(part.strip() for part in target.split(":", 1))
+        problem = guard_problem(project, spec_id, target)
+        if problem:
+            die(f"--with {problem}")
+        if run is not None and proof is not None:
+            die("use --run ou --proof, não os dois")
+        if run is not None:
+            evidence = prove_guard(project, run, red, rule, Path(cwd).resolve() if cwd else project.root)
+        elif proof is not None and proof.strip():
+            evidence = f"{proof.strip()} (manual)"
+        elif target.startswith("spec:"):
+            evidence = "—"
+        else:
+            die(f"{target} exige prova: --run <chave> --red <commit> --rule <arquivo>, ou --proof \"...\"")
+    dated = settings["review_days"] and not target.startswith("spec:")
+    review = (dt.date.today() + dt.timedelta(days=settings["review_days"])).isoformat() if dated else "—"
+    update_record_row(doc, FINDINGS_SECTION, iid, {"Destino": target, "Prova": evidence, "Revisar em": review})
+    print(f"{spec_id}/{iid} → {target} — {evidence} (revisar em: {review})")
+    return 0
+
+
+def rule_blob(root: Path, commit: str, rule: str) -> str:
+    """Conteúdo (hash do git) do arquivo da regra no commit; "" quando ele não existe ou não é um arquivo."""
+    for entry in run_git(root, "ls-tree", "-z", "--full-tree", commit, "--", rule, errors="replace")[1].split("\0"):
+        info, _, name = entry.partition("\t")
+        if name == rule and info.split()[1] == "blob":
+            return info.split()[2]
+    return ""
+
+
+def common_git_dir(folder: Path):
+    """Pasta do git que as worktrees de um repositório compartilham; None fora de um repositório."""
+    code, out, _ = run_git(folder, "rev-parse", "--git-common-dir")
+    return (folder / out.strip()).resolve() if code == 0 else None
+
+
+def relative_rule(rule: str, folders) -> str:
+    """Caminho da regra a partir da raiz do repositório; "" quando `rule` não é absoluto dentro de uma das `folders`."""
+    for folder in folders if Path(rule).is_absolute() else ():
+        top = run_git(folder, "rev-parse", "--show-toplevel")[1].strip()
+        try:
+            return Path(rule).resolve().relative_to(Path(top).resolve()).as_posix()
+        except ValueError:
+            continue
+    return ""
+
+
+def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
+    """Prova de que a proteção pega o erro: o comando falha no --red, passa no HEAD, e a regra é a mesma nos dois.
+    Os dois rodam num checkout temporário limpo: arquivo fora do git, na pasta da pessoa, não entra na prova."""
+    if key not in GUARD_COMMANDS:
+        die(f"--run aceita uma chave de comando do sdd-config ({', '.join(GUARD_COMMANDS)}), não um comando livre")
+    if not project.cfg(key):
+        die(f"--run {key}: chave sem comando no sdd-config")
+    if not red:
+        die("--run exige --red <commit>: o commit que tem a regra e ainda não tem a correção")
+    if not rule:
+        die("--run exige --rule <arquivo>: o arquivo da regra, igual nos dois commits")
+    if not workdir.is_dir():
+        die(f"--cwd {workdir}: pasta não encontrada")
+    if common_git_dir(workdir) != common_git_dir(project.root):
+        die(f"--cwd {workdir}: é de outro repositório — a prova roda no repositório da spec ou numa worktree dele")
+    if relative_rule(rule, (workdir, project.root)):
+        die(f"--rule é o caminho a partir da raiz do repositório: use --rule {relative_rule(rule, (workdir, project.root))}")
+    code, red_sha, _ = run_git(workdir, "rev-parse", "--verify", "--quiet", "--short", f"{red}^{{commit}}")
+    if code != 0:
+        die(f"--red {red}: commit não encontrado")
+    red_sha, rule = red_sha.strip(), Path(rule).as_posix()
+    head_sha, dirty = head_ref(workdir)
+    if dirty:
+        die(f"há alterações não commitadas em {workdir}: a prova precisa apontar um commit (commite antes, inclusive a spec)")
+    if red_sha == head_sha:
+        die(f"--red {red} é o próprio HEAD: a prova compara o commit da regra com o da correção")
+    if run_git(workdir, "merge-base", "--is-ancestor", red_sha, head_sha)[0] != 0:
+        die(f"--red {red} não é ancestral do HEAD {head_sha}: aponte um commit da mesma linha, anterior à correção")
+    before, after = (rule_blob(workdir, commit, rule) for commit in (red_sha, head_sha))
+    for commit, blob in ((f"--red {red_sha}", before), (f"HEAD {head_sha}", after)):
+        if not blob:
+            die(f"--rule {rule}: arquivo não existe no {commit} (caminho a partir da raiz do repositório)")
+    if before != after:
+        die(f"--rule {rule}: a regra mudou entre {red_sha} e {head_sha} — aponte em --red um commit com a regra atual")
+    command = project.cfg(key)
+    with temp_worktree(project, workdir, red_sha, "sdd-guard-", hooks=False) as folder:
+        red_exit, summary = run_shell(command, folder, own_group=True)
+    if red_exit == 0:
+        die(f"{key} passa no --red {red_sha} ({summary}): a regra não pega o erro")
+    if red_exit in NOT_RUN_EXITS or red_exit >= 128 or red_exit < 0:  # negativo: o sinal chegou direto ao processo
+        die(f"{key} não rodou até o fim no --red {red_sha} (exit {red_exit}: {summary}): comando que não rodou ou foi morto "
+            "por sinal não prova a regra")
+    print(f"{key} no --red {red_sha}: exit {red_exit} ({summary})")
+    with temp_worktree(project, workdir, head_sha, "sdd-guard-", hooks=False) as folder:
+        head_exit, summary = run_shell(command, folder, own_group=True)
+    if head_exit != 0:
+        die(f"{key} falha no HEAD {head_sha}, num checkout limpo (exit {head_exit}: {summary}): a correção precisa passar na "
+            "regra. Se o comando depende de algo que o git ignora, use --proof \"...\"")
+    return f"{key}: {red_sha} exit {red_exit} → {head_sha} exit 0 (regra: {rule})"
+
+
+def cmd_guardrails(project: Project, due_only: bool, as_json: bool):
+    warn_guardrail_problems(project)
+    pending = {(sid, item["ID"]) for sid, item in pending_findings(project)}
+    classes = []
+    for name, entries in sorted(findings_by_class(project).items(), key=lambda c: (-len(c[1]), c[0])):
+        rows = []
+        for sid, item in entries:
+            review = item["Revisar em"] if valid_date(item["Revisar em"]) else None
+            rows.append({"spec": sid, "id": item["ID"], "severity": item["Severidade"], "guard": item["Destino"] or None,
+                         "review_at": review, "due": review is not None and review <= today()})
+        rows = [r for r in rows if r["due"]] if due_only else rows
+        if rows:
+            classes.append({"class": name, "count": len(entries), "findings": rows})
+    if as_json:
+        print(json.dumps({"classes": classes}, ensure_ascii=False, indent=2))
+        return 0
+    if not classes:
+        print("Nenhuma revisão vencida." if due_only else "Nenhum achado registrado.")
+    for c in classes:
+        print(f"{c['class']}: {c['count']} {'vez' if c['count'] == 1 else 'vezes'}")
+        for r in c["findings"]:
+            asks = " — pede destino" if (r["spec"], r["id"]) in pending else ""
+            review = f" — revisar em {r['review_at']}{' (vencida)' if r['due'] else ''}" if r["review_at"] else ""
+            print(f"  {r['spec']}/{r['id']} {r['severity']} → {r['guard'] or 'sem destino'}{asks}{review}")
     return 0
 
 
@@ -4853,6 +5326,8 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
             docs.append(d)
     if docs:
         ids = {d.id for d in docs}
+        guardrails, problems = guardrail_settings(project)
+        results += [("FAIL", "ACH", problem) for problem in problems]
         for level, subject, msg in validate(project, ids):
             if level == "ERROR" and subject in ids:
                 results.append(("FAIL", "G0", f"{subject}: {msg}"))
@@ -4863,6 +5338,9 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
                 results.append(("FAIL", "gates", f"{d.id}: sem PASS/N/A com evidência em {', '.join(missing)} antes do merge"))
             for item in open_impediments(d):
                 results.append(("FAIL", "IMP", f"{d.id}: impedimento aberto {impediment_label(item)} — {item['Descrição']}"))
+            pending = pending_findings(project, d.id)
+            if pending:
+                results.append(("FAIL" if guardrails["policy"] == "fail" else "WARN", "ACH", f"{d.id}: {pending_text(pending)}"))
             _, spec_results = verify_spec(project, d.id, base)
             results += [(lvl, gate, f"{d.id}: {msg}") for lvl, gate, msg in spec_results if lvl in ("FAIL", "WARN")]
         base_ref = base or project.cfg("base_branch", "main")
@@ -5304,6 +5782,27 @@ def main(argv=None):
     p.add_argument("id")
     p.add_argument("imp_id")
     p.add_argument("--resolution", required=True)
+    p = sub.add_parser("finding", help="registra um achado de revisão, CI ou produção na spec")
+    p.add_argument("id")
+    p.add_argument("--from", dest="origin", choices=FINDING_ORIGINS, required=True, help="de onde veio o achado")
+    p.add_argument("--severity", choices=FINDING_SEVERITIES, required=True)
+    p.add_argument("--class", dest="name", required=True, help="tipo do erro, igual em todas as specs (ex: preco-negativo)")
+    p.add_argument("--what", required=True, help="o que está errado, sem segredo nem dado pessoal")
+    p = sub.add_parser("guard", help="dá o destino do achado: proteção com prova, spec nova ou motivo aceito por uma pessoa")
+    p.add_argument("id")
+    p.add_argument("ach_id")
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--with", dest="target", metavar="TIPO:REFERÊNCIA", help=" | ".join(GUARD_TYPES))
+    target.add_argument("--none", dest="none_reason", metavar="MOTIVO", help="sem proteção; exige --accepted-by")
+    p.add_argument("--accepted-by", help="pessoa que aceitou ficar sem proteção")
+    p.add_argument("--run", metavar="CHAVE", help=f"gera a prova com um comando do sdd-config: {', '.join(GUARD_COMMANDS)}")
+    p.add_argument("--red", metavar="COMMIT", help="commit, ancestral do HEAD, que tem a regra e ainda não tem a correção (o comando precisa falhar)")
+    p.add_argument("--rule", metavar="ARQUIVO", help="arquivo da regra, igual no --red e no HEAD")
+    p.add_argument("--cwd", help="worktree de onde sai o HEAD da prova (padrão: a atual); o registro vai para a spec daqui")
+    p.add_argument("--proof", help="prova em texto livre, gravada com a marca (manual)")
+    p = sub.add_parser("guardrails", help="classes de achados, repetições, destinos e revisões vencidas (só leitura)")
+    p.add_argument("--due", action="store_true", help="só as proteções com a revisão vencida")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("new", help="cria spec a partir do template com o próximo ID")
     p.add_argument("--tier", choices=TIERS, required=True)
     p.add_argument("--title", required=True)
@@ -5424,6 +5923,13 @@ def dispatch(args, project: Project):
         return cmd_impede(project, args.id, args.type, args.reason, args.owner, args.phase, args.tried)
     if args.command == "resolve":
         return cmd_resolve(project, args.id, args.imp_id, args.resolution)
+    if args.command == "finding":
+        return cmd_finding(project, args.id, args.origin, args.severity, args.name, args.what)
+    if args.command == "guard":
+        return cmd_guard(project, args.id, args.ach_id, args.target, args.run, args.red, args.rule, args.cwd, args.proof,
+                         args.none_reason, args.accepted_by)
+    if args.command == "guardrails":
+        return cmd_guardrails(project, args.due, args.json)
     if args.command == "new":
         return cmd_new(project, args.tier, args.title, args.slug, args.parent)
     if args.command == "new-adr":

@@ -298,7 +298,8 @@ class FirstTryTest(TempTest):
 class OldReadersTest(TempTest):
     def build(self, root: Path, history=()):
         """Spec aprovada com G0–G4 PASS e commits red/green no branch work; `history` vai abaixo da tabela."""
-        p = CliProject(root, self.env)
+        # O aviso de G4 reprovado sem achado (SPEC-0131) lê o histórico de propósito; aqui ele fica desligado.
+        p = CliProject(root, self.env, config_extra="guardrails:\n  policy: off\n")
         sid = p.full_spec()
         p.ok("set", sid, "status=approved", "approved_by=t", "approved_at=today")
         p.set_rows(sid, {g: ("PASS", GEN[g], "2026-11-10") for g in ("G0", "G1", "G2", "G3", "G4")})

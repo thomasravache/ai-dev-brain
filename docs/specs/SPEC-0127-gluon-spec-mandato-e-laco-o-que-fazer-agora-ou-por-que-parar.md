@@ -4,10 +4,10 @@ title: "gluon-spec: mandato e laço, o que fazer agora ou por que parar"
 tier: full
 type: feature
 user_facing: false
-status: proposed
+status: approved
 created: 2026-12-23
 parent: SPEC-0124
-depends_on: []
+depends_on: [SPEC-0131]
 consumes_contract: []
 contract_version: 1
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
@@ -15,8 +15,8 @@ touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, s
 adrs: [ADR-0029]
 external: []
 size: M
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-23
 ---
 
 # SPEC-0127 — gluon-spec: mandato e laço, o que fazer agora ou por que parar
@@ -42,7 +42,7 @@ A pessoa dá um **mandato** (objetivo, prazo, escopo e limites) e o agente pergu
 - Limitar tokens ou dinheiro: o script não consegue medir isso em qualquer agente.
 
 ## 3. Dependências
-- **Implementações necessárias:** N/A
+- **Implementações necessárias:** SPEC-0131, para que o trabalho sem a pessoa por perto já nasça com as proteções.
 - **Contratos consumidos:** N/A
 - **Pré-requisitos externos:** N/A
 
@@ -76,9 +76,10 @@ mandate start --by <nome> --until <ISO 8601 com fuso> --objective "<palavras da 
   grava docs/mandates/MAND-NNNN.md (id, granted_by, granted_at, until, scope, rule, allow, status)
   exit 2: sem --by, prazo passado ou acima de 24 h, spec inexistente, outro mandato ativo
 mandate next [--json]
-  {"action": "continue", "mandate": "MAND-0001", "spec": "SPEC-0126", "step": "<próximo passo do status>"}   exit 0
+  {"action": "continue", "kind": "spec", "mandate": "MAND-0001", "spec": "SPEC-0126", "step": "<próximo passo do status>"}   exit 0
   {"action": "stop", "reason": "expired | no_work | stopped | none", "detail": "..."}                          exit 3
   "skipped": [{"spec": "SPEC-0125", "why": "IMP-01 aberto"}]   nas duas respostas
+  `kind` pode ganhar valores novos; quem consome segue o texto de `step`, sem depender do `kind`
 mandate status    mandato ativo, tempo restante, limites
 mandate stop --by <nome>    encerra e grava o horário
 Escopo com um épico inclui as filhas.
@@ -117,7 +118,7 @@ Escopo com um épico inclui as filhas.
 - **IT-01** — Ciclo completo num repositório temporário: `start`, `next`, impedimento numa spec, `next` devolve outra, prazo vence, `next` para.
 
 ### 7.4 Testes de Contrato
-- **CT-01** — A saída de `mandate next --json` tem as chaves e os códigos de saída do contrato (`action`, `mandate`, `spec`, `step`, `reason`, `skipped`; exits 0 e 3), que a SPEC-0130 consome.
+- **CT-01** — A saída de `mandate next --json` tem as chaves e os códigos de saída do contrato (`action`, `kind`, `mandate`, `spec`, `step`, `reason`, `skipped`; exits 0 e 3), que a SPEC-0130 consome.
 
 ### 7.5 Testes E2E
 - N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
@@ -138,20 +139,29 @@ Escopo com um épico inclui as filhas.
 - **Etapas de migração/coexistência:** N/A
 
 ## 9. Questões em Aberto
-- [ ] Prazo máximo de 24 h por mandato? Recomendado: sim; para viagem longa, um novo mandato por dia pelo celular (thomas)
-- [ ] O mandato fica versionado no repositório, visível para o time? Recomendado: sim, porque é a prova da autorização; no modo privado fica no `spec_root` (thomas)
+- [x] Prazo máximo de 24 h por mandato? — Sim; em viagem longa, um novo mandato por dia pelo celular (thomas, 2026-12-23)
+- [x] O mandato fica versionado no repositório, visível para o time? — Sim, é a prova da autorização; no modo privado fica no `spec_root` (thomas, 2026-12-23)
 
 ## 10. Aprovação (H1)
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
 
 ## 11. Checklist de Implementação
-<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+**Fase 1: comportamento**
+- [ ] Red: UT-01 a UT-07, IT-01 e CT-01, com a tag `SPEC-0127:<ID>`, falhando pelo motivo certo
+- [ ] Green: `mandate start`, `next`, `status` e `stop`, e a seção "Modo autônomo" no `SKILL.md`
+- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+
+**Fase final: integração e documentação**
+- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [ ] Review independente (G4)
+- [ ] Integração + CI verde (G5) e H2
+- [ ] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PENDING | | |
+| G0 Spec | PASS | validate: 0 erro(s) — 367ade9 | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |

@@ -4,7 +4,7 @@ A gate is a checkpoint with objective pass criteria. Every executable spec (`lit
 
 Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same commands — never improvise a different command per agent.
 
-**Recording:** `spec_graph.py gate SPEC-X <G> --run [--cwd <worktree>]` runs the gate's check and writes the row itself (command, exit code, last output line, commit; refuses a dirty tree). G0 = `validate`; G1 = `verify` (G1 lines) + test command expected **red** (`--expect-green` when every new test is a guard/characterization); G2 = build, test, lint, coverage (in G1 and G2, `test` can be only the affected suites: see "Affected suites"); G3 = arch_test; G4 = `verify` + `--by "<reviewer>: APPROVED …"`; G5 = build, test, integration, E2E, arch, security; G6 = smoke_test; G7 = delivery report + Definition of Done. Human gates use `--by`. `--manual --evidence` exists for when a command truly can't run and is flagged by `validate`; identical G2 evidence across specs is flagged too. A gate can only pass after all earlier gates are PASS or N/A.
+**Recording:** `spec_graph.py gate SPEC-X <G> --run [--cwd <worktree>]` runs the gate's check and writes the row itself (command, exit code, last output line, commit; refuses a dirty tree). G0 = `validate`; G1 = `verify` (G1 lines) + test command expected **red** (`--expect-green` when every new test is a guard/characterization); G2 = build, test, lint, coverage (in G1 and G2, `test` can be only the affected suites: see "Affected suites"); G3 = arch_test; G4 = `verify` + `--by "<reviewer>: APPROVED …"` + findings with their destination; G5 = build, test, integration, E2E, arch, security; G6 = smoke_test; G7 = delivery report + Definition of Done. Human gates use `--by`. `--manual --evidence` exists for when a command truly can't run and is flagged by `validate`; identical G2 evidence across specs is flagged too. A gate can only pass after all earlier gates are PASS or N/A.
 
 | Gate | Owner | When | Deterministic part |
 |---|---|---|---|
@@ -126,7 +126,7 @@ Rules worth enforcing: dependency direction between layers (Domain ↛ Infrastru
 
 | Stack | Tools |
 |---|---|
-| .NET | NetArchTest.Rules, ArchUnitNET |
+| .NET | ArchUnitNET, NetArchTest.Rules (no GitHub release since 2021) |
 | Java / Kotlin | ArchUnit, Konsist |
 | JS / TS | dependency-cruiser, eslint-plugin-boundaries |
 | Python | import-linter |
@@ -146,6 +146,8 @@ The Reviewer wrote neither the tests nor the code of this spec. It reports; it d
 - Code quality: project naming and patterns; no dead code; no logic duplicated from existing abstractions; errors handled at boundaries; no secrets or sensitive data in code or logs.
 
 Verdict `APPROVED` or `CHANGES_REQUESTED`, findings with severity `blocker | major | minor`. Only blocker/major prevent PASS. Evidence: verdict + reviewed commit SHA.
+
+**Findings become protections** (`references/guardrails.md`). The Reviewer suggests a class for each finding; the Architect records it with `finding`, also when it came from CI or production. A finding of a severity in `guardrails.severities`, or of a repeated class (`repeat_threshold`), asks for a destination, given with `guard`: a protection with proof, a new spec, or `--none` with the person who accepted it. With `guardrails.policy: fail`, `gate G4` is FAIL while one is missing and cites its `ACH-NN`, and `pr-check` fails too; with `warn` (the default without the key) both only warn; `off` requires nothing. Fixing the code doesn't replace the destination. A G4 FAIL in the history with no finding recorded gives a warning in `validate`.
 
 ## G5 — Integration & CI
 
