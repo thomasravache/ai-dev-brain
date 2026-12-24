@@ -17,14 +17,18 @@ from pathlib import Path
 PYTHONS = ("3.9", "3.15")
 FINAL = "ci"
 TIMEOUT = 25
+RUNNER = "ubuntu-24.04"
 # Iguais às do workflow antes da SPEC-0143. Ao atualizar uma action, mude aqui também.
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97"
 TRIGGERS = {"pull_request": None, "push": {"branches": ["main"]}}
 EVENTS = ("pull_request", "push")
+CHECKOUT_OPTIONS = {"persist-credentials", "fetch-depth"}
+CONCURRENCY_RE = re.compile(r"[\w-]+-\$\{\{\s*github\.event\.pull_request\.number \|\| github\.ref\s*\}\}")
 
 SUITE_LINE = re.compile(r"python3? -m unittest [\w./ -]+")
 LINT_LINE = re.compile(r"(?:python3? -m )?ruff check(?: \.)?|uvx ruff@[\w.]+ check(?: \.)?")
+PINNED_RUFF = re.compile(r"\bruff(?:==|@)\d+\.\d+\.\d+(?= |$)")
 VERSION_LINE = re.compile(r'python3? tests/plugin/check_plugin_version\.py --base "origin/\$(?:BASE_REF|\{BASE_REF\})"')
 INSTALL_LINE = re.compile(r"python3? -m pip install [\w.=@ -]+")
 GATE_RE = re.compile(r"\bunittest\b|\bruff\b|check_plugin_version")
@@ -430,6 +434,18 @@ def hidden(workflow):
     return found
 
 
+def other_steps(job):
+    """Passos antes da última suíte que não são checkout, setup-python nem suíte: podem mudar o que ela testa."""
+    combos, kinds = combinations(job), []
+    for number, step in enumerate(steps_of(job), 1):
+        lines = [line for combo in combos
+                 for line in script_lines(filled(step.get("run"), {"github": github("pull_request"), "matrix": combo}))]
+        suite = bool(lines) and all(SUITE_LINE.fullmatch(line) for line in lines)
+        kinds.append((shown(step.get("name") or step.get("uses") or f"passo {number}"), suite, step.get("uses") in (CHECKOUT, SETUP_PYTHON)))
+    last = max((at for at, (_, suite, _) in enumerate(kinds) if suite), default=0)
+    return [name for name, suite, setup in kinds[:last] if not suite and not setup]
+
+
 def group_findings(suites, alone, text):
     """UT-01: `suites` é {nome: comando}, e cada uma de `alone` tem um grupo só dela; as outras ficam juntas."""
     workflow, found = parse(text), []
@@ -469,6 +485,7 @@ def group_findings(suites, alone, text):
         found += [f"{name}: espera o grupo {other}" for other in sorted(before & set(groups))]
         if "max-parallel" in (run.job.get("strategy") or {}) or "concurrency" in run.job:
             found.append(f"{name}: `max-parallel` ou `concurrency` no job põe os grupos em fila")
+        found += [f"{name}: passo antes das suítes que não é checkout, setup-python nem suíte: {step}" for step in other_steps(run.job)]
         if run.depth != "0":
             found.append(f"{name}: o checkout precisa de `fetch-depth: 0`, como antes da divisão")
         if run.job.get("timeout-minutes") != TIMEOUT:
@@ -491,6 +508,13 @@ def once_findings(text):
         for run in lint + version:
             if run.lines(SUITE_LINE) or len(combinations(run.job)) != 1:
                 found.append(f"{run.name}: o lint e a checagem da versão ficam num job próprio, sem suíte e com um Python só")
+        for run in lint:
+            lines = [line for line, _, _ in run.commands if re.search(r"\bruff\b", line)]
+            # Só o `ruff check` depois de uma linha com a versão dispensa repetir a versão.
+            loose = [line for at, line in enumerate(lines) if not PINNED_RUFF.search(line)
+                     and not (at and LINT_LINE.fullmatch(line) and not line.startswith("uvx "))]
+            if loose:
+                found.append(f"{run.name}: `ruff` sem versão fixa: {loose}")
         for run in version:
             if run.depth != "0":
                 found.append(f"{run.name}: a checagem da versão precisa de `fetch-depth: 0`")
@@ -508,6 +532,12 @@ def setting_findings(text):
         found.append(f"gatilhos: {workflow.get('on')}, e eram {TRIGGERS}")
     if workflow.get("permissions") != {"contents": "read"}:
         found.append(f"permissões do workflow: {workflow.get('permissions')}, e eram contents: read")
+    concurrency = workflow.get("concurrency")
+    group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
+    if concurrency is not None and not CONCURRENCY_RE.fullmatch(shown(group)):
+        found.append(f"concurrency sem o número do PR: um PR cancela o outro: {group}")
+    found += [f"{name}: `env` no topo vale para todos os passos; ponha no passo que usa" for name, node in
+              (("workflow", workflow), *workflow["jobs"].items()) if "env" in node]
     if "defaults" in workflow:
         found.append("workflow: `defaults` muda como os passos rodam")
     if re.search(r"\bsecrets\b|\bgithub\.token\b", text):
@@ -515,6 +545,10 @@ def setting_findings(text):
     for name, job in workflow["jobs"].items():
         if job.get("permissions", {}) not in ({}, {"contents": "read"}):
             found.append(f"{name}: permissões: {job['permissions']}")
+        if job.get("runs-on") != RUNNER:
+            found.append(f"{name}: runs-on: {job.get('runs-on')}, e era {RUNNER}")
+        if "strategy" in job and job["strategy"].get("fail-fast") is not False:
+            found.append(f"{name}: falta `fail-fast: false`; sem ele, um grupo que falha cancela os outros")
         limit = job.get("timeout-minutes")
         if not isinstance(limit, int) or not 0 < limit <= TIMEOUT:
             found.append(f"{name}: falta `timeout-minutes`, de no máximo {TIMEOUT}")
@@ -524,6 +558,10 @@ def setting_findings(text):
         for step in steps_of(job):
             if "uses" in step and step["uses"] not in (CHECKOUT, SETUP_PYTHON):
                 found.append(f"{name}: action nova ou com outro SHA: {step['uses']}")
+            if re.search(r"\$\{\{(?:(?!\}\}).)*\bgithub\b", shown(step.get("run")), re.DOTALL):
+                found.append(f"{name}: `${{{{ github. }}}}` dentro de um `run`, que vira código; passe pelo `env` do passo")
+            if step.get("uses") == CHECKOUT and set(step.get("with") or {}) - CHECKOUT_OPTIONS:
+                found.append(f"{name}: opção do checkout fora de {sorted(CHECKOUT_OPTIONS)}: {sorted(step['with'])}")
             if step.get("uses") == CHECKOUT and (step.get("with") or {}).get("persist-credentials") is not False:
                 found.append(f"{name}: checkout sem `persist-credentials: false`")
     return list(dict.fromkeys(found))

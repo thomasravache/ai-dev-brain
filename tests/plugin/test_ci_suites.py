@@ -170,6 +170,7 @@ BY_INCLUDE = f"""\
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.9", "3.15"]
         group: [boson-atlas, gluon-spec, demais]
@@ -189,7 +190,7 @@ BY_INCLUDE = f"""\
 def separate(name, *folders):
     """Um job por grupo."""
     tests = "".join(f"      - run: python -m unittest discover -s {folder} -v\n" for folder in folders)
-    return (f"  {name}:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 25\n    strategy:\n      matrix:\n"
+    return (f"  {name}:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 25\n    strategy:\n      fail-fast: false\n      matrix:\n"
             f'        python: ["3.9", "3.15"]\n    steps:\n{CHECKOUT}{SETUP}{tests}')
 
 
@@ -295,6 +296,9 @@ class CiGroupsTest(unittest.TestCase):
             ("    timeout-minutes: 25", "    timeout-minutes: 60", "limite"),
             ("    timeout-minutes: 25\n", "    timeout-minutes: 25\n    if: github.event_name == 'push'\n", "roda 0 vezes"),
             (mcp, mcp + " || true", "sozinho na linha"),
+            ("      - if: matrix.group == 'boson-atlas'", "      - run: git checkout origin/main\n      - if: matrix.group == 'boson-atlas'",
+             "passo antes das suítes"),
+            ("      - if: matrix.group == 'demais'", "      - uses: actions/cache@v5\n      - if: matrix.group == 'demais'", "passo antes das suítes"),
             (mcp, "run: echo python -m unittest discover -s mcp/tests -v", "sozinho na linha"),
             (mcp, "run: |\n          set +e\n          python -m unittest discover -s mcp/tests -v\n          exit 0", "`exit 0`"),
             (mcp, mcp + "\n        shell: bash {0}", "`shell`"),
@@ -343,6 +347,10 @@ class CiGroupsTest(unittest.TestCase):
         name = "matriz, um passo por suíte"
         self.assert_refused(ci_workflow.once_findings, name, (
             ("          ruff check\n", "", "lint: roda 0 vezes"),
+            ("ruff==0.17.0", "ruff", "sem versão fixa"),
+            ("ruff==0.17.0", "ruff==0.*", "sem versão fixa"),
+            ("          python -m pip install --disable-pip-version-check ruff==0.17.0\n", "", "sem versão fixa"),
+            ("          ruff check\n", "          uvx ruff@latest check\n", "sem versão fixa"),
             ("ruff check\n", "ruff check --exit-zero\n", "sozinho na linha"),
             ("  lint:\n", "  lint:\n    strategy: {matrix: {python: ['3.9', '3.15']}}\n", "lint: roda 2 vezes"),
             ("  lint:\n", "  lint:\n    if: github.event_name == 'pull_request'\n", "lint: roda 0 vezes em push"),
@@ -359,6 +367,16 @@ class CiGroupsTest(unittest.TestCase):
             ("  suites:\n", "  suites:\n    permissions: {contents: read, pull-requests: write}\n", "suites: permissões"),
             (ci_workflow.CHECKOUT, "actions/checkout@v7", "outro SHA"),
             ("persist-credentials: false", "persist-credentials: true", "persist-credentials"),
+            ("          fetch-depth: 0\n", "          fetch-depth: 0\n          ref: main\n", "opção do checkout"),
+            ("run: exit 1", "run: echo '${{ github.event.pull_request.title }}'; exit 1", "dentro de um `run`"),
+            ("    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-latest\n", "runs-on"),
+            ("    runs-on: ubuntu-24.04\n", "    runs-on: [self-hosted]\n", "runs-on"),
+            ("jobs:\n", "concurrency: ci\njobs:\n", "sem o número do PR"),
+            ("jobs:\n", "concurrency:\n  group: ci-${{ github.ref_name }}\n  cancel-in-progress: true\njobs:\n", "sem o número do PR"),
+            ("fail-fast: false", "fail-fast: true", "fail-fast"),
+            ("      fail-fast: false\n", "", "fail-fast"),
+            ("jobs:\n", "env:\n  PYTHONPATH: outra\njobs:\n", "workflow: `env`"),
+            ("  suites:\n", "  suites:\n    env: {PYTHONPATH: outra}\n", "suites: `env`"),
             ("  pull_request:\n", "  pull_request:\n    paths-ignore: [docs/**]\n", "gatilhos"),
             ("    timeout-minutes: 5\n", "", "ci: falta `timeout-minutes`"),
             ("          BASE_REF: ${{ github.base_ref }}", "          BASE_REF: ${{ secrets.X }}", "segredo"),
