@@ -75,7 +75,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — 237921b | 2026-12-23 |
 | G1 Red | PASS | verify G1: PASS; suítes afetadas 1/6: plugin exit 1 (red: FAILED (failures=2)) — 8ad50f6 | 2026-12-24 |
-| G2 Green | PENDING | | |
+| G2 Green | PASS | suítes afetadas 1/6: plugin exit 0 (OK); lint exit 0 (All checks passed!) — fa8b1b3 | 2026-12-24 |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
 | G5 Integração & CI | PENDING | | |
