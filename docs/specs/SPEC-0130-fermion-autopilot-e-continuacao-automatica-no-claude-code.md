@@ -144,11 +144,11 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-05, IT-01 e CT-01, com a tag `SPEC-0130:<ID>`, falhando pelo motivo certo
 - [x] Green: hook de parada, `/fermion:autopilot` e `references/autonomy.md`
-- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+- [x] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -206,7 +206,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [ ] Todos os testes do plano passando e listados na Verificação
 - [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
+- [x] Review independente sem achados blocker/major (G4)
 - [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
 - [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
