@@ -4,7 +4,7 @@ title: "fermion: autopilot e continuação automática no Claude Code"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0137]
@@ -164,7 +164,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — c79f9b8 | 2026-12-24 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-24 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-24 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — d5dd1f0 | 2026-12-24 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-24 — CHANGES_REQUESTED em 5822193: 2 majors (o hook aceita mandato de outra worktree e de outro clone) e minors — 1446a6d
