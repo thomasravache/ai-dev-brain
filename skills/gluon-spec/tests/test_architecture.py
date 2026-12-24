@@ -10,6 +10,7 @@ from unittest import mock
 
 from architecture_rules import (
     adapter_findings,
+    agent_findings,
     import_findings,
     kill_by_name_findings,
     subprocess_findings,
@@ -146,6 +147,27 @@ class MachineRulesTest(unittest.TestCase):
         source = SCRIPT.read_text(encoding="utf-8")
         findings = adapter_findings(source, "scripts/spec_graph.py") + system_findings(source, "scripts/spec_graph.py")
         findings += system_findings((SKILL / "SKILL.md").read_text(encoding="utf-8"), "SKILL.md")
+        self.assertEqual(findings, [], report(findings))
+
+
+class AgentRulesTest(unittest.TestCase):
+    """O hook de parada e o `/fermion:autopilot` conhecem o núcleo, e o núcleo não os conhece (ADR-0029)."""
+
+    def test_citations_are_reported(self):
+        """SPEC-0130:UT-04 (guarda) — hook, comando e agente são apontados; o que o núcleo já conhece, não."""
+        for text in ("rode hooks/stop.py", "veja hooks.json", "/fermion:deliver", "o comando autopilot", "# no Claude Code", "SubagentStop",
+                     'data["stop_hook_active"]', 'os.environ["CLAUDE_PLUGIN_ROOT"]', "claude -p continue"):
+            with self.subTest(text):
+                self.assertTrue(agent_findings(f"a\n{text}\n", "x.py"))
+                self.assertIn("x.py:2", agent_findings(f"a\n{text}\n", "x.py")[0])
+        for text in ('AGENT_FILES = ("AGENTS.md", "CLAUDE.md")', 'os.environ.get("CLAUDE_CONFIG_DIR")', "mandate stop --by ana",
+                     "hook pre-push", "Claude Code lê CLAUDE.md e Gemini lê GEMINI.md"):
+            self.assertEqual(agent_findings(text, "x.py"), [], text)
+
+    def test_the_scripts_do_not_know_the_agent(self):
+        """SPEC-0130:UT-04 (guarda) — nenhum script da skill cita o hook, o comando nem o Claude Code."""
+        findings = [finding for path in sorted(SCRIPT.parent.glob("*.py"))
+                    for finding in agent_findings(path.read_text(encoding="utf-8"), f"scripts/{path.name}")]
         self.assertEqual(findings, [], report(findings))
 
 

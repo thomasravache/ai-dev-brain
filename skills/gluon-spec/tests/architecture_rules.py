@@ -24,6 +24,12 @@ SYSTEM_RE = re.compile(
     r"\b(?:linux|macos|mac os|os x|darwin|windows|win32|systemd(?:-inhibit)?|caffeinate|SetThreadExecutionState|powershell|vm_stat|"
     r"pmset|sysctl|upower|meminfo|ctypes|winreg)\b|/proc/|/sys/class|\bsys\.platform\b|\bplatform\.system\b|\bos\.uname\b", re.IGNORECASE)
 ADAPTER_RE = re.compile(r"\bmachine\.py\b|^\s*(?:import|from)\s+machine\b", re.MULTILINE)
+# O hook de parada, o comando e os nomes que só existem no Claude Code. Arquivos de instrução e a pasta de configuração, que o
+# `vendor` e o modo privado conhecem, ficam de fora.
+AGENT_RE = re.compile(
+    r"\bstop\.py\b|\bhooks\.json\b|\bSubagentStop\b|\bstop_hook_active\b|/fermion:|\bautopilot\b|\bCLAUDE_(?:PLUGIN|CODE|PROJECT)_\w+|"
+    r"\bclaude (?:-p|--print|code)\b", re.IGNORECASE)
+KNOWN_AGENT_CITATIONS = ("Claude Code lê CLAUDE.md e Gemini lê GEMINI.md",)  # a nota do `vendor`
 # A única citação que já existia: a docstring que explica dois nomes para a mesma pasta (modo privado).
 KNOWN_CITATIONS = ("no macOS, o caminho sem o prefixo /private",)
 KILL_BY_NAME_RE = re.compile(r"\b(?:pkill|killall|taskkill|pgrep|pidof)\b")
@@ -162,6 +168,13 @@ def system_findings(text: str, filename: str) -> list[str]:
 def adapter_findings(text: str, filename: str) -> list[str]:
     """Citação ou import do machine.py."""
     return _text_findings(ADAPTER_RE, RULE_AGNOSTIC, text, filename)
+
+
+def agent_findings(text: str, filename: str) -> list[str]:
+    """Citação do adaptador do Claude Code (hook de parada, comando) ou do próprio agente, fora as que já existiam."""
+    for known in KNOWN_AGENT_CITATIONS:
+        text = text.replace(known, "")
+    return _text_findings(AGENT_RE, RULE_AGNOSTIC, text, filename)
 
 
 def kill_by_name_findings(text: str, filename: str) -> list[str]:
