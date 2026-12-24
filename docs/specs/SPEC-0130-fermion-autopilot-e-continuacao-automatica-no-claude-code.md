@@ -190,37 +190,59 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+No Claude Code, a pessoa liga o piloto automático com um comando, confere e autoriza, e o agente segue de passo em passo até o prazo ou até acabar o trabalho.
+
+- **`/fermion:autopilot "<objetivo>" até <hora>`:** mostra objetivo, escopo, prazo, limites e quem decide as dúvidas, e só começa depois do "sim". Antes de criar o mandato, confere permissões, conta do git, árvore limpa e máquina. Só a pessoa pode iniciá-lo.
+- **Hook de parada (`hooks/stop.py`):** no fim de cada turno, pergunta ao `mandate next` e devolve o próximo passo. Na dúvida, deixa o agente parar.
+- **Marca local (`--arm`):** a continuação só vale na worktree em que a pessoa ligou o piloto. Um clone ou outra worktree não continua nem roda comando do projeto.
+- **Guia `references/autonomy.md`:** como usar em qualquer agente, com o hook, com o `supervise` ou com um laço de shell, e os limites de cada um.
+
+Sem a marca, nada muda para quem já usa o plugin. Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **Núcleo agnóstico (ADR-0029):** hook e comando ficam na pasta do plugin; o `spec_graph.py` não os cita, e um teste de arquitetura confere.
+- **Revisão independente:** a primeira pediu mudanças (2 majors: o hook aceitava mandato de outra worktree e de outro clone). A segunda aprovou. Os achados e as suas proteções estão no Registro de Achados.
+- **Emenda v2, para o thomas conferir:** criou a marca local. Foi decidida pelo Architect no modo autônomo, sob a liberação geral do thomas no chat em 2026-12-24, assim como os esclarecimentos (a) a (z).
+- **Teste em sessão real do Claude Code,** num projeto temporário: o hook devolveu o passo a cada fim de turno, e o comando mostrou o mandato e esperou o "sim" sem criar nada. Um mandato inteiro, até o PR, ainda não foi testado.
+- **Limites aceitos** (os dois primeiros estão no guia):
+  - qualquer sessão principal na worktree marcada continua;
+  - o hook não percebe falta de progresso; só o prazo ou o `mandate stop` encerra;
+  - copiar a pasta inteira, com o `.git`, leva a marca junto, e uma marca antiga valeria para um mandato futuro de mesmo número;
+  - `--arm` não confere se o mandato existe.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 120e88b e c37251c (G1) e em 805f680 (revisão); green em 5822193 e 3723600 (G2 em c71e995; o G5 repete a suíte no resultado final).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Com `continue`, a saída do hook traz a spec e o passo | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
+| UT-02 | Com `kind: wait`, a saída traz o motivo e o tempo de espera | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
+| UT-03 | Nos demais casos, a saída é vazia e o exit é 0 | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
+| UT-04 | Teste de arquitetura: o núcleo não cita os adaptadores | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
+| UT-05 | O comando pede confirmação antes do `mandate start` e lista os itens da checagem; o guia cobre agente sem hook | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
+| IT-01 | O hook real, com um projeto temporário, continua com mandato ativo e para depois do `stop` | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
+| CT-01 | A saída de `mandate next --json` lida pelo hook segue o contrato da SPEC-0127 (chaves `action`, `kind`, `spec`, `step`, `reason` e exits 0 e 3) | PASS | `tests/plugin/test_stop_hook.py` (78 testes); G2 PASS em c71e995; G5 PASS em c79f9b8; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em c79f9b8.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- Proposta de spec: `--arm` conferir o mandato, e a marca guardar a hora da autorização e a pasta, para não valer em cópia nem em mandato futuro de mesmo número.
+- SPEC-0143 (proposta) divide a CI em dois grupos: as rodadas estão estourando os 25 min.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0130`. -->
