@@ -4942,7 +4942,9 @@ NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|
                              rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
 # Invisíveis que o isprintable() deixa passar: a célula mostraria um nome e guardaria outro.
 INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
-                          "\U00016fe4\U0001d159]")
+                          "\U00016fe4\U0001d159]"
+                          # O seletor ideográfico faz parte de nomes, mas só logo depois de um ideograma.
+                          "|(?<![\u3006\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff])[\U000e0100-\U000e01ef]")
 # (seção resumida numa linha, seção mostrada em até BRIEF_LINES linhas, título dela no resumo). No lite, o contrato é a mudança.
 BRIEF_SECTIONS = {"full": ("Visão Geral", "Contrato", "Contrato"), "lite": ("", "Mudança Proposta", "O que muda"),
                   "epic": ("Visão", "Escopo", "Escopo")}
@@ -6071,10 +6073,11 @@ READING_SUBCOMMANDS = {
     "tofu": word_set("fmt graph init output plan providers show validate version"),
     "pulumi": word_set("about preview version")}
 VALUE_OPTIONS = word_set("-C --git-dir --work-tree -n --namespace --context --kube-context --cluster --kubeconfig -s --stack")  # e o valor
-# Programas que leem, conferem ou formatam: o que vem depois é nome de arquivo ou de teste (`pytest -k push`), não uma ação.
+# Programas que leem, conferem ou formatam: o que vem depois é nome de arquivo ou de teste (`pytest -k push`), não uma ação. Só vale para
+# o primeiro programa do comando: chamado por outro, o mesmo nome pode ser uma tarefa (`turbo run test deploy`).
 READERS = word_set(
     "actionlint bandit black cat cd diff echo egrep eslint fgrep flake8 gitleaks golangci-lint grep hadolint head isort jest ls mocha mypy "
-    "phpunit prettier printf pylint pyright pytest rg rspec rubocop ruff shellcheck tail test tsc unittest vitest wc which yamllint")
+    "phpunit prettier printf pylint pyright pytest rg rspec rubocop ruff shellcheck tail test tsc vitest wc which yamllint")
 # Palavras que contam em qualquer pedaço de um nome (`deploy-prod`, `publishToMaven`, `scripts/deploy.sh`).
 RISKY_WORDS = word_set(
     "push publish unpublish republish merge deploy redeploy predeploy postdeploy undeploy release upload send sendmail email promote "
@@ -6176,7 +6179,7 @@ def risky_word(text: str) -> str:
 
 def command_doubt(raw: list) -> str:
     """Por que um comando da forma simples não pode ser ensaiado; "" = pode."""
-    start = next((i for i, word in enumerate(raw) if not ASSIGNMENT_RE.match(word)), len(raw))
+    first = start = next((i for i, word in enumerate(raw) if not ASSIGNMENT_RE.match(word)), len(raw))
     words = ["".join(shlex.split(word)) for word in raw]
     for _ in range(CALLS_LIMIT):
         if start >= len(words) or words[start].startswith("-") or not PLAIN_NAME_RE.fullmatch(words[start]):
@@ -6199,7 +6202,7 @@ def command_doubt(raw: list) -> str:
         doubt = next(filter(None, (program_doubt(words, i) for i in named)), "")
         if doubt:
             return doubt
-    elif name in READERS or name in READING_SUBCOMMANDS:
+    elif start == first and (name in READERS or name in READING_SUBCOMMANDS):
         end = start if name in READERS else subcommand(words, start + 1)
     values = [ASSIGNMENT_RE.sub("", word, count=1) if i < start else word for i, word in enumerate(words[:end])]
     risky = next(filter(None, map(risky_word, values)), "")
@@ -6214,7 +6217,7 @@ def outside_effect(command: str) -> str:
     return next(filter(None, map(command_doubt, commands)), "")
 
 
-# Os seletores ideográficos fazem parte de nomes de pessoas, e por isso só contam como invisíveis num comando.
+# Num comando, o seletor ideográfico conta como invisível em qualquer lugar.
 HIDDEN_IN_COMMAND_RE = re.compile(f"{INVISIBLE_RE.pattern}|[\U000e0100-\U000e01ef]")
 
 
