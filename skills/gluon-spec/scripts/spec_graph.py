@@ -24,7 +24,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict, deque
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 
 SDD_TOOL_VERSION = "2026.12.7"
@@ -4940,7 +4940,8 @@ NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|
                              r"|aguard|falta|conferir|confirmar|em analise|talvez|a definir|tbd\b|not\b|reject|pending"
                              rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
 # Invisíveis que o isprintable() deixa passar: a célula mostraria um nome e guardaria outro.
-INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0]")
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+                          "\U00016fe4\U0001d159\U000e0100-\U000e01ef]")
 # (seção resumida numa linha, seção mostrada em até BRIEF_LINES linhas, título dela no resumo). No lite, o contrato é a mudança.
 BRIEF_SECTIONS = {"full": ("Visão Geral", "Contrato", "Contrato"), "lite": ("", "Mudança Proposta", "O que muda"),
                   "epic": ("Visão", "Escopo", "Escopo")}
@@ -6030,17 +6031,33 @@ def word_set(text: str) -> frozenset:
     return frozenset(text.split())
 
 
-# O que tira um comando de "ensaiar". É uma rede de proteção, e NÃO é uma lista completa: um script pode fazer qualquer coisa por dentro,
-# e sempre há um programa que falta aqui. Por isso o SKILL.md manda ler cada comando antes de rodar. Na dúvida, "só mostrar".
-# Palavras que contam em qualquer pedaço de um nome (`deploy-prod`, `publishToMaven`, `scripts/deploy.sh`):
-OUTSIDE_WORDS = word_set(
-    "push publish unpublish merge deploy undeploy release upload send sendmail email promote rollout rollback apply submit scp sftp rsync ssh "
-    "enviar publicar mesclar implantar subir "
-    "delete destroy remove uninstall rm rmi rmdir unlink del erase purge prune drop dropdb wipe clean reset flush flushall truncate shred "
-    "mkfs apagar excluir remover limpar")
-OUTSIDE_EXACT = word_set("create comment down mail ftp nc dd rd ansible ansible-playbook")  # comuns demais num pedaço de nome
-OUTSIDE_OPTIONS = word_set("delete push publish deploy upload prune prod")  # `find -delete`, `docker buildx build --push`
-# Programas em que só estes subcomandos são de leitura; qualquer outro vai para "só mostrar".
+# Só a forma simples de um comando é ensaiada: programas e argumentos por extenso, ligados por `&&`, `||` ou `;`. O resto só é mostrado,
+# porque o texto não diz o que rodaria. Depois dela, os nomes e as palavras abaixo são uma rede de proteção, e NÃO uma lista completa: um
+# script faz qualquer coisa por dentro, e por isso o SKILL.md manda ler cada comando antes de rodar. Na dúvida, "só mostrar".
+SHELL_TOKEN_RE = re.compile(r"""\s+|(?P<operator>&&|\|\||;)
+    |(?:2>&1|(?:&|[12])?>>?\s*/dev/null)(?=[\s;&|<>]|$)
+    |(?P<word>(?!\#)(?:\$HOME(?=/))?(?:[^\s'"\\$`|&;<>(){}]|'[^']*'|"(?:[^"\\$`]|\\[^$`])*")+)(?=[\s;&|<>]|$)""", re.VERBOSE)
+ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+PLAIN_NAME_RE = re.compile(r"(?:\$HOME/)?[\w.,@%+:~/-]+")  # sem curinga nem espaço: um programa ou um arquivo de script
+DURATION_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?[smhd]?")
+FIND_ACTION_RE = re.compile(r"-(?:exec|ok|delete|fprint|fls)")
+
+# Rodam outro programa, que só dá para achar conhecendo as opções de cada um; e palavras do shell que abrem um bloco.
+RUNS_ANOTHER = word_set(
+    "sudo doas su runuser xargs parallel watch nohup setsid stdbuf ionice taskset chroot unshare flock strace busybox script expect entr fd "
+    "docker podman nerdctl ssh eval exec command builtin trap awk gawk mawk sed timeit pdb if for while until case select function coproc")
+# Falam com serviços de fora, ou encerram e movem coisas nesta máquina.
+TALKS_OUTSIDE = word_set(
+    "gh glab hub tea aws gcloud gsutil bq az doctl oci heroku fly flyctl vercel netlify wrangler firebase supabase rclone s3cmd crontab at "
+    "ansible ansible-playbook scp sftp rsync ftp telnet nc curl wget http https xh mail sendmail psql mysql mongosh redis-cli mv dd kill shutdown "
+    "reboot")
+PREFIXES = word_set("env nice time timeout")
+RUNNERS = word_set("uv uvx npx npm pnpm pnpx yarn bunx poetry pipenv pipx pdm hatch rye bundle conda mamba")  # `uv run x`, `npx x`
+RUNNER_WORDS = word_set("run exec x dlx tool")
+INTERPRETERS = word_set("python pypy py ipython node nodejs ts-node tsx deno bun ruby perl php lua pwsh rscript julia groovy "
+                        "tclsh sh bash zsh dash ksh fish csh tcsh")
+RUNTIME_CHECKS = word_set("lint check test fmt")  # `deno lint`, `bun test`
+# Programas em que só estes subcomandos são de leitura.
 READING_SUBCOMMANDS = {
     "git": word_set("blame cat-file check-ignore describe diff diff-index diff-tree grep help log ls-files ls-tree merge-base rev-list "
                     "rev-parse shortlog show status version"),
@@ -6049,130 +6066,130 @@ READING_SUBCOMMANDS = {
     "terraform": word_set("fmt graph init output plan providers show validate version"),
     "tofu": word_set("fmt graph init output plan providers show validate version"),
     "pulumi": word_set("about preview version")}
-VALUE_OPTIONS = frozenset(("-C", "-c", "--git-dir", "--work-tree", "-n", "--namespace", "--context", "--kube-context", "--cluster",
-                           "--kubeconfig", "-s", "--stack"))  # antes do subcomando, a palavra seguinte é o valor delas
+VALUE_OPTIONS = word_set("-C --git-dir --work-tree -n --namespace --context --kube-context --cluster --kubeconfig -s --stack")  # e o valor
 # Programas que leem, conferem ou formatam: o que vem depois é nome de arquivo ou de teste (`pytest -k push`), não uma ação.
 READERS = word_set(
     "actionlint bandit black cat cd diff echo egrep eslint fgrep flake8 gitleaks golangci-lint grep hadolint head isort jest ls mocha mypy "
     "phpunit prettier printf pylint pyright pytest rg rspec rubocop ruff shellcheck tail test tsc unittest vitest wc which yamllint")
-SHELLS = word_set("sh bash zsh dash ksh fish")
-INTERPRETERS = SHELLS | word_set("python node perl ruby php deno")
-# O que vem antes do programa de verdade: `sudo`, `timeout 60`, `uv run`, `python3 -m`, `A=1`, `then`.
-WRAPPERS = (INTERPRETERS - SHELLS) | word_set(
-    "! { bun bundle builtin bunx command coverage do doas elif else env eval exec if nice nohup npm npx pipenv pipx pnpm pnpx poetry run "
-    "sudo then time timeout until uv uvx while xargs yarn")
-BEFORE_PROGRAM_RE = re.compile(r"[A-Za-z_]\w*\+?=.*|\d+[smhd]?|-m", re.DOTALL)
-UNKNOWN_PROGRAM_RE = re.compile(r"[^=]*[$*?{]")  # `$CMD`, `/bin/r?`, `{rm,-rf}`: só o shell sabe, na hora
-INLINE_CODE_RE = re.compile(r"-[A-Za-z]*[ce]|--eval")
-HTTP_WRITE_RE = re.compile(r"(?:-X|--(?:request|method)=)?(?:POST|PUT|PATCH|DELETE)")
-HTTP_DATA_RES = {"curl": re.compile(r"-[A-Za-z]*[dFT].*|--(?:data|form|json|upload).*", re.DOTALL),
-                 "wget": re.compile(r"--(?:post|body).*", re.DOTALL)}  # as opções que mandam dados
-REMOTE_RE = re.compile(r"(?!https?:|file:)[a-z][a-z0-9+.-]*://")  # s3://, gs://, ssh://
+# Palavras que contam em qualquer pedaço de um nome (`deploy-prod`, `publishToMaven`, `scripts/deploy.sh`).
+RISKY_WORDS = word_set(
+    "push publish unpublish republish merge deploy redeploy predeploy postdeploy undeploy release upload send sendmail email promote "
+    "rollout rollback apply submit enviar publicar mesclar implantar subir "
+    "delete destroy remove uninstall rm rmi rmdir unlink del erase purge prune drop dropdb wipe clean cleanup distclean teardown terminate "
+    "archive reset flush flushall truncate shred mkfs apagar excluir remover limpar")
+RISKY_OPTIONS = word_set("delete push publish deploy upload prune prod")  # `docker buildx build --push`
 NAME_PIECE_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
-SHELL_MARKS = frozenset("();<>|&")
-NESTING_LIMIT = 5  # comando dentro de comando; além disso, na dúvida, "só mostrar"
 
 
-def shell_segments(text: str) -> list:
-    """[(palavras, se a primeira está no lugar de um programa)] de cada comando de uma linha de shell, sem as aspas. ValueError se elas
-    não fecham."""
-    parts = text.split("`")  # `x` é o mesmo que $( x )
-    text = "".join(part + ("" if i == len(parts) - 1 else " ) " if i % 2 else "$( ") for i, part in enumerate(parts))
-    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-    lexer.whitespace_split, lexer.commenters = True, ""
-    segments, words, starts = [], [], True
-    for token in lexer:
-        if not token or not SHELL_MARKS.issuperset(token):
-            words.append(token)
-        elif token in ("&", "&&") or not {";", "|", "(", ")"}.isdisjoint(token):  # o resto é redirecionamento
-            segments.append((words, starts))
-            words, starts = [], not token.endswith(")")
-    return [segment for segment in [*segments, (words, starts)] if segment[0]]
+def simple_commands(text: str) -> list:
+    """As palavras de cada comando, com as aspas; [] se o texto não tem a forma simples."""
+    commands, at = [[]], 0
+    while at < len(text):
+        token = SHELL_TOKEN_RE.match(text, at)
+        if not token or (token["operator"] and not commands[-1]):
+            return []
+        at = token.end()
+        if token["operator"]:
+            commands.append([])
+        elif token["word"]:
+            commands[-1].append(token["word"])
+    if text.rstrip().endswith(";") and not commands[-1]:  # um `;` no fim é aceito
+        commands.pop()
+    return commands if all(commands) else []
 
 
 def program_name(word: str) -> str:
     """`/usr/bin/python3.12` → python; `ruff@0.17.0` → ruff."""
-    return word.rpartition("/")[2].lower().partition("@")[0].rstrip("0123456789.")
+    return word.rpartition("/")[2].lower().partition("@")[0].removesuffix(".exe").rstrip("0123456789.")
 
 
-def risky_word(word: str) -> bool:
-    if word.startswith("-"):
-        return word.lstrip("-").partition("=")[0].lower() in OUTSIDE_OPTIONS or bool(HTTP_WRITE_RE.fullmatch(word))
-    if HTTP_WRITE_RE.fullmatch(word) or REMOTE_RE.match(word):
-        return True
-    if word == "Release" or word.startswith(("http://", "https://")):  # `-c Release` é o modo de compilação
-        return False
-    name = word.rpartition("/")[2]  # vazio em `deploy/`, que é uma pasta
-    return name.lower() in OUTSIDE_EXACT or any(piece.lower() in OUTSIDE_WORDS for piece in NAME_PIECE_RE.findall(name))
-
-
-def subcommand(words: list, i: int) -> str:
-    """A primeira palavra a partir de `i` que não é opção nem valor de opção; "" se não há."""
+def subcommand(words: list, i: int) -> int:
+    """A posição da primeira palavra a partir de `i` que não é opção nem valor de opção."""
     while i < len(words) and words[i].startswith("-"):
         i += 2 if words[i] in VALUE_OPTIONS else 1
-    return words[i] if i < len(words) else ""
+    return min(i, len(words))
 
 
-def interpreter_doubt(words: list, i: int, shell: bool) -> str:
-    """Por que não dá para ver o que o interpretador em words[i] vai rodar: código na própria linha, ou vindo da entrada."""
-    end, shell_input = i + 1, False  # shell_input: `sh -s` lê a entrada, com ou sem argumentos
-    while end < len(words) and words[end].startswith("-"):
-        end += 1
-        if program_name(words[i]) in SHELLS:
-            shell_input = shell_input or bool(re.fullmatch(r"-[a-z]*s", words[end - 1]))
-        elif INLINE_CODE_RE.fullmatch(words[end - 1]):
-            return "roda código escrito na própria linha"
-    asks = any(words[k] in ("--version", "--help") for k in range(i + 1, end))
-    return "roda o que receber pela entrada" if shell_input or (shell and end == len(words) and not asks) else ""
+def program_doubt(words: list, i: int) -> str:
+    """Por que o programa words[i], com o que vem logo depois dele, não pode ser ensaiado; "" = pode."""
+    name, after = program_name(words[i]), words[i + 1:i + 3]
+    first = after[0] if after else ""
+    if name in RUNS_ANOTHER:
+        return f"`{name}` roda outro comando"
+    if name in TALKS_OUTSIDE:
+        return f"`{name}` age fora do projeto"
+    if name in PREFIXES and (first.startswith("-") or (name == "timeout" and not DURATION_RE.fullmatch(first))):
+        return f"`{name}` com opções"
+    if name in INTERPRETERS:
+        module = name == "python" and first == "-m"
+        check = name in ("deno", "bun") and first in RUNTIME_CHECKS
+        named = name == "bun" and first == "run" and len(after) == 2 and not after[1].startswith("-")
+        script = PLAIN_NAME_RE.fullmatch(first) and not first.startswith("-") and ("/" in first or "." in first)
+        return "" if module or check or named or script else f"`{name}` sem um arquivo de script logo depois do nome"
+    at = subcommand(words, i + 1) if name in READING_SUBCOMMANDS else len(words)
+    return f"`{name} {short(words[at], 40)}` não é só leitura" if at < len(words) and words[at] not in READING_SUBCOMMANDS[name] else ""
 
 
-def words_effect(words: list, at: int, shell: bool) -> str:
-    """O outside_effect das palavras de um comando só, em que words[at] é o programa."""
-    tools = [program_name(word) for word in words]
-    for tool, data_re in HTTP_DATA_RES.items():
-        if tool in tools and any(data_re.fullmatch(word) for word in words):
-            return f"tem `{tool}` com dados para enviar"
-    for i, tool in enumerate(tools):
-        action = subcommand(words, i + 1) if tool in READING_SUBCOMMANDS else ""
-        if action and action not in READING_SUBCOMMANDS[tool]:
-            return f"tem `{tool} {short(action, 40)}`"
-        reason = interpreter_doubt(words, i, shell) if tool in INTERPRETERS else ""
-        if reason:
-            return reason
-        if i >= at and risky_word(words[i]):
-            return f"tem `{short(words[i], 40)}`"
-    return ""
+def next_program(words: list, i: int) -> int:
+    """A posição do programa que words[i] chama; `i` se ele não chama outro, ou se há opções no meio e não dá para saber qual é."""
+    name, start = program_name(words[i]), i + 1
+    if name == "python" and words[start:start + 1] == ["-m"]:
+        return start + 1
+    if name in PREFIXES:
+        start += name == "timeout"
+        while name == "env" and start < len(words) and ASSIGNMENT_RE.match(words[start]):
+            start += 1
+        return start
+    while name in RUNNERS and start < len(words) and words[start] in RUNNER_WORDS:
+        start += 1
+    return start if name in RUNNERS and start < len(words) and not words[start].startswith("-") else i
 
 
-def outside_effect(command: str, shell: bool = True, depth: int = NESTING_LIMIT) -> str:
-    """Por que o comando pode enviar, publicar, fazer merge, implantar ou apagar; "" = nada conhecido. shell: o texto é mesmo uma linha
-    de shell, e não um argumento qualquer que talvez seja uma."""
-    if not depth:
-        return "tem comandos demais um dentro do outro"
-    try:
-        segments = shell_segments(command)
-    except ValueError:
-        if shell:
-            return "tem aspas que não fecham"
-        segments = shell_segments(re.sub(r"['\"\\]", " ", command))
-    for words, starts in segments:
-        at = 0
-        while at < len(words) - 1 and (program_name(words[at]) in WRAPPERS or words[at] in WRAPPERS or BEFORE_PROGRAM_RE.fullmatch(words[at])):
-            at += 1
-        name = program_name(words[at])
-        if starts and shell and UNKNOWN_PROGRAM_RE.match(words[at]):
-            return "usa um programa que só se conhece na hora de rodar"
-        only_reads = starts and (name in READERS or subcommand(words, at + 1) in READING_SUBCOMMANDS.get(name, ()))
-        reason = "" if only_reads else words_effect(words, at, shell)
-        if reason:
-            return reason
-        for i, word in enumerate(words):  # comandos dentro das palavras: "$(...)", sh -c '...', --exec='...'
-            inside = i > at and name in SHELLS and not word.startswith("-")
-            if inside or "$(" in word or (re.search(r"\s", word) and not (starts and name in READERS)):
-                reason = outside_effect(word if inside else re.sub(r"^[\w.-]+=", "", word), inside, depth - 1)
-                if reason:
-                    return reason
-    return ""
+def risky_word(text: str) -> str:
+    """A palavra de risco no texto de um argumento; "" = nenhuma."""
+    option, _, value = text.partition("=") if text.startswith("-") else ("", "", text)
+    if option.lstrip("-").lower() in RISKY_OPTIONS:
+        return option
+    names = [word.rpartition("/")[2] for word in value.split() if word != "Release"]  # `-c Release` é o modo de compilação
+    return next((piece for name in names for piece in NAME_PIECE_RE.findall(name) if piece.lower() in RISKY_WORDS), "")
+
+
+def command_doubt(raw: list) -> str:
+    """Por que um comando da forma simples não pode ser ensaiado; "" = pode."""
+    start = next((i for i, word in enumerate(raw) if not ASSIGNMENT_RE.match(word)), len(raw))
+    words = ["".join(shlex.split(word)) for word in raw]
+    while True:
+        if start >= len(words) or not PLAIN_NAME_RE.fullmatch(words[start]):
+            return "o nome do programa não está por extenso"
+        doubt, called = program_doubt(words, start), next_program(words, start)
+        if doubt:
+            return doubt
+        if called == start:
+            break
+        start = called
+    name, end = program_name(words[start]), len(words)
+    if any(map(FIND_ACTION_RE.match, words)) and "find" in map(program_name, words):
+        return "`find` com uma ação sobre o que encontra"
+    if name in RUNNERS:  # com opções no meio: qualquer palavra pode ser o programa, fora o caminho que não é de um executável
+        if any(" " in word for word in words[start:]):
+            return f"`{name}` com opções e um texto que pode ser outro comando"
+        named = (i for i in range(start + 1, end) if "/" not in words[i] or words[i].rpartition("/")[0].endswith("bin"))
+        doubt = next(filter(None, (program_doubt(words, i) for i in named)), "")
+        if doubt:
+            return doubt
+    elif name in READERS or name in READING_SUBCOMMANDS:
+        end = start if name in READERS else subcommand(words, start + 1)
+    values = [ASSIGNMENT_RE.sub("", word, count=1) if i < start else word for i, word in enumerate(words[:end])]
+    risky = next(filter(None, map(risky_word, values)), "")
+    return f"tem `{short(risky, 40)}`" if risky else ""
+
+
+def outside_effect(command: str) -> str:
+    """Por que o comando não pode ser ensaiado; "" = tem a forma simples, e nada nele parece enviar, publicar, implantar ou apagar."""
+    commands = simple_commands(command)
+    if not commands:
+        return "não tem a forma simples (programa e argumentos por extenso, sem `|`, redirecionamento, variável nem parênteses)"
+    return next(filter(None, map(command_doubt, commands)), "")
 
 
 def shown_command(command: str) -> str:
@@ -6189,12 +6206,11 @@ def has_deploy(project: Project, command: str) -> bool:
 
 def rehearsal_warning(project: Project, command: str) -> str:
     """Por que o comando não pode ser ensaiado; "" = pode."""
-    if shown_command(command) != command:
-        return "tem caractere que não aparece na tela: o texto mostrado não é igual ao que rodaria"
     if has_deploy(project, command):
         return "tem o comando de uma chave de implantação do sdd-config, que um mandato nunca libera"
-    reason = outside_effect(command)
-    return f"{reason}: pode mudar algo fora desta máquina ou apagar arquivos" if reason else ""
+    hidden = "tem caractere que não aparece na tela, e o texto mostrado não é igual ao que rodaria"
+    reason = hidden if shown_command(command) != command else outside_effect(command)
+    return f"{reason}. Se ele só confere, ponha uma versão simples dele em `autonomy.rehearsal`" if reason else ""
 
 
 def read_rehearsal(project: Project) -> dict:
@@ -6209,7 +6225,9 @@ def read_rehearsal(project: Project) -> dict:
     for command, entry in note.items() if isinstance(note, dict) else ():
         result, at = (entry.get("result"), parse_instant(entry.get("at"))) if isinstance(entry, dict) else (None, None)
         if at and isinstance(result, str) and result in REHEARSAL_RESULTS:
-            found[command] = (result, at)
+            with suppress(OverflowError, ValueError, OSError):  # no limite do calendário, o fuso da máquina não deixa mostrar
+                instant_text(at)
+                found[command] = (result, at)
     return found
 
 
@@ -6294,17 +6312,68 @@ def cmd_mandate_rehearse(project: Project, args) -> int:
         if not found:
             print("  nada")
         print()
-    print(f"Anote cada resultado: mandate rehearse --record \"<comando>\" --result {'|'.join(REHEARSAL_RESULTS)}")
+    print(f"Anote cada resultado: mandate rehearse --record '<comando>' --result {'|'.join(REHEARSAL_RESULTS)}")
+    print("Use aspas simples: dentro das duplas, o shell troca `$` e crase antes de anotar. Uma aspa simples do comando vira '\\''.")
     return 0
+
+
+LOCK_SECONDS = 5
+
+
+@contextmanager
+def file_lock(path: Path):
+    """Uma gravação por vez, com espera curta. A trava é do sistema, sobre um arquivo vazio que fica: ela some com o processo, mesmo se ele
+    morrer no meio. OSError diz por que não deu."""
+    for attempt in range(1, NOTE_ATTEMPTS + 1):
+        try:
+            path.parent.mkdir(exist_ok=True)
+            file = path.open("ab+")
+            break
+        except (FileNotFoundError, FileExistsError):  # outro comando criou ou apagou a pasta neste instante
+            if attempt == NOTE_ATTEMPTS:
+                raise
+    with file:
+        end = time.monotonic() + LOCK_SECONDS
+        while not try_lock(file):
+            if time.monotonic() >= end:
+                raise TimeoutError(f"outro `mandate rehearse --record` está gravando há mais de {LOCK_SECONDS} s; tente de novo")
+            time.sleep(0.05)
+        yield
+
+
+def try_lock(file) -> bool:
+    """Trava o arquivo sem esperar; falso se outro processo está com a trava. Fechar o arquivo a solta."""
+    try:
+        import fcntl
+    except ImportError:
+        try:
+            import msvcrt
+        except ImportError:  # sistema sem nenhuma das duas: grava sem a trava
+            return True
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    try:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
 
 
 def record_rehearsal(project: Project, command: str, result: str, items: list, clock: dt.datetime) -> int:
     if command not in [item["command"] for item in items]:
         die(f"{quoted(command)} não está na lista de `mandate rehearse`: use o texto exato de um comando dela")
-    notes = {**read_rehearsal(project), command: (result, clock)}
-    note = json.dumps({name: {"result": value, "at": at.isoformat()} for name, (value, at) in notes.items()}, indent=2)
     path = shared_file(project, "rehearsal.json")
-    problem = save_note(path, note, keep=True) if len(note) <= MACHINE_LOG_LIMIT else f"passaria de 1 MB; apague {path}"
+    try:
+        with file_lock(path.with_suffix(".lock")) if path else nullcontext():  # ler e gravar sem outro no meio
+            notes = {**read_rehearsal(project), command: (result, clock)}
+            note = json.dumps({name: {"result": value, "at": at.isoformat()} for name, (value, at) in notes.items()}, indent=2)
+            problem = save_note(path, note, keep=True) if len(note) <= MACHINE_LOG_LIMIT else f"passaria de 1 MB; apague {path}"
+    except OSError as error:
+        problem = error.strerror or str(error)
     if problem:
         die(f"o resultado não foi anotado: {printable(problem)}", 1)
     print(f"Anotado: {shown_command(command)} — {REHEARSAL_RESULTS[result]} em {instant_text(clock)}")

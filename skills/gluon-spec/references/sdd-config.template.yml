@@ -192,7 +192,8 @@ h2_policy_approved_at: ""
 # Com spec à espera do H1, o agente confere as aprovações e só volta a conferir depois destes minutos (padrão: 30):
 # approvals_recheck_minutes, dentro de autonomy, como na linha comentada.
 # rehearsal: comandos a mais para o agente ensaiar com a pessoa presente (`mandate rehearse`), por exemplo a versão curta de uma
-# suíte demorada. O que envia, publica, faz merge, implanta ou apaga nunca é ensaiado, só mostrado.
+# suíte demorada. Escreva a forma simples: programa e argumentos por extenso, sem |, redirecionamento nem variável. O que parece
+# enviar, publicar, implantar ou apagar é separado dos outros, mas a separação não é uma garantia: leia o que você põe aqui.
 autonomy:
   doubt_sources: [adr, padrao, pesquisa]
   # approvals_recheck_minutes: 30
