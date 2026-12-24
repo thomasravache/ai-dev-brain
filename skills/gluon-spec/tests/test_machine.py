@@ -14,6 +14,8 @@ mesmo processo, com estes pontos trocados pelos testes, e só estes:
   `run/reboot-required` (ou `var/run/reboot-required`) são lidos a partir dela;
 - `machine.STEP_SECONDS`: de quantos em quantos segundos o `supervise` confere o inibidor e o mandato, também com o agente
   rodando (segundos de verdade, porque o agente é um processo de verdade); lido na hora do uso;
+- `machine.SETTLE_SECONDS`: quanto o `supervise` espera, de verdade, o sistema recusar o inibidor. Fica curto onde a recusa não é o
+  que se testa;
 - `machine.windows_call(name, *args)`: a chamada do Windows. Devolve um dict com os campos da estrutura
   (`GlobalMemoryStatusEx`, `GetSystemPowerStatus`) ou o número (`SetThreadExecutionState`), e falha com OSError.
 
@@ -55,6 +57,7 @@ from test_mandate import (
     SECOND,
     UNTIL,
     PrivateProject,
+    Repo,
     files,
     git,
     instants,
@@ -81,6 +84,8 @@ MIB, KIB = 1024 ** 2, 1024
 NOT_MEASURED = "não medido"
 TOOLS = ("git", "sh", "cat", "cp", "env", "head", "kill", "mkdir", "mv", "rm", "sed", "sleep", "tail", "touch", "tr", "wc", "yes")
 MEMORY_CAP = 512 * 1024 ** 2  # teto dos processos que uma saída sem fim faria crescer; o teste nunca pesa na máquina
+QUICK = 0.02  # no lugar do segundo que o `supervise` dá ao sistema para recusar o inibidor
+UNREADABLE = r"Paradas da máquina ou do agente.*\n+.*não pôde ser lido"
 STUBBORN = "trap '' TERM; while :; do sleep 0.2; done"  # só o SIGKILL acaba com ele
 Usage = collections.namedtuple("Usage", "total used free")
 
@@ -293,7 +298,7 @@ class MachineTest(DecisionTest):
         self.addCleanup(clock.stop)
         self.pauses, self.waited, self.during, self.on_wait = 0, collections.Counter(), {}, None
         self.disk, self.disk_total, self.disk_folders, self.windows = 50000 * MIB, 100000 * MIB, [], {}
-        self.step = None
+        self.step, self.settle = None, QUICK
         self.windows_calls = []
         self.linux()
 
@@ -369,6 +374,8 @@ class MachineTest(DecisionTest):
             stack.enter_context(mock.patch.object(shutil, "disk_usage", self.disk_usage))
             if self.step is not None:
                 stack.enter_context(mock.patch.object(machine, "STEP_SECONDS", self.step))
+            if self.settle is not None and args[0] == "supervise":
+                stack.enter_context(mock.patch.object(machine, "SETTLE_SECONDS", self.settle))
             if self.windows is not None:
                 stack.enter_context(mock.patch.object(machine, "windows_call", self.windows_call))
             out, err = stack.enter_context(capture(self.tmp))
@@ -380,14 +387,16 @@ class MachineTest(DecisionTest):
                 self.fail(f"`machine.py {' '.join(args)}` terminou com traceback, e não com uma mensagem: {error!r}")
         return subprocess.CompletedProcess(args, code or 0, out.read_text(encoding="utf-8"), err.read_text(encoding="utf-8"))
 
-    def spawn(self, *args, root=None, prepare=None):
+    def spawn(self, *args, root=None, prepare="", script=False):
         """`machine.py <args>` num processo de verdade, com a hora de verdade; a saída dele vai para `running.output`. prepare: código
-        que roda nele antes, com o módulo em `machine`."""
+        que roda nele antes, com o módulo em `machine`. script: o arquivo como a pessoa o chama, sem encurtar nenhuma espera."""
         if machine is None:
             self.fail(MISSING)
+        if args[0] == "supervise" and not script:
+            prepare = f"machine.SETTLE_SECONDS = {QUICK}\n{prepare}"
         path = Path(tempfile.mkdtemp(dir=self.notes)) / "saida.txt"
         with path.open("wb") as file:
-            code = f"import os, signal, subprocess, sys; sys.path.insert(0, sys.argv.pop(1))\nimport machine\n{prepare}\nsys.exit(machine.main())"
+            code = f"import os, signal, subprocess, sys, time; sys.path.insert(0, sys.argv.pop(1))\nimport machine\n{prepare}\nsys.exit(machine.main())"
             command = [sys.executable, "-c", code, str(SCRIPT.parent)] if prepare else [sys.executable, str(SCRIPT)]
             running = subprocess.Popen([*command, *args], cwd=root or self.p.root, stdout=file, stderr=file,
                                        stdin=subprocess.DEVNULL, start_new_session=True,
@@ -1265,7 +1274,7 @@ class SuperviseTest(MachineTest):
     def test_the_inhibitor_covers_the_agent(self):
         """SPEC-0137:UT-08 — o inibidor está ligado em todas as chamadas do agente."""
         self.started()
-        self.agent(f"sleep 0.3\nfor f in {self.notes}/inhibitor.*; do kill -0 ${{f##*.}} && echo x >> {self.notes}/covered; done\nexit 1")
+        self.agent(f"{self.inhibitors('kill -0', f'&& echo x >> {self.notes}/covered')}exit 1")
         self.assert_supervised(5, 5)
         covered = self.notes / "covered"
         self.assertEqual(len(covered.read_text(encoding="utf-8").splitlines()) if covered.exists() else 0, 5)
@@ -1273,6 +1282,7 @@ class SuperviseTest(MachineTest):
     def test_without_the_inhibitor_the_work_goes_on(self):
         """SPEC-0137:UT-08 — sistema sem adaptador, programa ausente ou recusado: avisa e chama o agente do mesmo jeito."""
         self.started()
+        self.settle = None  # a recusa chega a tempo
         for label, system, prepare in (
                 ("sem adaptador", "Plan9", lambda: None),
                 ("recusado", "Linux", lambda: self.program("systemd-inhibit", "echo 'Access denied' >&2\nexit 1\n")),
@@ -1281,7 +1291,7 @@ class SuperviseTest(MachineTest):
                 (self.notes / "calls").unlink(missing_ok=True)
                 self.clock = NOW
                 prepare()
-                self.agent("sleep 0.3; exit 1")
+                self.agent("exit 1")
                 out = self.assert_supervised(5, 5, label, system=system)
                 self.assertRegex(out.stdout + out.stderr, r"(?i)suspens|suspend|inibidor|keep-awake")
 
@@ -1393,7 +1403,7 @@ class SuperviseTest(MachineTest):
         """SPEC-0137:UT-10 — o inibidor é solto na hora, com um aviso e uma linha no registro, e o agente continua até acabar."""
         self.started()
         self.step = 0.1
-        self.agent(f"{self.until_logged()}sleep 1\n{self.inhibitors('kill -0', f'&& echo x > {self.notes}/still')}"
+        self.agent(f"{self.until_logged()}sleep 0.5\n{self.inhibitors('kill -0', f'&& echo x > {self.notes}/still')}"
                    f"echo x > {self.notes}/finished")
         self.on_read = lambda: self.calls() and setattr(self, "clock", max(self.clock, UNTIL + SECOND))
         out = self.assert_supervised(0, 1)
@@ -1428,6 +1438,14 @@ class SuperviseTest(MachineTest):
         self.program("systemd-inhibit", "echo 'Access denied' >&2\nexit 1\n")
         self.agent(f"[ $n = 1 ] || exit 1\n{self.until_logged()}exit 1")
         self.during[1] = self.usual_step
+        self.assert_told_once(self.assert_supervised(5, 5), "Access denied")
+
+    def test_the_refusal_is_known_before_the_first_call(self):
+        """SPEC-0137:UT-08 — (guarda) o sistema leva um instante para recusar: a primeira chamada já encontra o aviso e o registro."""
+        self.started()
+        self.settle = None
+        self.program("systemd-inhibit", "sleep 0.2; echo 'Access denied' >&2\nexit 1\n")
+        self.agent(f"[ $n = 1 ] || exit 1\n{self.until_logged(tenths=0)}exit 1")
         self.assert_told_once(self.assert_supervised(5, 5), "Access denied")
 
     def test_an_inhibitor_that_falls_is_told_at_once(self):
@@ -1510,6 +1528,22 @@ class SuperviseTest(MachineTest):
                 self.assertTrue(out.stderr.strip(), "diz o motivo")
         self.assertEqual(self.starts(), {})
 
+    def test_without_the_guard_it_does_not_start(self):
+        """SPEC-0137:UT-12 — (guarda) sem o vigia, que segura as travas, ninguém encerraria o agente: sai com 2 e o motivo."""
+        self.started()
+        self.agent("exit 1")
+        real = subprocess.Popen
+
+        def popen(command, *args, **options):
+            if options.get("pass_fds"):  # só o vigia recebe as travas
+                raise BlockingIOError("sem processos livres")
+            return real(command, *args, **options)
+
+        with mock.patch.object(subprocess, "Popen", popen):
+            out = self.assert_supervised(2, 0)
+        self.assertTrue(out.stderr.strip(), "diz o motivo")
+        self.assertEqual(self.starts(), {})
+
     def test_the_agent_does_not_hold_the_lock(self):
         """SPEC-0137:UT-10 — (guarda) um programa que o agente soltou numa sessão própria não impede o próximo `supervise`."""
         self.started()
@@ -1522,7 +1556,8 @@ class SuperviseTest(MachineTest):
     def test_the_deadline_does_not_kill_the_agent(self):
         """SPEC-0137:UT-10 — o prazo passa com o agente trabalhando: ele termina o que faz, e não é chamado de novo."""
         self.started()
-        self.agent(f"sleep 1.5; echo x > {self.notes}/finished")
+        self.step = 0.1
+        self.agent(f"sleep 0.6; echo x > {self.notes}/finished")
         self.on_read = lambda: self.calls() and setattr(self, "clock", max(self.clock, UNTIL + SECOND))
         self.on_wait = self.on_read
         self.assert_supervised(0, 1)
@@ -1687,7 +1722,27 @@ class ReportTest(MachineTest):
                 prepare()
                 out = self.capped("mandate", "report", seconds=10)
                 self.assertEqual(out.returncode, 0, seen(out))
-                self.assertIn("Paradas da máquina ou do agente", out.stdout)
+                self.assertRegex(out.stdout, UNREADABLE)
+
+    def test_a_log_that_is_a_broken_link(self):
+        """SPEC-0137:UT-11 — link quebrado no lugar do registro: "não pôde ser lido", e nunca "nada"."""
+        self.started()
+        self.log_path().parent.mkdir()
+        self.log_path().symlink_to(self.tmp / "sumiu/machine.log")
+        self.assertRegex(self.stops(), r"não pôde ser lido")
+
+    def test_falls_with_different_codes_stay_apart(self):
+        """SPEC-0137:UT-11 — o código e o sinal separam as quedas; a espera diferente não separa as do mesmo código."""
+        self.started()
+        self.agent("case $n in 1|2|4) exit 1;; 3) git commit -q --allow-empty -m passo; exit 127;; 5|8) exit 0;;\n"
+                   "  6) kill -9 $$;; 7) kill -15 $$;; esac")
+        self.assert_supervised(5, 8)
+        falls = [line for line in self.stops().splitlines() if "sem commit" not in line]
+        ends = ("1", "127", "1", "0", "(?:9|137)", "(?:15|143)", "0")
+        self.assertEqual(len(falls), len(ends), self.stops())
+        for line, end in zip(falls, ends):
+            self.assertRegex(line, rf"(?:código|sinal) {end}\b")
+        self.assertEqual([len(instants(line)) for line in falls], [2] + [1] * 6, "só as duas primeiras são a mesma queda")
 
     def test_only_the_end_of_a_big_log_is_read(self):
         """SPEC-0137:UT-11 — do registro, só o último 1 MB, e o bloco diz que cortou; um pequeno sai inteiro, sem essa frase."""
@@ -1796,6 +1851,14 @@ class ConfigTest(MachineTest):
         self.assertRegex(text, r"(?i)\bquot(?:e|es|ed|ing)\b")
         self.assertIn("2>&1", text)
 
+    def test_the_reference_tells_the_accepted_limits(self):
+        """SPEC-0137:UT-12 — dois projetos no mesmo repositório dividem a trava e o registro; filho solto do `health_command`, em sessão
+        própria, que escreve sem parar faz a resposta contar como conferência quebrada."""
+        lines = (SKILL / "references/machine.md").read_text(encoding="utf-8").splitlines()
+        for words in ((r"\bprojects\b", r"\brepositor", r"\block", r"\blog\b"),
+                      (r"`health_command`", r"\bsession\b", r"\b(?:writ|output|stdout)", r"\bbroken\b")):
+            self.assertTrue([line for line in lines if all(re.search(word, line, re.IGNORECASE) for word in words)], words)
+
     def test_valid_limits_are_accepted(self):
         """SPEC-0137:UT-12 — (guarda) o bloco inteiro, pela metade, desligado e nas bordas não é erro."""
         for label, block in (("sem o bloco", ""), ("inteiro", LIMITS), ("pela metade", "machine:\n  max_swap_pct: 80\n"), ("desligado", OFF),
@@ -1872,7 +1935,7 @@ class ProcessTest(MachineTest):
         """SPEC-0137:IT-02 — quem olha a tela vê o comando do agente antes de ele rodar."""
         self.real_mandate()
         command = self.agent(f"cat {self.notes}/*/saida.txt > {self.notes}/tela.tmp; mv {self.notes}/tela.tmp {self.notes}/tela; sleep 60")
-        self.spawn("supervise", "--mandate", "MAND-0001")
+        self.spawn("supervise", "--mandate", "MAND-0001", script=True)
         screen = self.notes / "tela"
         self.assertTrue(until_true(screen.exists), "o agente não foi chamado")
         self.assertIn(command, screen.read_text(encoding="utf-8"))
@@ -1888,7 +1951,9 @@ class ProcessTest(MachineTest):
                     self.agent(body)
                     running = self.spawn("supervise", "--mandate", "MAND-0001")
                     self.assertTrue(until_true(self.calls), "o agente não foi chamado")
-                    time.sleep(0.5)  # o agente que sai na hora já deixou o `supervise` na espera
+                    if label == "na espera":
+                        self.assertTrue(until_true(lambda: "nova chamada" in running.output.read_text(encoding="utf-8")))  # noqa: B023
+                    time.sleep(0.1)
                     running.send_signal(sent)
                     self.finish(running)
                     self.assertEqual(running.returncode, code)
@@ -1916,7 +1981,7 @@ subprocess.Popen = popen
     def test_a_second_signal_while_it_cleans(self):
         """SPEC-0137:IT-02 — (guarda) o agente tem um prazo para salvar, e um segundo sinal nesse meio não corta a limpeza."""
         self.real_mandate()
-        self.agent(f"trap 'echo x > {self.notes}/saving; sleep 1.5; echo x > {self.notes}/saved; exit 0' TERM\n"
+        self.agent(f"trap 'echo x > {self.notes}/saving; sleep 1; echo x > {self.notes}/saved; exit 0' TERM\n"
                    f"echo x > {self.notes}/ready; while :; do sleep 0.1; done")
         running = self.spawn("supervise", "--mandate", "MAND-0001")
         self.assertTrue(until_true((self.notes / "ready").exists), "o agente não foi chamado")
@@ -1929,19 +1994,43 @@ subprocess.Popen = popen
 
     def test_killed_by_force(self):
         """SPEC-0137:IT-02 — (guarda) morto com SIGKILL, o `supervise` leva o que estava rodando, mesmo o que ignora o SIGTERM."""
+        other, runs = self.project(), []  # os dois casos juntos, cada um no projeto dele
+        slow = "echo x > {}; sleep 120"
+        ready = [self.notes / "agent.ready", self.notes / "health.ready"]
+        self.agent(f"trap '' TERM; {slow.format(ready[0])}")
+        self.setup(p=other, agent_command="exit 1", health_command=slow.format(ready[1]))
+        for p in (self.p, other):
+            self.real_mandate(p)
+            runs.append(self.spawn("supervise", "--mandate", "MAND-0001", root=p.root))
+        self.assertTrue(until_true(lambda: all(path.exists() for path in ready)), "preparo do teste")
+        time.sleep(0.3)  # o grupo já foi anotado
+        for running in runs:
+            running.kill()
+            running.wait()
+        self.assert_nothing_left(seconds=20)
+
+    def test_a_guard_that_was_ended_comes_back(self):
+        """SPEC-0137:IT-02 — (guarda) alguém encerrou o vigia entre duas chamadas: a próxima tem outro, que leva o agente junto."""
         self.real_mandate()
-        started = self.notes / "kill.ready"
-        slow = f"echo x > {started}; sleep 120"
-        for label, body, commands in (("agente", f"trap '' TERM; {slow}", {}), ("health_command", "exit 1", {"health_command": slow})):
-            with self.subTest(label):
-                started.unlink(missing_ok=True)
-                self.agent(body, **commands)
-                running = self.spawn("supervise", "--mandate", "MAND-0001")
-                self.assertTrue(until_true(started.exists), "preparo do teste")
-                time.sleep(0.3)  # o grupo já foi anotado
-                running.kill()
-                running.wait()
-                self.assert_nothing_left(label, seconds=20)
+        self.agent(f"[ $n = 1 ] && exit 1\necho x > {self.notes}/again; sleep 120")
+        waiting, go = self.notes / "waiting", self.notes / "go"
+        running = self.spawn("supervise", "--mandate", "MAND-0001", prepare=f"""
+def wait(seconds):
+    open({str(waiting)!r}, "w").close()
+    while not os.path.exists({str(go)!r}):
+        time.sleep(0.02)
+machine.wait = wait
+""")
+        self.assertTrue(until_true(waiting.exists), "o agente não foi chamado")
+        guards = set(self.leftovers()) - {running.pid, *self.assert_started()}  # parado na espera, só o vigia sobra
+        self.assertEqual(len(guards), 1, "preparo do teste")
+        for pid in guards:
+            os.kill(pid, signal.SIGKILL)
+        go.touch()
+        self.assertTrue(until_true((self.notes / "again").exists), "o agente não foi chamado de novo")
+        running.kill()
+        running.wait()
+        self.assert_nothing_left()
 
     def refused(self, mandate: str, p, calls=1):
         """Um segundo `supervise` que não entra: sai com 2 e o motivo, sem chamar o agente."""
@@ -2000,6 +2089,20 @@ subprocess.Popen = popen
         self.assertIsNone(first.poll(), "o primeiro continua")
         self.spawn("supervise", "--mandate", "MAND-0002", root=other.root)
         self.assertTrue(until_true(lambda: self.calls() == 2), "a outra worktree foi barrada")
+        self.assertIsNone(first.poll(), "o primeiro continua")
+
+    def test_two_projects_in_one_tree(self):
+        """SPEC-0137:IT-02 — (guarda) a árvore é a do git: o `supervise` de um projeto numa subpasta sai com 2 com o do outro rodando."""
+        self.agent("sleep 120")
+        other = Repo(self.p.root / "outro")
+        shutil.copytree(self.p.root, other.root, ignore=shutil.ignore_patterns(".git", "outro"))
+        self.real_mandate(other)
+        self.assertEqual(process(other.root, "mandate", "stop", "--by", "ana").returncode, 0, "preparo do teste")
+        self.real_mandate(other)  # MAND-0002, para a trava do mandato não ser a que barra
+        self.real_mandate()
+        first = self.spawn("supervise", "--mandate", "MAND-0001")
+        self.assertTrue(until_true(self.calls), "o agente não foi chamado")
+        self.refused("MAND-0002", other)
         self.assertIsNone(first.poll(), "o primeiro continua")
 
 
