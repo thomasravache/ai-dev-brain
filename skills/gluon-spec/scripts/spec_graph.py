@@ -4833,8 +4833,8 @@ DATE_PATTERN = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})"
 APPROVED_CELL = rf"(?:{DATE_PATTERN}\s*(?:[,—–-]\s*)?)?(?P<name>%s)(?:\s*[,(—–].*|\s+(?:-\s+)?{DATE_PATTERN}.*)?"
 ANY_NAME = r"[^\W\d_][^,(—–]*?"  # sem `approvers`, qualquer nome vale
 AGENT_ROLE = r"(?:architect|arquitet[oa]|agente?)"
-NOT_A_NAME_RE = re.compile(rf"\b{AGENT_ROLE}\b|\b(?:sim|ok|aprovad[oa]|n/a|null|nenhum[a]?)\Z|\A\s*\Z")
-CELL_LINK_RE = re.compile(r"https://[^\s)]*")
+NOT_A_NAME_RE = re.compile(rf"\b{AGENT_ROLE}\b|\b(?:sim|ok|aprovad[oa]|n/a|null|nenhum[a]?)\Z|\A\W*\Z")
+CELL_LINK_RE = re.compile(r"https?://[^\s,;—–()]*")
 NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|negou|vetad|vetou|cancel|sem aprov|pendent|pendencia"
                              r"|aguard|falta|conferir|confirmar|em analise|talvez|a definir|tbd\b|not\b|reject|pending"
                              rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
