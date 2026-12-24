@@ -71,12 +71,17 @@ guardrails:
   repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
   review_days: 180                 # prazo para rever a proteção; 0 desliga
 
-# --- Casos de abuso (G0) e varreduras por camada (G5, G6) ---
+# --- Casos de abuso (G0), caminhos sensíveis (G4) e varreduras por camada (G5, G6) ---
 # A spec declara em `security` o que a mudança toca e lista os casos de abuso com teste (SPEC-0132, references/security.md).
 security:
-  cases: fail                      # off | warn (só avisa) | fail (reprova o G0), em spec proposed
+  cases: fail                      # off | warn (só avisa) | fail (reprova o G0 da spec proposed e, com paths, o G4)
   extra: {}                        # gatilhos próprios, um por linha: gatilho: "o que ele cobre"
   waived: {}                       # dispensados no projeto inteiro, um por linha: gatilho: "motivo"
+  # Onde cada gatilho mora no código (SPEC-0134): se a mudança toca o caminho, a spec declara o gatilho com um caso de abuso.
+  # O neutrino-vault conversa com o gerenciador de senhas; coletores e sondas do boson-atlas consultam serviços externos com
+  # as credenciais da pessoa. O spec_graph.py fica fora: ele só roda os comandos que o próprio projeto declarou.
+  paths:
+    integracao: ["skills/neutrino-vault/scripts/**", "skills/boson-atlas/assets/collectors/**", "skills/boson-atlas/assets/probes/**"]
   # Um comando por camada (SPEC-0133). "" = ainda sem varredura: aparece na evidência do G5, sem reprovar.
   scans:
     secrets: ""

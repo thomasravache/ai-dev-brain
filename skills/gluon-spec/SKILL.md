@@ -47,7 +47,7 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `validate [ID ...] [--staged] [--exclude-drafts]` | **G0** and closing checks: frontmatter, references, cycles, sections, markers, contract ↔ test traceability, test mix (UT/IT/CT/E2E), delivery report and Definition of Done (an epic ID includes its children) |
 | `waves` | Execution plan in waves + next batch |
 | `next` | Batch ready to dispatch now (no file conflicts, ≤ `max_parallel`), what is blocked and, under "A fechar", the specs delivered without G7 |
-| `verify SPEC-X [--base BRANCH]` | **G1/G4** via git: red before green, test tags in code, files inside `touches`, dependency changes without ADR |
+| `verify SPEC-X [--base BRANCH]` | **G1/G4** via git: red before green, test tags in code, files inside `touches`, sensitive files (`security.paths`) whose trigger the spec doesn't declare with an abuse case, dependency changes without ADR |
 | `report SPEC-X [--changelog]` | Delivery summary (what, how, verification, gates, impediments); `--changelog` prints the Keep a Changelog entry |
 | `pr ID [ID ...] [--title] [--out FILE]` | Standard PR title (Conventional Commits) and body built from specs, ADRs, verification and gates; an epic ID = its approved children |
 | `pr-check [--base REF]` | CI gate: the PR (title/body from `PR_TITLE`/`PR_BODY`) cites approved specs with G0–G4 recorded, no open impediment, TDD order, files inside `touches`; also **fails** a PR title outside Conventional Commits or longer than `pr_title_max` (`pr_title_policy: warn` to relax). In GitHub Actions, findings appear as annotations on the PR |
@@ -181,7 +181,7 @@ Start or end every response **to the user** with this panel (subagents don't pri
 - Every doubt goes to **Questões em Aberto** and is asked to the user; record each answer in the spec. Never fill a gap with an assumption.
 - Decisão Arquitetural: brownfield cites the reference implementation and declares any deviation; greenfield traces to the foundation ADRs.
 - `full`: every observable behavior (success and **each** error) is a row of the **Mapa de Comportamentos** referencing test IDs. Tests are written as `**UT-01** — Dado…, quando…, então…` (`CH` characterization, `UT` unit, `IT` integration, `CT` contract, `E2E` end-to-end). A category without tests is written "N/A — motivo", without an ID.
-- **Casos de Abuso** (`full` and `lite`): for each trigger declared in `security`, at least one way to abuse this feature, with the test that proves the block; `none` needs a written reason. Questions and ready cases by trigger: `references/security.md`.
+- **Casos de Abuso** (`full` and `lite`): for each trigger declared in `security`, at least one way to abuse this feature, with the test that proves the block; `none` needs a written reason. Questions and ready cases by trigger: `references/security.md`. With `security.paths` in the `sdd-config`, `verify` (G4) charges the trigger of every sensitive path the change touches.
 - Plano de Rollout: strategy (direct, flag, canary, blue-green), data migration, compatibility, observability, rollback.
 - Run `validate <id>` until it reports zero errors, do the judgment checklist of G0 in `references/gates.md`, record G0 = PASS with evidence, and run `waves` to show the plan.
 
@@ -219,7 +219,7 @@ Fill the **Checklist de Implementação** of each approved spec — every phase 
 Then `waves` + `next`, and present the wave plan: what runs in parallel and why each spec sits where it does. Run `index`.
 
 ### 5. EXECUTE
-For each spec in the batch from `next`, follow `references/multi-agent.md`: Test-writer (G1) → Implementer (G2, G3) → Reviewer (G4), each spec on its own branch/worktree, up to `max_parallel` at a time. Gate criteria and evidence: `references/gates.md`. `set SPEC-X status=in-progress` when a spec is dispatched.
+For each spec in the batch from `next`, follow `references/multi-agent.md`: Test-writer (G1) → Implementer (G2, G3) → Reviewer (G4), each spec on its own branch/worktree, up to `max_parallel` at a time. Gate criteria and evidence: `references/gates.md`. The Reviewer also follows the *Security review* of `multi-agent.md`: a security finding only blocks with a test that reproduces it. `set SPEC-X status=in-progress` when a spec is dispatched.
 
 **Findings (G4):** record each one with `finding`, reusing the class names listed by `guardrails`. A serious or repeated finding needs a destination before G4 passes: a protection with proof (`guard`), a new spec, or a reason accepted by a person — never by the agent. `guardrails.policy` in `sdd-config.yml` decides whether a missing one fails or only warns. How to choose, prove and retire a protection: `references/guardrails.md`.
 

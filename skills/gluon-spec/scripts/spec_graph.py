@@ -22,7 +22,7 @@ from collections import Counter, defaultdict, deque
 from contextlib import contextmanager
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.12.5"
+SDD_TOOL_VERSION = "2026.12.6"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -80,7 +80,7 @@ GUARDRAIL_DEFAULTS = {"policy": "warn", "severities": ["blocker", "major"], "rep
 ABUSE_SECTION = "Casos de Abuso"
 SECURITY_TRIGGERS = ("acesso", "dinheiro", "dados-usuario", "upload", "integracao", "ia", "recurso-caro")
 SECURITY_POLICIES = ("off", "warn", "fail")
-SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "scans": {}}
+SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "paths": {}, "scans": {}}
 SCAN_LAYERS = {"G5": ("secrets", "dependencies", "code", "iac"), "G6": ("dynamic",)}  # gate → camadas de security.scans
 SCAN_WAIVER_RE = re.compile(r"N/A\b(.*)", re.IGNORECASE | re.DOTALL)
 SCAN_MISSING = "varredura não configurada"
@@ -2106,6 +2106,14 @@ def security_settings(project: Project):
     problems += [f"security.waived.{t}: gatilho desconhecido (use {', '.join(known)})"
                  for t in settings["waived"] if t not in known]
     settings["waived"] = {t: reason for t, reason in settings["waived"].items() if t not in unexplained}
+    paths = config.get("paths", "")
+    if isinstance(paths, dict):
+        settings["paths"] = {t: patterns for t, patterns in paths.items() if t in known and is_path_list(patterns)}
+        problems += [f"security.paths.{t}: " + ("precisa de uma lista de caminhos, sem item vazio (ex: [\"src/pasta/**\"])"
+                                                if t in known else f"gatilho desconhecido (use {', '.join(known)})")
+                     for t in paths if t not in settings["paths"]]
+    elif paths not in ("", "{}"):
+        problems.append("security.paths precisa ser um mapa, com um gatilho por linha (gatilho: [\"caminho\"])")
     scans = config.get("scans", "")
     if isinstance(scans, dict) and scans:
         settings["scans"] = scans
@@ -2113,6 +2121,32 @@ def security_settings(project: Project):
     elif scans not in ("", "{}", {}):  # {}: nenhuma linha lida, e security_block_problems já apontou cada uma
         problems.append("security.scans precisa ser um mapa, com uma camada por linha (camada: \"comando\")")
     return settings, problems
+
+
+def is_path_list(value) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(p, str) and p.strip() for p in value)
+
+
+def security_path_results(project: Project, doc: Doc, files) -> list:
+    """Linhas do G4 de `security.paths` (SPEC-0134): a configuração inválida e, por gatilho, os arquivos alterados que casam
+    com ele sem a declaração ou sem o caso de abuso na spec. O arquivo e o gatilho vêm primeiro: a evidência corta o fim."""
+    settings, problems = security_settings(project)
+    results = [("FAIL", "G4", problem) for problem in problems]
+    if settings["cases"] == "off":
+        return results
+    old_spec = "security" not in doc.meta and doc.status in APPROVED_PLUS  # aprovada antes de o campo existir: só avisa
+    level = "FAIL" if settings["cases"] == "fail" and not old_spec else "WARN"
+    declared = doc.list("security")
+    covered = {dict(zip([norm(c) for c in header], row)).get("gatilho") for header, rows in abuse_cases(doc)[1] for row in rows}
+    for trigger, patterns in settings["paths"].items():
+        # Com a barra: submódulo ou link no lugar da pasta aparece no git só com o nome dela.
+        found = [f for f in files if matches_any(f, patterns) or matches_any(f + "/", patterns)]
+        if not found or trigger in settings["waived"] or (trigger in declared and trigger in covered):
+            continue
+        more = f" (e mais {len(found) - 1})" if len(found) > 1 else ""
+        missing = "não tem caso de abuso para ele" if trigger in declared else "não declara esse gatilho"
+        results.append((level, "G4", f"{found[0]}{more} é '{trigger}', e a spec {missing}"))
+    return results
 
 
 def security_block_problems(text: str) -> list:
@@ -2999,12 +3033,12 @@ def cmd_index(project: Project, stdout: bool):
     return 0
 
 
-def run_git(root: Path, *args, input=None, env=None, errors=None):
+def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
     """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro).
-    errors: tratamento de bytes fora da codificação na saída (padrão: exceção)."""
+    encoding: codificação da saída (padrão: a da máquina); errors: o que fazer com bytes fora dela (padrão: exceção)."""
     full_env = dict(os.environ, **env) if env else None
     result = subprocess.run(["git", *args], check=False, cwd=root, capture_output=True, text=True, input=input,
-                            env=full_env, errors=errors)
+                            env=full_env, encoding=encoding, errors=errors)
     return result.returncode, result.stdout, result.stderr
 
 
@@ -3054,7 +3088,9 @@ def spec_commits(project: Project, spec_id: str, root: Path, base: str):
         parts = chunk.strip("\n").split("\x1f")
         sha, subject = parts[0].strip(), parts[1] if len(parts) > 1 else ""
         body = parts[2] if len(parts) > 2 else ""
-        files = run_git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)[1].split()
+        files = diff_files(root, "--no-commit-id", "--root", sha)
+        if files is None:
+            die(f"não foi possível ler os arquivos do commit {sha[:7]}")
         if "scaffold" in subject.lower() and (project.private or subject.lower().startswith("chore")):
             kind = "scaffold"
         elif project.private:
@@ -3224,6 +3260,8 @@ def verify_spec(project: Project, spec_id: str, base, git_root=None):
         results.append(("FAIL", "G4", "arquivos alterados fora de touches: " + ", ".join(out_of_scope)))
     else:
         results.append(("PASS", "G4", f"escopo: {len(changed)} arquivo(s) dentro de touches"))
+
+    results += security_path_results(project, doc, [f for f in changed if not is_exempt(f)])
 
     if reds:
         edited = sorted({f"{f} ({c['sha'][:7]})" for i, c in enumerate(mine)
@@ -3611,16 +3649,20 @@ def suite_config_problems(project: Project) -> list:
     return problems
 
 
+def diff_files(root: Path, *args):
+    """Caminhos de um `git diff-tree`, como estão no disco (sem as aspas e os escapes do git); None se o git falhar.
+    Arquivo movido conta nos dois caminhos. Byte fora da codificação e caractere de controle (ex.: quebra de linha) no nome
+    viram o caractere de substituição: os padrões de pasta continuam casando, e o nome cabe numa linha da saída."""
+    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", *args,
+                           encoding="utf-8", errors="replace")
+    return [re.sub(r"[\x01-\x1f\x7f]", "\ufffd", f) for f in out.split("\0") if f] if code == 0 else None
+
+
 def changed_files(root: Path, base: str):
-    """Arquivos alterados do merge-base com `base` até o HEAD de `root`; None sem merge-base.
-    Arquivo movido conta nos dois caminhos: a suíte de onde ele saiu também foi afetada. Byte fora da codificação no
-    nome vira o caractere de substituição, e os padrões de pasta continuam casando."""
+    """Arquivos alterados do merge-base com `base` até o HEAD de `root`; None sem merge-base ou se o git falhar.
+    O arquivo movido conta também no caminho de onde saiu: a suíte de lá foi afetada."""
     code, merge_base, _ = run_git(root, "merge-base", base, "HEAD")
-    if code != 0:
-        return None
-    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", merge_base.strip(), "HEAD",
-                           errors="replace")
-    return [f for f in out.split("\0") if f] if code == 0 else None
+    return diff_files(root, merge_base.strip(), "HEAD") if code == 0 else None
 
 
 def select_suites(project: Project, gate: str, root: Path, full: bool):
@@ -5582,9 +5624,10 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
         if "[no-spec]" in title.lower():
             results.append(("WARN", "PR", "PR marcado [no-spec] — reviewer confirma que não há mudança de comportamento"))
             base_ref = base or project.cfg("base_branch", "main")
-            code, mb, _ = run_git(project.root, "merge-base", base_ref, "HEAD")
-            if code == 0:
-                changed = [f for f in run_git(project.root, "diff", "--name-only", mb.strip(), "HEAD")[1].splitlines() if f]
+            changed = changed_files(project.root, base_ref)
+            if changed is None:
+                results.append(("WARN", "PR", f"[no-spec] sem a lista de arquivos: o git não comparou a branch com '{base_ref}'"))
+            else:
                 code_files = [f for f in changed if not (f.endswith(".md") or f.startswith("docs/"))]
                 if code_files:
                     results.append(("WARN", "PR", "[no-spec] altera arquivos que não são documentação: " + ", ".join(code_files[:8])
@@ -5606,7 +5649,6 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
         ids = {d.id for d in docs}
         guardrails, problems = guardrail_settings(project)
         results += [("FAIL", "ACH", problem) for problem in problems]
-        results += [("FAIL", "G0", problem) for problem in security_settings(project)[1]]
         for level, subject, msg in validate(project, ids):
             if level == "ERROR" and subject in ids:
                 results.append(("FAIL", "G0", f"{subject}: {msg}"))
@@ -5623,9 +5665,10 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
             _, spec_results = verify_spec(project, d.id, base)
             results += [(lvl, gate, f"{d.id}: {msg}") for lvl, gate, msg in spec_results if lvl in ("FAIL", "WARN")]
         base_ref = base or project.cfg("base_branch", "main")
-        code, merge_base, _ = run_git(project.root, "merge-base", base_ref, "HEAD")
-        if code == 0:
-            changed = [f for f in run_git(project.root, "diff", "--name-only", merge_base.strip(), "HEAD")[1].splitlines() if f]
+        changed = changed_files(project.root, base_ref)
+        if changed is None:
+            results.append(("FAIL", "G4", f"escopo não verificado: o git não comparou a branch com '{base_ref}'"))
+        else:
             allowed = [p for d in docs for p in d.list("touches")] + project.scope_exempt()
             outside = [f for f in changed if not matches_any(f, allowed)]
             if outside:

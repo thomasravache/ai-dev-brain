@@ -137,11 +137,13 @@ Rules worth enforcing: dependency direction between layers (Domain ↛ Infrastru
 
 The Reviewer wrote neither the tests nor the code of this spec. It reports; it doesn't fix.
 
-- `verify SPEC-X` has no FAIL: red → green order, tags, files inside `touches`.
+- `verify SPEC-X` has no FAIL: red → green order, tags, files inside `touches`, triggers of `security.paths`.
+- **Sensitive paths** (`security.paths`, see `references/security.md`): when a changed file matches a trigger that the spec doesn't declare in `security`, or declares without an abuse case, `verify` gives one message per trigger: FAIL with `security.cases: fail`, warning with `warn`, nothing with `off`. The fix is an amendment with the trigger, the case and its test; never move or rename the file to escape it. An invalid `security` configuration also fails `verify`.
 - **Architectural conformance:** the diff follows the reference implementation and accepted ADRs; any new library, layer, pattern or convention is covered by an approved ADR or `type: migration` — otherwise **blocker**. Dependency-manifest warnings from `verify` are resolved explicitly.
 - The diff conforms to the contract: signatures, payloads, status/error codes, events, screens.
 - Every row of the Mapa de Comportamentos is implemented **and** covered; tests assert behavior, not implementation details.
-- **Abuse cases** (`references/security.md`): each one is about this feature, not generic; its test attacks the server and fails if the block is removed; every denial has the pair that shows the allowed access. A sensitive change without its trigger in `security` is a finding.
+- **Abuse cases** (`references/security.md`): each one is about this feature, not generic; its test attacks the server and fails if the block is removed; every denial has the pair that shows the allowed access. A sensitive change without its trigger in `security` is a finding, even when no path in `security.paths` caught it.
+- **Security review** (`references/multi-agent.md`, "Security review"): what to look at for each trigger. A security finding only blocks with a test that reproduces it.
 - No scope creep: nothing outside `touches`, no features outside "in scope".
 - Test changes after red (flagged by `verify`) are justified.
 - NFRs addressed; Plano de Rollout implemented (flag, migration, observability, rollback).

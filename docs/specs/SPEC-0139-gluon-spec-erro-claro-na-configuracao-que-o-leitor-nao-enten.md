@@ -27,18 +27,20 @@ O `sdd-config.yml` é lido por um leitor próprio de YAML, que aceita só parte 
 - **Some sem erro:** `scans:` na raiz do arquivo, fora de `security`; `Security:` com maiúscula; e a chave escrita com `?`, `&nome` ou `!!str`. Com `security_scan` preenchido, o G5 passa sem aviso.
 - **Recusa o que é válido:** uma linha `security: ...` dentro do texto de outra chave, ou de uma lista de mapas, é acusada como chave não lida.
 - **Cai sem explicar:** barra invertida entre aspas duplas, como `secrets: "grep \d"`, derruba a ferramenta com um traceback. Isso vale para qualquer chave e já existia antes.
+- **Cai pelo idioma da máquina:** com um idioma que não é UTF-8 (Windows antigo, `LC_ALL=C`), a ferramenta cai com `UnicodeEncodeError` ao imprimir um travessão. Achado nos testes da SPEC-0134; também já existia.
 
 O esperado é recusar com a linha e a chave o que não dá para ler, e aceitar o que não é do bloco `security`.
 
 **Reprodução:** o revisor da SPEC-0133 reproduziu os três em 6c4743f. Contorno: aspas simples no comando e `scans` dentro de `security`.
 
 ## 2. Causa Raiz
-A conferência de `security` procura a chave linha a linha, sem saber se a linha está dentro do texto de outra chave e sem conhecer essas outras formas. O leitor usa `json.loads` nas aspas duplas e não trata a falha.
+A conferência de `security` procura a chave linha a linha, sem saber se a linha está dentro do texto de outra chave e sem conhecer essas outras formas. O leitor usa `json.loads` nas aspas duplas e não trata a falha. A saída usa a codificação da máquina, sem alternativa para o caractere que falta nela.
 
 ## 3. Mudança Proposta
 - `scans` na raiz, `security` com maiúscula e a chave com `?`, `&` ou `!!` viram erro no `validate`, no G0, no G5, no G6 e no `pr-check`, com a linha.
 - Linha dentro do texto de outra chave (`|` ou `>`) ou de uma lista de mapas não é conferida.
 - Barra invertida inválida entre aspas duplas vira erro com o arquivo, a linha e a sugestão de usar aspas simples, também no frontmatter das specs.
+- Caractere que a máquina não consegue imprimir é trocado, em vez de derrubar a ferramenta; o código de saída não muda.
 - Não muda: o que o leitor aceita hoje e o valor que ele devolve.
 
 **Padrão seguido:** `security_block_problems`, da SPEC-0133.
@@ -56,6 +58,7 @@ N/A — muda só as mensagens e a recusa de uma configuração que o próprio pr
 - **UT-01** — Dada cada forma que some sem erro, quando rodam `validate` e o G5, então há erro com a linha e o gate não passa, com e sem `security_scan`.
 - **UT-02** — Dada uma linha `security: ...` dentro do texto de outra chave ou de uma lista de mapas, quando `validate` roda, então não há erro.
 - **UT-03** — Dada uma barra invertida inválida entre aspas duplas, na configuração ou no frontmatter, quando a ferramenta roda, então sai com erro que diz o arquivo e a linha, sem traceback.
+- **UT-04** — Dada uma máquina com idioma que não é UTF-8, quando `validate` e `verify` rodam, então não há traceback e o código de saída é o mesmo.
 - Integração e E2E: N/A — os testes acima já usam a CLI num repositório git temporário.
 
 ## 5. Questões em Aberto
@@ -72,7 +75,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PASS | validate: 0 erro(s) — 690a0c4 | 2026-12-23 |
+| G0 Spec | PASS | validate: 0 erro(s) — 760c7b9 | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |

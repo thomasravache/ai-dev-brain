@@ -11,7 +11,7 @@ depends_on: [SPEC-0116, SPEC-0117]
 consumes_contract: []
 touches: [skills/neutrino-vault/scripts/vault.py, skills/neutrino-vault/tests/test_store.py, skills/neutrino-vault/tests/test_copy_find.py, skills/neutrino-vault/CHANGELOG.md, .claude-plugin/plugin.json]
 adrs: []
-security: none
+security: [integracao]
 external: []
 size: S
 approved_by:
@@ -46,7 +46,9 @@ Achado 4 da revisão G4 da SPEC-0116. O mesmo vale para o `copy` e o `find` da S
 **Outras ocorrências:** nenhuma além das três cobertas aqui.
 
 ### Casos de Abuso
-N/A — a entrada é digitada pela própria pessoa, no terminal dela, e nenhum valor de segredo é mostrado; recusar o nome que vira opção já é o comportamento testado.
+| Caso | Gatilho | Tentativa | Resultado que bloqueia | Requisito | Testes |
+|---|---|---|---|---|---|
+| AB-01 | integracao | um nome ou termo que começa com hífen, como `-t`, chega ao gerenciador de senhas como opção, e não como nome | exit 2 citando o campo, sem chamar o gerenciador; `a-b` continua aceito | — | UT-01, UT-02 |
 
 ## 4. Plano de Testes (TDD)
 - Caracterização: N/A, porque a área já está coberta pelos testes da SPEC-0116.
@@ -67,7 +69,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PASS | validate: 0 erro(s) — 5b85803 | 2026-12-23 |
+| G0 Spec | PASS | validate: 0 erro(s) — d039150 | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
