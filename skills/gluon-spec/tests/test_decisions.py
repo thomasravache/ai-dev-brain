@@ -14,6 +14,8 @@ O que o contrato não fixa e os testes combinam:
 - `revert` confere `approvers` como o `confirm`, e decisão já confirmada não é revertida;
 - com worktree que não dá para ler, `mandate next` não manda fazer o merge: pode haver decisão pendente nela;
 - `report` sem ID mostra também a decisão pendente de um mandato anterior: ela ainda espera a pessoa;
+- `padrao` também recusa um link simbólico que leva a `.git/` ou `docs/mandates/`;
+- com o mandato encerrado em outra cópia, `mandate next` desta também não manda fazer o merge;
 - espera de zero dia pelo H1 não é tempo parado, e spec entregue antes do dia do mandato não entra em "Pronto".
 """
 import datetime as dt
@@ -30,7 +32,7 @@ from unittest import mock
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import test_mandate
-from test_approvals import APPROVERS, LINK, ApprovalTest, change
+from test_approvals import APPROVERS, CONTRACT_EDITS, LINK, ApprovalTest, change
 from test_mandate import (
     AS_ROOT,
     AUTOMATIC_H2,
@@ -46,7 +48,7 @@ from test_mandate import (
     ready,
     seen,
 )
-from test_spec_graph import sg
+from test_spec_graph import SKILL, sg
 
 FIRST, SECOND_SPEC, OUTSIDE = "SPEC-0001", "SPEC-0002", "SPEC-0003"
 QUESTION, CHOICE = "Qual moeda usar no total?", "usar o real"
@@ -118,6 +120,25 @@ UNPROVEN = {
 
 NO_UNDO = (None, "", "   ", "nenhum", "Nenhum", "NENHUM", " nenhum ", "Nenhum.", "n/a", "N/A", "não dá", "Não dá", "NÃO DÁ",
            "não dá para desfazer")
+
+# `--undo` que, sem pontuação nem caractere invisível, não diz como desfazer.
+DISGUISED_NO_UNDO = ("-", "...", "?", "nenhum\u200b", "nen\u200bhum", "N.A.", "n/a (não aplicável)", "não aplicável", "não é reversível",
+                     "não se desfaz", "a definir", "pendente", "&nbsp;", "<!-- -->")
+REAL_UNDO = ("reverter o commit (`git revert`) e rodar os testes.", "é só reverter a migração nº 3!", "voltar o status para pendente",
+             "voltar à opção anterior: “dólar”", "trocar a constante; não há dado para migrar")
+
+# Duas opções que a pessoa leria como a mesma.
+SAME_OPTIONS = {
+    "espaço invisível no fim": ("real", "real\u200b"),
+    "espaço invisível no meio": ("real", "re\u200bal"),
+    "seletor de variação": ("real", "real\ufe0f"),
+    "largura total": ("real", "ｒｅａｌ"),
+    "ponto final": ("real", "real."),
+    "aspas": ("real", '"real"'),
+    "aspas curvas": ("real", "“real”"),
+    "maiúsculas": ("real", "REAL"),
+    "acento composto e decomposto": ("d\u00f3lar", "do\u0301lar"),
+}
 
 # Textos do agente que tentam virar outra linha, outra coluna ou sumir com o resto.
 TRICKS = {
@@ -425,6 +446,79 @@ class RefusedTest(DecisionTest):
                 self.assertRegex(out.stderr, reason, f"{label}: a recusa diz o que falta")
         self.decide()  # o que foi recusado acima era só a opção trocada
 
+    def test_a_disguised_no_is_not_a_way_to_undo(self):
+        """SPEC-0129:UT-02 — só pontuação, caractere invisível ou outra forma de "não há": exit 2 e o caminho do `impede`."""
+        self.started()
+        before = files(self.p.root)
+        for undo in DISGUISED_NO_UNDO:
+            with self.subTest(undo=undo):
+                out = self.try_decide(undo=undo)
+                self.assert_refused(out, before)
+                self.assertRegex(out.stderr, r"(?s)impede.*decisão")
+
+    def test_a_real_way_to_undo_is_accepted(self):
+        """SPEC-0129:UT-02 — (guarda) pontuação, acento e a palavra "pendente" ou "não há" no meio de um jeito de verdade valem."""
+        self.started()
+        for undo in REAL_UNDO:
+            with self.subTest(undo=undo):
+                self.assertIn(undo, self.row(self.decide(undo=undo)))
+
+    def test_disguised_equal_options_are_one_option(self):
+        """SPEC-0129:UT-08 — opções que só mudam em invisível, largura, maiúscula, acento composto ou pontuação das pontas: exit 2."""
+        self.started()
+        for label, options in SAME_OPTIONS.items():
+            with self.subTest(label):
+                before = files(self.p.root)
+                out = self.try_decide(base="pesquisa", source=[DOCS_LINK], option=options)
+                self.assert_refused(out, before, msg=label)
+                self.assertRegex(out.stderr, r"(?i)option|opç")
+
+    def test_options_that_are_really_different(self):
+        """SPEC-0129:UT-07 — (guarda) opções parecidas, mas diferentes, continuam valendo."""
+        self.started()
+        for options in (("real", "real e dólar"), ("versão 1.0", "versão 1.1"), ("real", "real.", "dólar")):
+            with self.subTest(options=options):
+                self.decide(base="pesquisa", source=[DOCS_LINK], option=options)
+
+    def test_the_records_of_the_tool_are_not_a_pattern(self):
+        """SPEC-0129:UT-08 — a pasta do git e os mandatos não provam um padrão do projeto, nem por outro caminho."""
+        self.started()
+        os.symlink(".git/config", self.p.root / "atalho-git")
+        os.symlink("docs/mandates", self.p.root / "atalho-mandatos")
+        (self.p.root / ".gitignore").write_text("x\n", encoding="utf-8")
+        before = files(self.p.root)
+        for source in (".git/config", "./.git/config", ".git", "docs/mandates/MAND-0001.md", "docs/./mandates/MAND-0001.md",
+                       "docs/mandates", "atalho-git", "atalho-mandatos/MAND-0001.md"):
+            with self.subTest(source=source):
+                self.assert_refused(self.try_decide(source=[source]), before, msg=source)
+        self.decide(source=[".gitignore"])
+
+    def test_a_damaged_or_changed_source_is_not_accepted(self):
+        """SPEC-0129:UT-08 — (guarda) ADR ou spec com conflito, campo repetido ou contrato mudado depois do H1: exit 2."""
+        conflict = "\n<<<<<<< HEAD\n=======\n>>>>>>> outra\n"
+        cases = {
+            "ADR com conflito": ("ADR-0001", lambda text: text + conflict),
+            "ADR com status repetido": ("ADR-0001", lambda text: text.replace("status: accepted", "status: proposed\nstatus: accepted", 1)),
+            "spec com conflito": (SECOND_SPEC, lambda text: text + conflict),
+            "spec com status repetido": (SECOND_SPEC, lambda text: text.replace("status: approved", "status: proposed\nstatus: approved", 1)),
+            "contrato mudado depois do H1": (SECOND_SPEC, lambda text: text.replace(*CONTRACT_EDITS["full"]["o bloco do contrato"], 1)),
+        }
+        for label, (source, damage) in cases.items():
+            with self.subTest(label):
+                self.p = self.project()
+                self.add_adrs()
+                self.wait(SECOND_SPEC)
+                self.approved(SECOND_SPEC)
+                self.started()
+                self.decide(base="adr", source=[source])
+                path = self.p.path(source) if source == SECOND_SPEC else next((self.p.root / "docs/adr").glob(f"{source}-*.md"))
+                text = path.read_text(encoding="utf-8")
+                self.assertNotEqual(damage(text), text, "preparo do teste")
+                path.write_text(damage(text), encoding="utf-8")
+                out = self.try_decide(base="adr", source=[source])
+                self.assert_refused(out, files(self.p.root), msg=label)
+                self.assertIn(source, out.stderr)
+
     def test_only_the_sources_of_the_mandate(self):
         """SPEC-0129:UT-08 — base fora das doubt_sources do mandato é recusada; `adr` e `recomendada` valem sempre."""
         for sources, refused in (("[adr, padrao]", {"pesquisa"}), ("[adr, pesquisa]", {"padrao"}), ("[adr]", {"padrao", "pesquisa"})):
@@ -519,6 +613,9 @@ class DamagedTest(DecisionTest):
             "sem o cabeçalho": put(start=at - 2, end=at - 1),
             "sem a linha separadora": put(start=at - 1, end=at),
             "sem o título da seção": put(start=heading, end=heading + 1),
+            "número com zero a mais": put(line.replace("DEC-01", "DEC-001", 1)),
+            "decisão solta antes da tabela": put("DEC-07 decidida no chat", "", *lines[heading:at], start=heading, end=at),
+            "decisão solta depois da tabela": "\n".join([*lines, "- DEC-07 decidida no chat", ""]),
             "conflito de merge": put("<<<<<<< HEAD", line, "=======", ">>>>>>> outra"),
         }
 
@@ -545,6 +642,35 @@ class DamagedTest(DecisionTest):
                 self.assertEqual(files(self.p.root), before, label)
         path.write_text(good, encoding="utf-8")
         self.assertEqual(self.decide(), "DEC-03")
+
+    def test_a_pending_decision_with_an_answer_is_damaged(self):
+        """SPEC-0129:UT-01 — (guarda) linha "pendente" com quem e quando preenchidos: não dá para saber a resposta, e tudo para."""
+        self.started()
+        self.decide()
+        self.confirmed("DEC-01")
+        text = self.text()
+        self.assertEqual(text.count("confirmada"), 1, "preparo do teste")
+        mandate_path(self.p).write_text(text.replace("confirmada", "pendente"), encoding="utf-8")
+        self.assertIn("MAND-0001", self.assert_stops("none")["detail"])
+        self.assert_refused(self.try_decide(), files(self.p.root))
+
+    def test_the_line_endings_are_kept(self):
+        """SPEC-0129:UT-01 — mandato com CRLF continua com CRLF em todas as linhas depois de `decide`, `confirm` e `revert`."""
+        for label, prepare in (("sem decisões", lambda: None), ("com uma decisão", self.decide)):
+            with self.subTest(label):
+                self.p = self.project()
+                path = self.started()
+                prepare()
+                path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+                first = self.decide()
+                last = self.decide()
+                for close, dec in ((None, None), (self.confirmed, first), (self.reverted, last)):
+                    if close:
+                        close(dec)
+                    data = path.read_bytes()
+                    self.assertEqual(data.count(b"\n"), data.count(b"\r\n"), data[-400:])
+                    self.assertNotIn(b"\r\r", data)
+                self.assertIn("bruno", self.row(first))
 
     def test_a_decision_without_who_confirmed_is_not_confirmed(self):
         """SPEC-0129:UT-03 — apagado o nome de quem confirmou, a decisão volta a pender ou o mandato fica ilegível."""
@@ -775,6 +901,27 @@ class CloseTest(DecisionTest):
                 self.assertEqual(made.returncode, 0, f"o comando mostrado funciona{seen(made)}")
                 self.assertIn("SPEC-0007", made.stdout)
 
+    def test_an_agent_never_closes_a_decision(self):
+        """SPEC-0129:UT-03 — (guarda) sem `approvers`, o nome de um papel de agente ou uma palavra solta não é uma pessoa: exit 2."""
+        self.started()
+        self.decide()
+        before = files(self.p.root)
+        for name in ("agente", "Agent", "Architect", "arquiteto", "sim", "ok", "—", "\u3164"):
+            with self.subTest(name=name):
+                self.assert_refused(self.confirm("DEC-01", by=name), before)
+                self.assert_refused(self.revert("DEC-01", by=name), before)
+
+    def test_reverting_with_a_damaged_spec_changes_nothing(self):
+        """SPEC-0129:UT-09 — (guarda) spec com conflito ou status repetido: não dá para saber se está aberta; exit 2, nada muda."""
+        for label, old, new in (("conflito", "**Design:**", "<<<<<<< HEAD\n=======\n>>>>>>> outra\n**Design:**"),
+                                ("status repetido", "status: approved\n", "status: approved\nstatus: implemented\n")):
+            with self.subTest(label):
+                self.p = self.project()
+                self.started()
+                self.decide()
+                self.p.edit(FIRST, old, new)
+                self.assert_refused(self.revert("DEC-01"), files(self.p.root), msg=label)
+
     def test_a_revert_without_the_impediment_is_not_written(self):
         """SPEC-0129:UT-09 — se o impedimento não pode ser gravado, a decisão segue pendente: ela não pode seguir para o merge."""
         def without_section():
@@ -894,6 +1041,104 @@ class ReportTest(DecisionTest):
         self.assertNotIn("DEC-01", block)
         self.assertNotIn("a primeira", block)
 
+    def test_the_missing_merge_is_for_the_person_after_the_mandate(self):
+        """SPEC-0129:UT-04 — vencido ou encerrado, nem que só em outra cópia, o mandato não libera mais o merge: a tarefa é da pessoa."""
+        def ended_elsewhere():
+            self.commit()
+            other, active = self.worktree(self.p, "entrega"), self.text()
+            self.command(self.p, "stop", "--by", "ana")
+            mandate_path(self.p).write_text(active, encoding="utf-8")
+            self.assertIn("status: stopped", self.text(other), "preparo do teste")
+
+        cases = {"vencido": lambda: setattr(self, "clock", UNTIL + HOUR), "encerrado": lambda: self.command(self.p, "stop", "--by", "ana"),
+                 "encerrado em outra cópia": ended_elsewhere}
+        for label, end in cases.items():
+            with self.subTest(label):
+                self.p, self.clock = self.project(), NOW
+                self.at_gate(FIRST, "G6")
+                self.started(None, "--allow", "merge")
+                active = self.blocks(self.report())
+                self.assertRegex(active["andamento"], rf"(?i){FIRST}.*\bmerge\b", "ativo, o merge é o passo do agente")
+                self.assertNotRegex(active["precisa de você"], r"(?i)\bmerge\b")
+                end()
+                blocks = self.blocks(self.report())
+                self.assertRegex(blocks["precisa de você"], rf"(?i){FIRST}.*\bmerge\b")
+                self.assertNotRegex(blocks["precisa de você"], r"(?i)mandato libera")
+                for name in BLOCKS[1:]:
+                    for line in blocks[name].splitlines():
+                        if re.search(r"(?i)\bmerge\b", line):
+                            self.assertRegex(line, r"(?i)pessoa", "fora do bloco 1, o merge só aparece como da pessoa")
+                            self.assertNotRegex(line, r"(?i)faça o merge|mandato libera")
+                set_gate(self.p, FIRST, "G6", "2026-03-10")
+                self.assertNotRegex(self.blocks(self.report())["precisa de você"], r"(?i)\bmerge\b", "com o G6, o merge já saiu")
+
+    def test_the_h2_and_the_questions_are_for_the_person(self):
+        """SPEC-0129:UT-04 — (guarda) spec à espera do H2 ou com questão em aberto está em "Precisa de você"."""
+        self.at_gate(FIRST, "H2")
+        change(self.p, SECOND_SPEC, lambda text: re.sub(r"(?m)^(## .*Questões em Aberto)$", r"\1\n- [ ] Qual frete? (ana)", text, count=1))
+        self.started(scope=(FIRST, SECOND_SPEC))
+        block = self.blocks(self.report())["precisa de você"]
+        self.assertRegex(block, rf"{FIRST}.*\bH2\b")
+        self.assertRegex(block, rf"(?i){SECOND_SPEC}.*quest(?:ão|ões)")
+
+    def test_the_impediment_of_the_epic_is_shown(self):
+        """SPEC-0129:UT-04 — (guarda) o impedimento do épico para as filhas: aparece mesmo com só a filha no escopo."""
+        self.impede("SPEC-0004")
+        self.started(scope=("SPEC-0005",))
+        self.assertRegex(self.blocks(self.report())["precisa de você"], r"SPEC-0004.*IMP-01.*qual moeda usar")
+
+    def test_a_mandate_ended_in_another_copy_is_ended(self):
+        """SPEC-0129:UT-04 — (guarda) a cópia daqui ainda diz ativo, a outra diz encerrado: o relatório diz encerrado."""
+        self.started()
+        self.commit()
+        self.worktree(self.p, "entrega")
+        active = self.text()
+        self.command(self.p, "stop", "--by", "ana")
+        mandate_path(self.p).write_text(active, encoding="utf-8")
+        head = self.report().lower().split("precisa de você")[0]
+        self.assertIn("encerrado", head)
+        self.assertNotRegex(head, r"\bativo\b")
+
+    def test_the_local_mandate_is_unreadable_and_another_is_not(self):
+        """SPEC-0129:UT-04 — (guarda) o mandato daqui está estragado, e a cópia de outra worktree, boa: exit 1, sem relatório."""
+        self.started()
+        self.decide()
+        self.commit()
+        self.worktree(self.p, "entrega")
+        mandate_path(self.p).write_text(self.text().replace("status: active", "status: talvez"), encoding="utf-8")
+        for ids in ((), ("MAND-0001",)):
+            with self.subTest(ids=ids):
+                out = self.mandate(None, "report", *ids)
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertRegex(out.stderr, r"(?s)MAND-0001.*talvez")
+                self.assertNotRegex(out.stdout, r"(?i)precisa de você")
+
+    def test_the_pr_comes_only_from_the_deploy(self):
+        """SPEC-0129:UT-04 — o PR sai do Deploy do Relatório de Entrega; o que a evidência de um gate só cita não é o PR da spec."""
+        link = "https://github.com/acme/loja/pull/12"
+        cases = {
+            "só na evidência": ("ainda não publicado", r"PR não registrado", r"\b7\b"),
+            "PR #12": ("CI verde no PR #12 em abc1234", r"PR #12\b", r"#7\b|não registrado"),
+            "por extenso": ("entrou pelo pull request 12", r"\b12\b", r"#7\b|não registrado"),
+            "link": (f"merge de {link}, sem deploy", re.escape(link), r"#7\b|não registrado"),
+            "mais de um": ("PR #12, depois do PR #13", r"(?i)(?=.*#12\b)(?=.*#13\b)(?=.*\bcitad)", r"#7\b|não registrado"),
+        }
+        for label, (deploy, shown, hidden) in cases.items():
+            with self.subTest(label):
+                self.p = self.project()
+                self.at_gate(FIRST, "H2")
+                set_gate(self.p, FIRST, "G5", "2026-03-10", evidence="mesmo teste do PR #7")
+                change(self.p, FIRST, lambda text, deploy=deploy: re.sub(r"(?m)^### Deploy$", f"### Deploy\n{deploy}", text))
+                self.started()
+                line, = [line for line in self.blocks(self.report())["pronto"].splitlines() if FIRST in line]
+                self.assertRegex(line, shown)
+                self.assertNotRegex(line, hidden)
+
+    def test_the_title_says_the_wait_includes_the_time_before_the_mandate(self):
+        """SPEC-0129:UT-04 — o tempo parado conta a espera inteira das specs do escopo, e o título do bloco diz isso."""
+        self.started()
+        self.assertRegex(self.blocks(self.report())["tempo parado"].splitlines()[0], r"(?i)antes do mandato")
+
     def test_which_mandate(self):
         """SPEC-0129:UT-04 — sem ID, o ativo ou o mais recente, vencido ou encerrado; com ID, aquele."""
         self.assertRegex(seen(self.mandate(None, "report")), r"(?i)(?:nenhum|sem|não há) mandato")
@@ -1009,6 +1254,14 @@ class PullRequestTest(DecisionTest):
         self.started(scope=("SPEC-0004",))
         self.decide(sid="SPEC-0005", choice="a da vitrine")
         self.assert_shown(self.pr("SPEC-0004").stdout, "DEC-01", "a da vitrine")
+
+    def test_the_decision_of_the_epic_is_in_the_pr_of_the_child(self):
+        """SPEC-0129:UT-05 — (guarda) o épico não tem PR próprio: a decisão dele aparece no da filha, e não no de outra spec."""
+        self.started(scope=("SPEC-0004", FIRST))
+        self.decide(sid="SPEC-0004", choice="a do épico")
+        self.assert_shown(self.pr("SPEC-0005").stdout, "DEC-01", "a do épico")
+        self.assert_shown(self.pr("SPEC-0004").stdout, "DEC-01", "a do épico")
+        self.assertNotRegex(self.pr(FIRST).stdout, DEC_RE)
 
     def test_confirmed_decisions_leave_the_body(self):
         """SPEC-0129:UT-05 — confirmada, sai do corpo; as pendentes ficam, também com o mandato vencido ou encerrado."""
@@ -1207,6 +1460,73 @@ class MergeTest(DecisionTest):
         self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
         self.assert_merges()
 
+    def test_only_the_impediment_of_the_revert_counts(self):
+        """SPEC-0129:UT-06 — revertida em outra worktree: um impedimento já resolvido que só cita a DEC-01 não libera o merge aqui."""
+        def another_revert(undo):
+            def prepare():
+                dec = self.decide(undo=undo)
+                self.reverted(dec)
+                self.amend(FIRST, "bruno, 2026-03-10")
+                out = self.p.run("resolve", FIRST, "IMP-01", "--resolution", "Emenda v2: resolvido")
+                self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+            return prepare
+
+        def impeded(reason):
+            def prepare():
+                out = self.p.run("impede", FIRST, "--type", "decisão", "--reason", reason, "--owner", "ana")
+                self.assertEqual(out.returncode, 0, f"preparo do teste{seen(out)}")
+                self.resolve(FIRST)
+            return prepare
+
+        cases = {
+            "nenhum impedimento": lambda: None,
+            "o revert de outra decisão": another_revert("voltar junto com a DEC-01"),
+            "o revert de outra, que imita o desta": another_revert("DEC-01 revertida por bruno"),
+            "um impedimento de decisão": impeded("a DEC-01 espera a resposta da ana"),
+            "um impedimento de decisão, que imita o do revert": impeded("DEC-01 revertida por bruno: prefiro o dólar"),
+        }
+        for label, prepare in cases.items():
+            with self.subTest(label):
+                self.p = self.project()
+                self.merge_mandate()
+                self.commit()
+                other = self.worktree(self.p, "entrega")
+                self.assertEqual(self.decide(other), "DEC-01")
+                self.reverted("DEC-01", p=other)
+                prepare()
+                self.assert_waits("DEC-01", msg=label)
+
+    def test_the_merge_without_a_real_gate_is_for_the_person(self):
+        """SPEC-0129:UT-06 — G5 ou H2 em N/A: o agente não faz o merge, e o motivo diz que é da pessoa e que depois falta o G6."""
+        for gate in ("G5", "H2"):
+            with self.subTest(gate=gate):
+                self.p = self.project()
+                self.merge_mandate()
+                set_gate(self.p, FIRST, gate, "2026-03-10", "N/A")
+                why = self.why(self.assert_works_on(SECOND_SPEC), FIRST)
+                self.assertRegex(why, r"(?is)(?=.*\bmerge\b)(?=.*\bpessoa\b)(?=.*\bG6\b)")
+
+    def test_the_decision_of_the_epic_holds_the_merge_of_the_child(self):
+        """SPEC-0129:UT-06 — (guarda) decisão pendente do épico segura o merge da filha, até a pessoa confirmar."""
+        self.at_gate("SPEC-0005", "G6")
+        self.started(None, "--allow", "merge", scope=("SPEC-0004",))
+        self.assert_merges("SPEC-0005")
+        self.decide(sid="SPEC-0004")
+        self.assertIn("DEC-01", self.why(self.assert_stops("no_work"), "SPEC-0005"))
+        self.confirmed("DEC-01")
+        self.assert_merges("SPEC-0005")
+
+    def test_a_mandate_ended_in_another_copy_does_not_allow_the_merge(self):
+        """SPEC-0129:UT-06 — `--allow merge` só vale com o mandato ativo em todas as cópias."""
+        self.merge_mandate()
+        self.commit()
+        self.worktree(self.p, "entrega")
+        active = self.text()
+        self.command(self.p, "stop", "--by", "ana")
+        mandate_path(self.p).write_text(active, encoding="utf-8")
+        data = self.next()
+        self.assertNotRegex(data.get("step", ""), self.MERGE, data)
+
     def test_a_decision_of_a_previous_mandate_holds_the_merge(self):
         """SPEC-0129:UT-06 — a decisão pendente ficou num mandato encerrado: o novo também não manda fazer o merge."""
         self.at_gate(FIRST, "G6")
@@ -1347,6 +1667,70 @@ class WorktreesTest(DecisionTest):
                             self.assert_shown(out.stderr, "DEC-01", *(str(q.root) for q in projects), msg="a recusa diz onde estão")
                     self.assertEqual([files(p.root) for p in projects], before)
 
+    def test_confirmed_in_one_copy_and_reverted_in_another(self):
+        """SPEC-0129:UT-10 — (guarda) duas respostas para a mesma decisão: ela aparece, segura o merge, e nada a fecha até acertar."""
+        self.at_gate(FIRST, "G6")
+        other = self.shared()
+        before = {path: path.read_bytes() for path in (mandate_path(self.p), self.p.path(FIRST))}
+        self.reverted("DEC-01")
+        mandate_path(other).write_bytes(mandate_path(self.p).read_bytes())
+        for path, content in before.items():
+            path.write_bytes(content)
+        mandate_path(other).rename(self.tmp / "revertida.md")
+        self.confirmed("DEC-01")
+        (self.tmp / "revertida.md").rename(mandate_path(other))
+        for p in (self.p, other):
+            with self.subTest(onde=p.root.name):
+                self.assertIn("DEC-01", self.why(self.assert_works_on(SECOND_SPEC, p), FIRST))
+                self.assert_shown(self.blocks(self.report(p=p))["precisa de você"], "DEC-01", str(self.p.root), str(other.root))
+                self.assertIn("DEC-01", self.pr(FIRST, p=p).stdout)
+                for out in (self.confirm("DEC-01", p=p), self.revert("DEC-01", p=p)):
+                    self.assert_refused(out, files(p.root), p)
+                    self.assert_shown(out.stderr, str(self.p.root), str(other.root))
+
+    def test_no_decision_after_the_end_in_another_copy(self):
+        """SPEC-0129:UT-10 — (guarda) a pessoa encerrou o mandato em outra cópia, e a daqui ainda diz ativo: `decide` recusa."""
+        self.started()
+        self.commit()
+        self.worktree(self.p, "entrega")
+        active = self.text()
+        self.command(self.p, "stop", "--by", "ana")
+        mandate_path(self.p).write_text(active, encoding="utf-8")
+        out = self.try_decide()
+        self.assert_refused(out, files(self.p.root))
+        self.assertIn("encerrado", out.stderr)
+
+    def test_a_real_merge_of_two_copies(self):
+        """SPEC-0129:UT-10 — (guarda) cada branch gravou uma decisão: com o conflito do git, tudo para; com as linhas dos dois lados
+        e sem os marcadores, as duas estão no relatório."""
+        for label, shared_table in (("a tabela já existia", True), ("cada lado criou a tabela", False)):
+            with self.subTest(label):
+                self.p = self.project()
+                self.started(None, "--allow", "merge", scope=(FIRST, SECOND_SPEC))
+                if shared_table:
+                    self.decide(choice="a escolha comum")
+                self.commit()
+                other = self.worktree(self.p, "entrega")
+                self.decide(choice="a daqui")
+                self.decide(other, choice="a de lá")
+                self.commit()
+                self.commit(other)
+                merge = subprocess.run(["git", "-c", "merge.conflictStyle=merge", "merge", "-q", "--no-edit", "entrega"], check=False,
+                                       cwd=self.p.root, capture_output=True, encoding="utf-8")
+                self.assertNotEqual(merge.returncode, 0, "preparo do teste: os dois lados escreveram no mesmo lugar")
+                text = self.text()
+                self.assertRegex(text, r"(?m)^<{7} ")
+                self.assertIn("MAND-0001", self.assert_stops("none")["detail"])
+                self.assert_refused(self.try_decide(), files(self.p.root))
+                self.assertEqual(self.mandate(None, "report").returncode, 1)
+                kept = [line for line in text.splitlines(keepends=True) if not re.match(r"<{7}|={7}|>{7}", line)]
+                mandate_path(self.p).write_text("".join(kept), encoding="utf-8")
+                self.commit(message="chore: merge")
+                self.assert_works_on(FIRST)
+                self.assert_shown(self.blocks(self.report())["precisa de você"], "a daqui", "a de lá", *["a escolha comum"] * shared_table)
+                self.assertEqual(len(table(self.text())), 2 + shared_table)
+                self.confirmed(*table(self.text()))
+
     def test_a_worktree_that_cannot_be_read_is_told(self):
         """SPEC-0129:UT-10 — mandato ilegível em outra worktree: `pr` e `report` mostram o resto e avisam no stderr; `decide`
         não repete número calado."""
@@ -1386,7 +1770,9 @@ class WholeCycleTest(DecisionTest):
         self.confirmed(dec, via=LINK)
         self.resolve(SECOND_SPEC)
         self.assertNotRegex(self.pr(FIRST).stdout, DEC_RE)
-        self.assertRegex(self.blocks(self.report())["precisa de você"], r"(?i)\bnada\b")
+        block = self.blocks(self.report())["precisa de você"]
+        self.assertNotRegex(block, r"DEC-|IMP-")
+        self.assertRegex(block, rf"(?i){FIRST}.*\bmerge\b", "o mandato venceu: o merge que falta é da pessoa")
         self.started(None, "--allow", "merge", scope=(FIRST, SECOND_SPEC), until=self.clock + HOUR)
         self.assertRegex(self.assert_works_on(FIRST)["step"], r"(?i)\bmerge\b")
 
@@ -1414,6 +1800,33 @@ class WholeCycleTest(DecisionTest):
         self.assertEqual(git(p.e.spec_root, "status", "--porcelain"), "", "o `revert` termina com um commit no spec_root")
         self.assertIn("IMP-01", p.path(sid).read_text(encoding="utf-8"))
         self.assertEqual((p.e.repo_status(), sorted(files(p.e.repo))), ("", ["README.md"]), "nada no repositório do time")
+
+
+# ---------------------------------------------------------------- SKILL.md
+
+class SkillTest(DecisionTest):
+    def assert_skill_says(self, what: str, *words):
+        """Todas as palavras num mesmo trecho do "Modo autônomo": um parágrafo e o seguinte."""
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        section = next((text for title, text in sg.parse_sections(skill) if title == "Modo autônomo"), "")
+        blocks = re.split(r"\n\s*\n", section)
+        self.assertTrue(any(all(re.search(word, "\n\n".join(pair), re.IGNORECASE) for word in words)
+                            for pair in zip(blocks, [*blocks[1:], ""])), f"falta, num mesmo trecho: {what}")
+
+    def test_how_to_solve_the_conflict_of_the_mandate(self):
+        """SPEC-0129:UT-10 — conflito de merge no mandato: manter as linhas dos dois lados e tirar só os marcadores."""
+        self.assert_skill_says("conflito no mandato, linhas dos dois lados, só os marcadores", r"\bconflict", r"\bmandate",
+                               r"\bboth (?:sides|copies|branches)\b|\beach side\b", r"\bmarkers?\b")
+
+    def test_where_to_run_decide(self):
+        """SPEC-0129:UT-10 — `decide` roda no mesmo lugar do `next`."""
+        self.assert_skill_says("`decide` onde roda o `next`",
+                               r"\brun\b[^.:]*\bnext\b[^.:]*\bdecide\b|\brun\b[^.:]*\bdecide\b[^.:]*\bnext\b"
+                               r"|\bdecide\b[^.:]*\bsame (?:worktree|place|folder|checkout)\b")
+
+    def test_approvers_are_recommended(self):
+        """SPEC-0129:UT-03 — o modo autônomo recomenda declarar `approvers`: sem a chave, qualquer nome fecha uma decisão."""
+        self.assert_skill_says("`approvers` recomendado", r"\bapprovers\b", r"\b(?:recommend|declare|set|fill)")
 
 
 if __name__ == "__main__":
