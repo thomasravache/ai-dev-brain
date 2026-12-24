@@ -4,8 +4,8 @@
 
 ## Saúde
 
-- Validação (G0): **6 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 5, approved 4, implemented 99
+- Validação (G0): **12 erro(s), 28 aviso(s)** — rode `spec_graph.py validate`
+- Specs: proposed 10, approved 4, implemented 100
 - Impedimentos: **2 aberto(s)**, 32 resolvido(s)
 
 ## Impedimentos Abertos
@@ -45,6 +45,11 @@ Perfil: **minimo**
 | 6 | SPEC-0083 | boson-atlas: coletor de infraestrutura como código (stacks, providers e recursos) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo |
 | 7 | SPEC-0085 | boson-atlas: guardar o que o agente descobre (notas propostas e confirmadas) e cobertura do atlas | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: touches vazio, não roda em paralelo; saiu da onda 2: touches vazio, não roda em paralelo; saiu da onda 3: touches vazio, não roda em paralelo; saiu da onda 4: touches vazio, não roda em paralelo; saiu da onda 5: touches vazio, não roda em paralelo; saiu da onda 6: touches vazio, não roda em paralelo |
 | 8 | SPEC-0120 | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118; saiu da onda 5: arquivos em comum com SPEC-0028, SPEC-0119; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085 |
+| 9 | SPEC-0125 | gluon-spec: PRs sem conflito de índice e versão | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118; saiu da onda 5: arquivos em comum com SPEC-0119; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0120 |
+| 10 | SPEC-0127 | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113; saiu da onda 4: arquivos em comum com SPEC-0118; saiu da onda 5: arquivos em comum com SPEC-0119; saiu da onda 6: arquivos em comum com SPEC-0083; saiu da onda 7: arquivos em comum com SPEC-0085; saiu da onda 8: arquivos em comum com SPEC-0120; saiu da onda 9: arquivos em comum com SPEC-0125 |
+| 11 | SPEC-0128 | gluon-spec: fila de specs, aprovação em lote e pelo celular | full/M | proposed | ⏳ aguardando aprovação (H1) |  |
+| 12 | SPEC-0129 | gluon-spec: relatório de volta e decisões a confirmar | full/S | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 11: arquivos em comum com SPEC-0128 |
+| 13 | SPEC-0130 | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full/M | proposed | ⏳ aguardando aprovação (H1) | saiu da onda 11: arquivos em comum com SPEC-0128; saiu da onda 12: arquivos em comum com SPEC-0129 |
 
 ## Épicos
 
@@ -64,6 +69,7 @@ Perfil: **minimo**
 | SPEC-0093 | photon-brain: uso pelo conector e em sessão na nuvem (listas, achar o vault, fuso e sessão sem a pasta) | in-progress | 5/7 implementadas |
 | SPEC-0095 | boson-atlas: verificação completa depois do deploy — dependências, sinais e funcional | implemented | 11/11 implementadas |
 | SPEC-0114 | neutrino-vault: cofre de credenciais pelo agente, agnóstico de gerenciador | approved | 3/5 implementadas |
+| SPEC-0124 | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | proposed | 1/6 implementadas |
 
 ## Grafo de Dependências
 
@@ -96,6 +102,13 @@ flowchart LR
     S0118["SPEC-0118<br/>neutrino-vault: fluxo do agente e refer…"]:::approved
     S0119["SPEC-0119<br/>neutrino-vault: store, copy e find recu…"]:::proposed
   end
+  subgraph E0124["SPEC-0124 · gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora"]
+    S0125["SPEC-0125<br/>gluon-spec: PRs sem conflito de índice …"]:::proposed
+    S0127["SPEC-0127<br/>gluon-spec: mandato e laço, o que fazer…"]:::proposed
+    S0128["SPEC-0128<br/>gluon-spec: fila de specs, aprovação em…"]:::proposed
+    S0129["SPEC-0129<br/>gluon-spec: relatório de volta e decisõ…"]:::proposed
+    S0130["SPEC-0130<br/>fermion: adaptadores do modo autônomo (…"]:::proposed
+  end
   S0023 --> S0028
   S0070 --> S0071
   S0069 --> S0072
@@ -111,6 +124,10 @@ flowchart LR
   S0117 --> S0118
   S0116 --> S0119
   S0117 --> S0119
+  S0127 --> S0128
+  S0127 --> S0129
+  S0127 --> S0130
+  S0127 -. contrato v1 .-> S0130
   classDef proposed fill:#fef3c7,stroke:#d97706,color:#111
   classDef approved fill:#dbeafe,stroke:#2563eb,color:#111
   classDef inprogress fill:#ede9fe,stroke:#7c3aed,color:#111
@@ -244,6 +261,13 @@ flowchart LR
 | [SPEC-0121](SPEC-0121-photon-brain-guia-cursos-de-plataformas-de-membros.md) | photon-brain: guia para guardar cursos de plataformas de membros | lite | feature | implemented | 2026-12-17 | — | — | — |
 | [SPEC-0122](SPEC-0122-photon-brain-guia-de-cursos-com-api-da-plataforma-mediastrea.md) | photon-brain: guia de cursos com API da plataforma, Mediastream, curso grande e liberação aos poucos | lite | feature | implemented | 2026-12-18 | — | — | — |
 | [SPEC-0123](SPEC-0123-fermion-o-que-e-o-conjunto-e-seus-principios-com-agnostico-e.md) | Fermion: o que é o conjunto e seus princípios, com agnóstico em primeiro | lite | feature | implemented | 2026-12-23 | — | — | — |
+| [SPEC-0124](SPEC-0124-gluon-spec-modo-autonomo-o-trabalho-segue-dentro-de-um-manda.md) | gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora | epic | feature | proposed | 2026-12-23 | — | — | — |
+| [SPEC-0125](SPEC-0125-gluon-spec-prs-sem-conflito-de-indice-e-versao.md) | gluon-spec: PRs sem conflito de índice e versão | full | feature | proposed | 2026-12-23 | SPEC-0124 | — | — |
+| [SPEC-0126](SPEC-0126-gluon-spec-so-os-testes-afetados-ate-o-g5.md) | gluon-spec: só os testes afetados até o G5 | full | feature | implemented | 2026-12-23 | SPEC-0124 | — | — |
+| [SPEC-0127](SPEC-0127-gluon-spec-mandato-e-laco-o-que-fazer-agora-ou-por-que-parar.md) | gluon-spec: mandato e laço, o que fazer agora ou por que parar | full | feature | proposed | 2026-12-23 | SPEC-0124 | — | — |
+| [SPEC-0128](SPEC-0128-gluon-spec-fila-de-specs-aprovacao-em-lote-e-pelo-celular.md) | gluon-spec: fila de specs, aprovação em lote e pelo celular | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
+| [SPEC-0129](SPEC-0129-gluon-spec-relatorio-de-volta-e-decisoes-a-confirmar.md) | gluon-spec: relatório de volta e decisões a confirmar | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | — |
+| [SPEC-0130](SPEC-0130-fermion-adaptadores-do-modo-autonomo-maquina-ligada-memoria.md) | fermion: adaptadores do modo autônomo (máquina ligada, memória e Claude Code) | full | feature | proposed | 2026-12-23 | SPEC-0124 | SPEC-0127 | SPEC-0127@1 |
 
 ## ADRs
 
@@ -276,3 +300,4 @@ flowchart LR
 | [ADR-0026](../adr/ADR-0026-verify-2-dependencias-sinais-e-validacao-funcional-so-em-tes.md) | verify@2: dependências, sinais e validação funcional só em teste | accepted | testes da SPEC-0102 (verify@2 sem escrita no atlas, verify@1 aceito, não verificado com motivo) e da SPEC-0103 (funcional só em tier test) |
 | [ADR-0027](../adr/ADR-0027-integracoes-do-agente-no-photon-brain-por-orientacao-e-confi.md) | Integrações do agente no photon-brain por orientação e configuração, nunca pelo brain.py | accepted | skills/photon-brain/tests/test_architecture.py (sem módulo de rede no brain.py, ADR-0007) |
 | [ADR-0028](../adr/ADR-0028-segredos-numa-skill-propria-pelo-prompt-do-gerenciador-e-so.md) | Segredos numa skill própria, pelo prompt do gerenciador e só por cópia | accepted | skills/neutrino-vault/tests/test_architecture.py (regras em skills/neutrino-vault/tests/vault_architecture_rules.py) |
+| [ADR-0029](../adr/ADR-0029-autonomia-por-mandato-em-arquivo-com-nucleo-agnostico-e-adap.md) | Autonomia por mandato em arquivo, com núcleo agnóstico e adaptadores opcionais | proposed | skills/gluon-spec/tests/test_architecture.py (SPEC-0130:UT-06) |

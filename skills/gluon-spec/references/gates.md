@@ -4,7 +4,7 @@ A gate is a checkpoint with objective pass criteria. Every executable spec (`lit
 
 Gate commands come from `docs/specs/sdd-config.yml`. Every agent runs the same commands — never improvise a different command per agent.
 
-**Recording:** `spec_graph.py gate SPEC-X <G> --run [--cwd <worktree>]` runs the gate's check and writes the row itself (command, exit code, last output line, commit; refuses a dirty tree). G0 = `validate`; G1 = `verify` (G1 lines) + test command expected **red** (`--expect-green` when every new test is a guard/characterization); G2 = build, test, lint, coverage; G3 = arch_test; G4 = `verify` + `--by "<reviewer>: APPROVED …"`; G5 = build, test, integration, E2E, arch, security; G6 = smoke_test; G7 = delivery report + Definition of Done. Human gates use `--by`. `--manual --evidence` exists for when a command truly can't run and is flagged by `validate`; identical G2 evidence across specs is flagged too. A gate can only pass after all earlier gates are PASS or N/A.
+**Recording:** `spec_graph.py gate SPEC-X <G> --run [--cwd <worktree>]` runs the gate's check and writes the row itself (command, exit code, last output line, commit; refuses a dirty tree). G0 = `validate`; G1 = `verify` (G1 lines) + test command expected **red** (`--expect-green` when every new test is a guard/characterization); G2 = build, test, lint, coverage (in G1 and G2, `test` can be only the affected suites: see "Affected suites"); G3 = arch_test; G4 = `verify` + `--by "<reviewer>: APPROVED …"`; G5 = build, test, integration, E2E, arch, security; G6 = smoke_test; G7 = delivery report + Definition of Done. Human gates use `--by`. `--manual --evidence` exists for when a command truly can't run and is flagged by `validate`; identical G2 evidence across specs is flagged too. A gate can only pass after all earlier gates are PASS or N/A.
 
 | Gate | Owner | When | Deterministic part |
 |---|---|---|---|
@@ -86,10 +86,33 @@ Test levels, mandatory coverage and tag conventions: `references/testing.md`.
 
 ## G2 — Green
 
-- Build OK; the **full** test suite green (not only the new tests); lint clean when configured.
+- Build OK; the **full** test suite green (not only the new tests) — or every affected suite, when the project declares `test_suites` (see "Affected suites"); lint clean when configured.
 - Coverage of changed lines ≥ `coverage_min_changed_lines` when `coverage` is configured.
 - The Implementer doesn't change red tests. If a test is genuinely wrong, it stops and reports `TEST_DEFECT` (the Test-writer fixes it in a new `test(...)` commit); `verify` flags any test changed outside red commits for the Reviewer.
 - Evidence: commands + counts, e.g. `dotnet test: 412 passed, 0 failed — def5678`.
+
+### Affected suites (G1 and G2)
+
+Optional. When a full run is slow, the project declares its suites in `sdd-config.yml`, and the intermediate gates run only the ones the change touches. Without `test_suites`, every gate runs `test`, as always. **G5 and CI always run everything.**
+
+```yaml
+test_suites:
+  api:
+    paths: ["src/api/**", "tests/api/**", "src/shared/**"]
+    run: "<command that tests only api>"
+  docs:
+    paths: ["docs/**"]
+    run: ""                      # nothing to run
+affected_gates: [G1, G2]         # default; [] turns the selection off; only G1 and G2 are accepted
+```
+
+- The changed files are the diff from the merge-base with `base_branch` to the evaluated commit (a moved file counts at both paths; uncommitted changes don't count). A file may match several suites: each matching suite runs once, in the declared order. Only `test` is replaced; `build`, `lint` and `coverage` run as usual.
+- **When in doubt, everything runs:** a changed file without a suite, only suites with an empty `run`, no merge-base or an invalid configuration → the complete `test`. `gate SPEC-X G1|G2 --run --full` forces it.
+- One failing suite doesn't stop the others: the evidence names each one. In G1, one red suite is enough for red.
+- **`paths` lists everything the suite's tests depend on,** not only its own folder: shared code, fixtures, files the tests read. The tool doesn't infer dependencies. A missing path hides a failure until G5; an extra one only costs time.
+- **`sdd-config.yml` is a file like any other:** if it falls in a suite with an empty `run` (e.g. `docs/**`), changing it triggers no suite. List it in the suite that tests the configuration, if there is one.
+- `validate` reports an ERROR for a suite without `paths` or without the `run` key, another gate in `affected_gates`, or `test_suites` without `test`. It also rejects, with the line, anything in the block the tool can't read whole: a suite name outside letters, digits, `_` and `-`, a repeated name, a `[...]` list split across lines (use one `- item` per line), or a comma inside a path (`{a,b}` isn't supported: one item per path).
+- Evidence: `suítes afetadas 1/4: api exit 0 (OK)` (suites run / suites with a command) or `suíte completa (scripts/x.sh sem suíte): test exit 0 (OK)`.
 
 ## G3 — Architecture
 

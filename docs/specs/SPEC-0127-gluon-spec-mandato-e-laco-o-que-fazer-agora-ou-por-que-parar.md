@@ -1,0 +1,208 @@
+---
+id: SPEC-0127
+title: "gluon-spec: mandato e laço, o que fazer agora ou por que parar"
+tier: full
+type: feature
+user_facing: false
+status: proposed
+created: 2026-12-23
+parent: SPEC-0124
+depends_on: []
+consumes_contract: []
+contract_version: 1
+# breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
+touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, .claude-plugin/plugin.json]
+adrs: [ADR-0029]
+external: []
+size: M
+approved_by:
+approved_at:
+---
+
+# SPEC-0127 — gluon-spec: mandato e laço, o que fazer agora ou por que parar
+
+<!-- type: feature | fix | refactor | migration | foundation. user_facing: true quando a mudança altera uma jornada do usuário (UI ou API pública) — exige teste E2E. Substitua todos os marcadores com chaves duplas: o G0 (`spec_graph.py validate`) reprova a spec enquanto restar algum. As seções de Checklist em diante são preenchidas depois da aprovação, sem marcadores. -->
+
+## 1. Visão Geral
+A pessoa dá um **mandato** (objetivo, prazo, escopo e limites) e o agente pergunta ao script, a cada passo, o que fazer. O script responde "continue com X" ou "pare, porque Y".
+
+## 2. Motivação & Escopo
+**Motivação:** hoje a autorização para trabalhar sozinho é um texto na conversa: some quando o contexto é compactado, não tem prazo nem limite e só vale na sessão em que foi escrita.
+
+**Objetivos (dentro do escopo):**
+- Arquivo de mandato versionado, criado por `mandate start` com as palavras da pessoa.
+- `mandate next`: próximo passo calculado dos arquivos, pulando spec com impedimento aberto ou 3 falhas seguidas no mesmo gate.
+- `mandate status` e `mandate stop`; o `status` geral mostra o mandato ativo.
+- Seção "Modo autônomo" no `SKILL.md`, com o que o mandato nunca libera.
+
+**Não-objetivos (fora do escopo):**
+- Aprovar spec: o mandato só trabalha com H1 já dado (o resto é da SPEC-0128).
+- Contornar permissões do agente ou da plataforma.
+- Dividir um mandato entre várias sessões ao mesmo tempo.
+- Limitar tokens ou dinheiro: o script não consegue medir isso em qualquer agente.
+
+## 3. Dependências
+- **Implementações necessárias:** N/A
+- **Contratos consumidos:** N/A
+- **Pré-requisitos externos:** N/A
+
+## 4. Decisão Arquitetural
+**Contexto:** `status` e `next` já dizem a fase e o próximo lote só pelos arquivos; o `gate` já conta 3 falhas seguidas.
+
+**Decisão:** comando `mandate` no `spec_graph.py`, sobre as funções de `status` e `next`; estado em `docs/mandates/` (no modo privado, dentro do `spec_root`).
+
+**Justificativa:** mantém "o estado fica nos arquivos" e "script no que é determinístico", e funciona em qualquer agente com shell.
+
+**Desvio do padrão existente:** Nenhum
+
+**Alternativas descartadas:** guardar o mandato na memória do agente (presa a uma ferramenta); H1 provisório (o agente faria horas de trabalho sobre um contrato que pode ser rejeitado).
+
+**ADRs:** ADR-0001 (só biblioteca padrão, arquivo único), ADR-0005 (fluxo de mudança) e ADR-0029.
+
+## 5. Requisitos Não-Funcionais
+- **Desempenho e escala:** `mandate next` responde em até 2 s neste repositório.
+- **Segurança:** lista fixa do que nunca é liberado: produção, gastos, apagar dados, credenciais. Merge só com `--allow merge` e com H1, G5 e CI verdes. Não há comando para ampliar ou renovar.
+- **Privacidade e dados pessoais:** N/A — nenhum dado pessoal além do nome de quem aprova, que a spec já registra.
+- **Disponibilidade e resiliência:** mandato vencido ou ilegível responde "pare"; nunca "continue" na dúvida.
+- **Acessibilidade (UI):** N/A — sem interface gráfica.
+- **Custo:** N/A — só biblioteca padrão e ferramentas já usadas.
+
+## 6. Artefato A — Contrato
+**Interface:** `spec_graph.py mandate start | next | status | stop`
+
+```text
+mandate start --by <nome> --until <ISO 8601 com fuso> --objective "<palavras da pessoa>"
+              --scope SPEC-X [SPEC-Y ...] [--rule "<regra para dúvidas>"] [--allow merge]
+  grava docs/mandates/MAND-NNNN.md (id, granted_by, granted_at, until, scope, rule, allow, status)
+  exit 2: sem --by, prazo passado ou acima de 24 h, spec inexistente, outro mandato ativo
+mandate next [--json]
+  {"action": "continue", "mandate": "MAND-0001", "spec": "SPEC-0126", "step": "<próximo passo do status>"}   exit 0
+  {"action": "stop", "reason": "expired | no_work | stopped | none", "detail": "..."}                          exit 3
+  "skipped": [{"spec": "SPEC-0125", "why": "IMP-01 aberto"}]   nas duas respostas
+mandate status    mandato ativo, tempo restante, limites
+mandate stop --by <nome>    encerra e grava o horário
+Escopo com um épico inclui as filhas.
+```
+
+**Design:** N/A — sem interface
+
+**Arquivos/módulos afetados:** ver `touches` no frontmatter.
+
+### 6.1 Mapa de Comportamentos
+| Cenário | Condição / Entrada | Resultado esperado | Testes |
+|---|---|---|---|
+| Criar | dados válidos | arquivo gravado com o texto literal | UT-01, IT-01 |
+| Criar inválido | sem `--by`, prazo ruim, escopo inexistente ou outro ativo | exit 2, nada gravado | UT-02 |
+| Continuar | spec aprovada no escopo | `continue` com a spec e o passo | UT-03, IT-01, CT-01 |
+| Pular | impedimento aberto ou 3 falhas | vai para outra e lista em `skipped` | UT-04, IT-01 |
+| Fora do escopo | spec aprovada que não está no mandato | nunca é devolvida | UT-05 |
+| Parar | vencido, encerrado, ilegível ou sem trabalho | `stop` com o motivo, exit 3 | UT-06, IT-01 |
+| Lembrar | mandato ativo | `status` mostra mandato e prazo | UT-07 |
+
+## 7. Artefato B — Plano de Testes (TDD)
+
+### 7.1 Testes de Caracterização
+- N/A — a suíte atual da área já fixa o comportamento e continua verde.
+
+### 7.2 Testes Unitários
+- **UT-01** — Dados válidos gravam o arquivo com o objetivo palavra por palavra.
+- **UT-02** — Cada entrada inválida sai com 2 e não grava nada.
+- **UT-03** — Dada uma spec aprovada no escopo, quando `next` roda, então devolve a spec e o mesmo passo do `status`.
+- **UT-04** — Dada uma spec com impedimento ou 3 falhas, quando `next` roda, então devolve outra e explica a pulada.
+- **UT-05** — Dada uma spec fora do escopo, quando não há outro trabalho, então responde `no_work`.
+- **UT-06** — Dado mandato vencido, encerrado ou com arquivo ilegível, quando `next` roda, então responde `stop`.
+- **UT-07** — Dado um mandato ativo, quando `status` roda, então mostra o prazo; vencido, mostra que venceu.
+
+### 7.3 Testes de Integração
+- **IT-01** — Ciclo completo num repositório temporário: `start`, `next`, impedimento numa spec, `next` devolve outra, prazo vence, `next` para.
+
+### 7.4 Testes de Contrato
+- **CT-01** — A saída de `mandate next --json` tem as chaves e os códigos de saída do contrato (`action`, `mandate`, `spec`, `step`, `reason`, `skipped`; exits 0 e 3), que a SPEC-0130 consome.
+
+### 7.5 Testes E2E
+- N/A — nenhuma jornada em `critical_journeys`; o fluxo é coberto pelos testes de integração.
+
+### 7.6 Outros
+- N/A
+
+**Dublês e dados de teste:** repositório git temporário por teste, com relógio injetado onde há prazo.
+
+**Ambiente de execução:** local e CI (Python 3.9 e a estável mais recente).
+
+## 8. Plano de Rollout
+- **Estratégia:** direto, pelo plugin; o comportamento novo só vale quando a chave ou o mandato existe.
+- **Dados/schema:** N/A — só arquivos Markdown e YAML novos ou chaves opcionais.
+- **Compatibilidade:** comando novo; sem mandato, `status` e `next` não mudam.
+- **Observabilidade:** o arquivo do mandato e o `skipped` de cada resposta.
+- **Rollback:** reverter o merge; as chaves e os arquivos novos são ignorados pela versão anterior.
+- **Etapas de migração/coexistência:** N/A
+
+## 9. Questões em Aberto
+- [ ] Prazo máximo de 24 h por mandato? Recomendado: sim; para viagem longa, um novo mandato por dia pelo celular (thomas)
+- [ ] O mandato fica versionado no repositório, visível para o time? Recomendado: sim, porque é a prova da autorização; no modo privado fica no `spec_root` (thomas)
+
+## 10. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado". O arquiteto nunca aprova a própria spec.
+
+## 11. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. Cada fase começa pelos testes. -->
+
+## 12. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PENDING | | |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 13. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 14. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
+
+### O que foi entregue
+<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+
+### Como foi feito
+<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+
+### Prova de Correção
+<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Todos os testes do plano passando e listados na Verificação
+- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [ ] Documentação raiz e CHANGELOG atualizados (G7)
+- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [ ] Pendências registradas como novas specs (ou nenhuma)
+
+### Deploy
+<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+
+### Pendências
+<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+
+## 15. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0127`. -->
+| Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|

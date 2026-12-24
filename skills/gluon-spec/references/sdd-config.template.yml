@@ -14,6 +14,18 @@ sdd_version: ""
 build: ""
 # Suíte completa. Exemplos: "dotnet test" | "npm test" | "pytest" | "go test ./..."
 test: ""
+# Opcional: suítes por parte do projeto; o G1 e o G2 rodam só as ligadas aos arquivos alterados. {} = sempre a suíte completa.
+# Em paths entra tudo de que os testes da suíte dependem, um item por caminho (sem {a,b}); arquivo sem suíte roda a suíte completa (references/gates.md).
+# test_suites:
+#   api:
+#     paths: ["src/api/**", "tests/api/**", "src/shared/**"]
+#     run: "comando que testa só a api"
+#   docs:
+#     paths: ["docs/**"]
+#     run: ""
+test_suites: {}
+# Gates com essa seleção (só G1 e G2). [] desliga. O G5 e o CI rodam sempre a suíte completa.
+affected_gates: [G1, G2]
 test_integration: ""
 # E2E da jornada do usuário. Exemplos: "npx playwright test" | "npx cypress run" | "maestro test flows/"
 test_e2e: ""
