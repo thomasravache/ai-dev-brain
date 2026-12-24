@@ -98,28 +98,43 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
 
 ### O que foi entregue
+A CI roda as suítes em três grupos ao mesmo tempo, em vez de uma depois da outra. Nenhum teste saiu, e as duas versões do Python continuam.
+
+- **`suites`:** `boson-atlas`, `gluon-spec` e as demais, cada grupo no Python 3.9 e no 3.15.
+- **`lint`:** o lint e a regra da versão do plugin, uma vez só.
+- **`ci`:** o resultado único do PR. Roda sempre e só passa se todos os outros passarem; cancelado ou pulado reprova.
+
+Os checks `ci (3.9)` e `ci (3.15)` deixam de existir e viram `ci`.
+
+Na primeira execução, o PR inteiro levou cerca de 12 min (o grupo mais lento, `boson-atlas` no 3.15, levou 11 min 44 s). Antes, o job passava dos 25 min do limite.
 
 ### Como foi feito
+- **Três grupos, e não dois,** porque a gluon-spec passou de 4,5 para 10 a 13 min na CI (esclarecimento (a), decidido pelo Architect no modo autônomo, para o thomas conferir).
+- **Revisão independente:** aprovada em 4a148ae, com 2 achados minor, e de novo em f8b589a. A guarda deixava passar 8 de 21 quebras propositais do `ci.yml`; f8b589a acrescenta essas regras. O outro é a troca de nome dos checks; a `main` não exige nenhum check hoje.
 
 ### Prova de Correção
-<!-- type fix: teste de regressão falhou antes (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 8ad50f6 (G1); green em 4a148ae (G2).
 
 ### Verificação
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dado o `ci.yml`, quando a guarda o lê, então cada suíte de `test_suites` roda em exatamente um grupo, nas duas versões do Python | PASS | `tests/plugin/test_ci_suites.py`; G2 PASS em 97dc59a; G5 PASS em 0c7c246; G4 `verify` |
+| UT-02 | Dado o `ci.yml`, quando a guarda o lê, então o job final depende de todos os grupos e reprova se algum falhar, for cancelado ou pulado | PASS | `tests/plugin/test_ci_suites.py`; G2 PASS em 97dc59a; G5 PASS em 0c7c246; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Teste de regressão falhou antes e passa depois da correção
+- [x] Teste de regressão falhou antes e passa depois da correção
 - [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão existente mantido
-- [ ] Disponível no ambiente-alvo via pipeline (G6)
-- [ ] Documentação/CHANGELOG atualizados quando aplicável (G7)
-- [ ] Outras ocorrências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão existente mantido
+- [x] Disponível no ambiente-alvo via pipeline (G6)
+- [x] Documentação/CHANGELOG atualizados quando aplicável (G7)
+- [x] Outras ocorrências registradas como novas specs (ou nenhuma)
 
 ### Deploy
+Sem deploy: a CI nova vale a partir do próprio PR. G5 PASS em 0c7c246.
 
 ### Pendências
+- A `main` não tem proteção: um `ci` vermelho não impede o merge sozinho. Fica como decisão do thomas.
 
 ## 11. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
