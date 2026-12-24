@@ -62,8 +62,8 @@ Nenhuma
 Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado".
 
 ## 7. Checklist de Implementação
-- [ ] Red: UT-01 e UT-02, com a tag `SPEC-0143:<ID>`, falhando pelo motivo certo
-- [ ] Green: `ci.yml` com os grupos em paralelo e o job final `ci`
+- [x] Red: UT-01 e UT-02, com a tag `SPEC-0143:<ID>`, falhando pelo motivo certo
+- [x] Green: `ci.yml` com os grupos em paralelo e o job final `ci`
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
 - [ ] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
@@ -74,7 +74,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — 237921b | 2026-12-23 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; suítes afetadas 1/6: plugin exit 1 (red: FAILED (failures=2)) — 8ad50f6 | 2026-12-24 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
