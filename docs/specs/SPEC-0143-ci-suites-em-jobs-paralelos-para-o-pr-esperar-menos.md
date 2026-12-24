@@ -5,7 +5,7 @@ tier: lite
 type: feature
 user_facing: false
 security: none
-status: proposed
+status: approved
 created: 2026-12-23
 parent:
 depends_on: [SPEC-0125]
@@ -14,8 +14,10 @@ touches: [.github/workflows/ci.yml, tests/plugin/**]
 adrs: []
 external: []
 size: S
-approved_by:
-approved_at:
+approved_by: thomas
+approved_at: 2026-12-24
+approved_via: chat
+approved_contract: sha256:8f7f4772b7b2528c87140e157c1d1b0d43267b74ef5eba2971a7be38fdc52a55;emendas=0
 ---
 
 # SPEC-0143 — CI: suítes em jobs paralelos, para o PR esperar menos
