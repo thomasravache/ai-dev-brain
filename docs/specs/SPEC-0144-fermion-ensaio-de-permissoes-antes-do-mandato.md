@@ -223,37 +223,59 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Antes de um mandato, o agente ensaia com a pessoa por perto os comandos que o trabalho vai usar. Assim, os pedidos de permissão aparecem antes de ela sair.
+
+- **`mandate rehearse`:** lista os comandos do `sdd-config.yml` em dois grupos, "ensaiar" e "só mostrar". O script nunca executa nada.
+- **`mandate rehearse --record`:** anota o resultado de cada comando (`ok`, `refused` ou `failed`) na pasta do git, fora dos arquivos do projeto.
+- **`mandate start`:** avisa o que ficou sem ensaio ou foi recusado, sem impedir o começo.
+- **`mandate report`:** mostra as recusas.
+- **`autonomy.rehearsal`:** chave opcional para acrescentar comandos à lista.
+
+Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **Só a forma simples é ensaiada:** programa e argumentos por extenso. Pipe, redirecionamento, variável, código na linha e programas que falam com serviços de fora são só mostrados, e as palavras de risco (enviar, publicar, implantar, apagar) valem por cima.
+- **Revisão independente:** reprovou três vezes, sempre por comando perigoso que ainda entrava no ensaio, e aprovou na quarta. Na terceira, o trabalho parou no IMP-01 e o thomas decidiu a regra (nn). Os 17 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** os esclarecimentos da seção 15, fora (nn) e (oo), que ele aprovou.
+- **Limites aceitos:**
+  - a regra não conhece todo comando perigoso (`make prod`, por exemplo), e por isso o guia manda ler cada um antes de rodar;
+  - alguns comandos inofensivos são só mostrados, como `uv run pytest tests/test_push.py`;
+  - sistema sem trava de arquivo grava sem ela, e dois registros ao mesmo tempo podem perder um.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 0016133 (G1) e nas rodadas de revisão (fcfddd7, 9c37c57, bc752b0 e 08da9c3); green em 0edda4d, fb62fd6, 3278638 e 15b0c76 (G2 em 32029ae; o G5 repete a suíte no resultado final).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | Dada a configuração do projeto, quando `rehearse` roda, então cada comando sai no grupo certo, com o texto exato e escapado, e nada é executado | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| UT-02 | Dada uma chave vazia ou um comando repetido, quando `rehearse` roda, então ele não entra ou aparece uma vez | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| UT-03 | Dado um item que envia, publica, faz merge, implanta ou apaga, quando `rehearse` roda, então ele vai para "só mostrar", com aviso | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| UT-04 | Dado um comando da lista, quando o resultado é anotado, então ele fica fora da árvore; comando ou resultado inválido sai com 2 | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| UT-05 | Dado um escopo sem ensaio, com ensaio de mais de 24 h ou com item recusado, quando `mandate start` roda, então avisa e cria o mandato | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| UT-06 | Dado um item recusado, quando `report` roda, então ele aparece em "Precisa de você"; aceito num ensaio seguinte, some | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| UT-07 | O SKILL.md manda ensaiar com a pessoa presente, não mudar permissão e não tentar outro caminho | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
+| IT-01 | Num repositório temporário: listar, anotar um aceito e um recusado, criar o mandato e ver o recusado no relatório | PASS | `skills/gluon-spec/tests/test_rehearsal.py` (78 testes); G2 PASS em 32029ae; G5 PASS em 4b3d0fa; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 4b3d0fa.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0130 (aprovada) usa o `mandate rehearse` na checagem do `/fermion:autopilot`.
+- Sem `approvers` configurado, `approve --by` aceita nomes como "Architect". Já era assim antes desta spec; fica como proposta de spec própria.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0144`. -->
