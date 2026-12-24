@@ -1118,6 +1118,20 @@ class MergeTest(DecisionTest):
         self.assertEqual(out.returncode, 0)
         self.assertRegex(out.stdout, self.MERGE)
 
+    def test_the_merge_step_ends_with_the_g6(self):
+        """SPEC-0129:UT-06 — o passo manda conferir se o merge já foi feito e seguir para o G6; registrado o G6, ele some."""
+        for status in ("PASS", "N/A"):
+            with self.subTest(g6=status):
+                self.p = self.project()
+                self.merge_mandate()
+                step = self.assert_merges()["step"]
+                self.assertRegex(step, r"(?i)\bjá\b", "os arquivos não dizem se o merge já saiu: o agente confere antes")
+                self.assertRegex(step, r"\bG6\b", "e, já feito, segue para o G6")
+                set_gate(self.p, FIRST, "G6", "2026-03-10", status)
+                step = self.assert_works_on(FIRST)["step"]
+                self.assertEqual(step, self.status_step(FIRST))
+                self.assertNotRegex(step, self.MERGE)
+
     def test_without_the_permission_nothing_changes(self):
         """SPEC-0129:UT-06 — (guarda) sem `--allow merge`, o passo depois do H2 é o mesmo que o `status` mostra."""
         self.at_gate(FIRST, "G6")
@@ -1303,6 +1317,35 @@ class WorktreesTest(DecisionTest):
                 self.assertNotIn("DEC-01", self.blocks(self.report(p=p))["precisa de você"])
                 self.assertRegex(self.assert_works_on(FIRST, p)["step"], r"(?i)\bmerge\b")
                 self.assert_refused(self.confirm("DEC-01", p=p), files(p.root), p)
+
+    def test_the_same_number_with_two_contents(self):
+        """SPEC-0129:UT-10 — mesmo DEC-NN com conteúdo diferente em duas cópias: as duas aparecem, nada fecha, e não há merge.
+
+        Vale também com uma delas já confirmada: a pessoa não viu a outra."""
+        changes = {"a escolha": ("a escolha comum", "a escolha trocada"), "o desfazer": (UNDO, "apagar o arquivo da moeda")}
+        for label, (old, new) in changes.items():
+            for closed in (False, True):
+                with self.subTest(label, uma_confirmada=closed):
+                    self.p = self.project()
+                    self.at_gate(FIRST, "G6")
+                    projects = (self.p, self.shared())
+                    self.decide(choice="a decisão sem conflito")
+                    if closed:
+                        self.confirmed("DEC-01")
+                        mandate_path(projects[1]).write_bytes(git(self.p.root, "show", "HEAD:docs/mandates/MAND-0001.md").encode("utf-8"))
+                    text = self.text(projects[1])
+                    self.assertIn(old, text, "preparo do teste")
+                    mandate_path(projects[1]).write_text(text.replace(old, new), encoding="utf-8")
+                    before = [files(p.root) for p in projects]
+                    for p in projects:
+                        for where, shown in (("report", self.blocks(self.report(p=p))["precisa de você"]), ("pr", self.pr(FIRST, p=p).stdout)):
+                            self.assert_shown(shown, old, new, msg=f"{where}: as duas aparecem")
+                            self.assertGreaterEqual(shown.count("DEC-01"), 2, where)
+                        self.assertIn("DEC-01", self.why(self.assert_works_on(SECOND_SPEC, p), FIRST))
+                        for out in (self.confirm("DEC-01", p=p), self.confirm("DEC-02", "DEC-01", p=p), self.revert("DEC-01", p=p)):
+                            self.assertEqual(out.returncode, 2, seen(out))
+                            self.assert_shown(out.stderr, "DEC-01", *(str(q.root) for q in projects), msg="a recusa diz onde estão")
+                    self.assertEqual([files(p.root) for p in projects], before)
 
     def test_a_worktree_that_cannot_be_read_is_told(self):
         """SPEC-0129:UT-10 — mandato ilegível em outra worktree: `pr` e `report` mostram o resto e avisam no stderr; `decide`
