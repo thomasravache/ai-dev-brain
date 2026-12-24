@@ -50,6 +50,7 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `brief [ID ...]` | Short summary of every spec waiting for H1 (G0 passed): what changes, contract in up to 5 lines, tests, risks, new ADRs. Read-only |
 | `approve SPEC-X [SPEC-Y ...] --by <person> --via chat\|<https link>` | Records an H1, or an approved amendment, that the person **already gave**, with the fingerprint of the approved contract. One invalid spec stops the whole batch (exit 2). `validate` fails if the contract or test plan changes later without an approved amendment |
 | `mandate start\|next\|status\|stop` | Work without the person nearby, inside a written authorization with deadline and scope. `mandate next [--json] [--approvals-checked]` answers `continue` (exit 0) with the spec and the step, or `stop` (exit 3) with the reason; see *Modo autônomo* |
+| `mandate rehearse --scope SPEC-X [SPEC-Y ...] [--allow merge] [--json]` | Lists the commands a mandate will need, to rehearse with the person present; runs none. `mandate rehearse --record '<command>' --result ok\|refused\|failed` notes how one went |
 | `mandate decide\|confirm\|revert\|report` | `decide` records a decision you took for the person, with its proof and how to undo it; `confirm` and `revert` record **their** answer; `report [MAND-NNNN]` is the read-only summary for their return |
 | `verify SPEC-X [--base BRANCH]` | **G1/G4** via git: red before green, test tags in code, files inside `touches`, sensitive files (`security.paths`) whose trigger the spec doesn't declare with an abuse case, dependency changes without ADR |
 | `report SPEC-X [--changelog]` | Delivery summary (what, how, verification, gates, impediments); `--changelog` prints the Keep a Changelog entry |
@@ -289,6 +290,14 @@ When the person asks you to keep working while they are away, the authorization 
 mandate start --by <person> --until <ISO 8601 with offset> --objective "<their words>" --scope SPEC-X [SPEC-Y ...]
               [--rule "<their rule for doubts>"] [--allow merge]
 ```
+
+**Rehearse before `mandate start`, while the person is still present**, so that a missing permission shows up now and not hours later. `mandate rehearse --scope SPEC-X [SPEC-Y ...]` lists the commands and runs none; the rehearsal is yours, with the tool you will use during the mandate:
+
+1. Read each command before you run it. Only the simple form of a command is offered (programs and arguments written out, joined by `&&`, `||` or `;`), minus what looks like it sends, publishes, merges, deploys or deletes. That can't tell what a script does inside: if a command does any of that, don't run it, and tell the person.
+2. Run the ones under "Ensaiar" one at a time, exactly as written. Never run the ones under "Só mostrar": only show them, so the person knows what comes next. A short version of a slow suite, or the simple version of a command that was only shown, can go in `autonomy.rehearsal`, in the `sdd-config`.
+3. Note each result with `mandate rehearse --record '<command>' --result ok|refused|failed`: `refused` when permission was denied, `failed` when it ran and failed. Use single quotes, because inside double quotes the shell expands `$` and backticks before the command is recorded; a single quote inside the command becomes `'\''`.
+
+If a rehearsed command is refused, never change a permission yourself and never try another way: the person decides, in their own tool. If they allow it, run it again and record the new result. `mandate start` warns about what is missing or refused and creates the mandate anyway; `mandate report` repeats what is still refused.
 
 Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`, which covers every worktree of the repository. Commit the file with the other SDD records after every command that changes it (`start`, `stop`, `decide`, `confirm`, `revert`).
 

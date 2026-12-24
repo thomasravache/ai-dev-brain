@@ -1281,7 +1281,7 @@ class DoubtsTest(MandateTest):
     def test_the_template_brings_the_default(self):
         """SPEC-0127:UT-08 — o modelo do sdd-config traz a chave com a ordem padrão."""
         template = (SKILL / "references/sdd-config.template.yml").read_text(encoding="utf-8")
-        self.assertEqual(sg.parse_yaml_subset(template).get("autonomy"), {"doubt_sources": DEFAULT_SOURCES})
+        self.assertEqual(sg.parse_yaml_subset(template)["autonomy"].get("doubt_sources"), DEFAULT_SOURCES)
 
     def errors(self, p: Repo) -> list:
         return [line for line in p.run("validate").stdout.splitlines() if line.startswith("ERROR")]

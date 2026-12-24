@@ -191,9 +191,13 @@ h2_policy_approved_at: ""
 # Sem a chave, vale a ordem abaixo. O mandato grava a ordem na criação: mudar aqui não muda um mandato que já existe.
 # Com spec à espera do H1, o agente confere as aprovações e só volta a conferir depois destes minutos (padrão: 30):
 # approvals_recheck_minutes, dentro de autonomy, como na linha comentada.
+# rehearsal: comandos a mais para o agente ensaiar com a pessoa presente (`mandate rehearse`), por exemplo a versão curta de uma
+# suíte demorada. Escreva a forma simples: programa e argumentos por extenso, sem |, redirecionamento nem variável. O que parece
+# enviar, publicar, implantar ou apagar é separado dos outros, mas a separação não é uma garantia: leia o que você põe aqui.
 autonomy:
   doubt_sources: [adr, padrao, pesquisa]
   # approvals_recheck_minutes: 30
+  # rehearsal: ["pytest -q tests/rapidos"]
 # Conferência da máquina: o `mandate next` roda este comando na raiz do projeto, por até 5 s. Saída 0 = normal; 1 = uma tarefa
 # pesada por vez; 2 = esperar 5 minutos. O motivo vai no stdout: a saída 2 sem nada no stdout conta como comando com defeito, e o
 # trabalho segue com um aviso, como em qualquer outro código. "" desliga. Escreva entre aspas (sem elas, " #" corta o comando) e sem

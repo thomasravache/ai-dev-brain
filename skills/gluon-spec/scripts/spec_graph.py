@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import difflib
+import errno
 import hashlib
 import heapq
 import html
@@ -24,7 +25,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict, deque
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 
 SDD_TOOL_VERSION = "2026.12.7"
@@ -2270,6 +2271,16 @@ def recheck_minutes(project: Project):
     return RECHECK_MINUTES, "autonomy.approvals_recheck_minutes precisa ser um número inteiro de minutos acima de zero (ex: 30)"
 
 
+def extra_rehearsal(project: Project):
+    """(comandos de autonomy.rehearsal, problema). Os itens que valem vêm mesmo com problema: o relatório não pode perder uma recusa."""
+    value = project.cfg_map("autonomy").get("rehearsal", "") or []
+    items = value if isinstance(value, list) else []
+    commands = [item.strip() for item in items if isinstance(item, str) and item.strip()]
+    if isinstance(value, list) and len(commands) == len(value):
+        return commands, ""
+    return commands, "autonomy.rehearsal precisa ser uma lista de comandos em texto, sem item vazio (ex: [\"pytest -q tests/rapidos\"])"
+
+
 def autonomy_settings(project: Project):
     """(ordem de consulta das dúvidas, problemas) de `autonomy`. Sem a chave, a ordem padrão."""
     path = project.config_path
@@ -2279,9 +2290,9 @@ def autonomy_settings(project: Project):
         return list(DOUBT_SOURCES), problems
     if not isinstance(config, dict):
         return list(DOUBT_SOURCES), [*problems, "autonomy precisa ser um mapa com doubt_sources"]
-    known = ("doubt_sources", "approvals_recheck_minutes")
+    known = ("doubt_sources", "approvals_recheck_minutes", "rehearsal")
     problems += [f"autonomy.{key}: chave desconhecida (use {', '.join(known)})" for key in config if key not in known]
-    problems += filter(None, [recheck_minutes(project)[1]])
+    problems += filter(None, [recheck_minutes(project)[1], extra_rehearsal(project)[1]])
     sources = config.get("doubt_sources", "")
     problem = doubt_sources_problem(sources) if sources != "" else ""
     if problem:
@@ -4930,7 +4941,10 @@ NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|
                              r"|aguard|falta|conferir|confirmar|em analise|talvez|a definir|tbd\b|not\b|reject|pending"
                              rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
 # Invisíveis que o isprintable() deixa passar: a célula mostraria um nome e guardaria outro.
-INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0]")
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+                          "\U00016fe4\U0001d159]"
+                          # O seletor ideográfico faz parte de nomes, mas só logo depois de um ideograma.
+                          "|(?<![\u3006\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff])[\U000e0100-\U000e01ef]")
 # (seção resumida numa linha, seção mostrada em até BRIEF_LINES linhas, título dela no resumo). No lite, o contrato é a mudança.
 BRIEF_SECTIONS = {"full": ("Visão Geral", "Contrato", "Contrato"), "lite": ("", "Mudança Proposta", "O que muda"),
                   "epic": ("Visão", "Escopo", "Escopo")}
@@ -5589,20 +5603,23 @@ def already_checked(project: Project, mandate: dict, waiting: list, clock: dt.da
 
 
 def note_check(project: Project, mandate: dict, waiting: list, clock: dt.datetime, keep: bool) -> str:
-    """Anota a conferência e devolve por que não deu; "" = deu. Com `keep` falso, só descobre se daria, gravando de verdade (disco
+    """Anota a conferência; ver save_note."""
+    return save_note(check_note(project), json.dumps({**checked_wait(mandate, waiting), "at": clock.isoformat()}), keep)
+
+
+def save_note(path, note: str, keep: bool) -> str:
+    """Grava a anotação e devolve por que não deu; "" = deu. Com `keep` falso, só descobre se daria, gravando de verdade (disco
     cheio e ambiente restrito não aparecem nas permissões) e sem deixar nada."""
-    path = check_note(project)
     if path is None:
         return "sem repositório git"
-    if path.is_dir():
+    if os.path.isdir(path):  # o is_dir() do Path levanta exceção numa pasta sem acesso
         return f"{path.name} é uma pasta"
-    note = json.dumps({**checked_wait(mandate, waiting), "at": clock.isoformat()})
     problem = ""
     for _ in range(NOTE_ATTEMPTS):
         try:
             write_note(path, note, keep)
             return ""
-        except (FileNotFoundError, FileExistsError) as error:  # outro `mandate next` criou ou apagou a pasta neste instante
+        except (FileNotFoundError, FileExistsError) as error:  # outro comando criou ou apagou a pasta neste instante
             problem = error.strerror or str(error)
         except OSError as error:
             return error.strerror or str(error)
@@ -5772,13 +5789,18 @@ def with_health(project: Project, answer: dict, clock: dt.datetime, started=None
     return answer
 
 
-def machine_log(project: Project):
-    """O registro das paradas, na pasta do git que as worktrees compartilham; None sem git."""
+def shared_file(project: Project, name: str):
+    """Um arquivo fora da árvore, na pasta do git que as worktrees compartilham; None sem git."""
     try:
         folder = common_git_dir(project.spec_root if project.private else project.root)
     except OSError:  # sem o programa git
         return None
-    return folder / "sdd" / "machine.log" if folder else None
+    return folder / "sdd" / name if folder else None
+
+
+def machine_log(project: Project):
+    """O registro das paradas."""
+    return shared_file(project, "machine.log")
 
 
 def log_stop(project: Project, clock: dt.datetime, mid: str, event: str, reason: str):
@@ -5821,8 +5843,8 @@ def read_log_line(raw: bytes):
 MACHINE_LOG_LIMIT = 1024 ** 2
 
 
-def end_of_log(path: Path):
-    """(as linhas do último 1 MB do registro, se ficou alguma parte de fora). OSError se ele não é um arquivo comum."""
+def end_of_file(path: Path):
+    """(o último 1 MB do arquivo, se ficou alguma parte de fora). OSError se ele não é um arquivo comum."""
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))  # sem esperar, se for um pipe
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(fd)
@@ -5830,8 +5852,13 @@ def end_of_log(path: Path):
             raise OSError("não é um arquivo comum")
         start = max(0, info.st_size - MACHINE_LOG_LIMIT)
         file.seek(start)
-        text = file.read(MACHINE_LOG_LIMIT)
-    return (text.partition(b"\n")[2] if start else text).split(b"\n"), start > 0  # a primeira linha veio cortada
+        return file.read(MACHINE_LOG_LIMIT), start > 0
+
+
+def end_of_log(path: Path):
+    """(as linhas do último 1 MB do registro, se ficou alguma parte de fora). OSError se ele não é um arquivo comum."""
+    text, cut = end_of_file(path)
+    return (text.partition(b"\n")[2] if cut else text).split(b"\n"), cut  # a primeira linha veio cortada
 
 
 def machine_lines(project: Project, mandate: dict) -> list:
@@ -5939,6 +5966,7 @@ def cmd_mandate_start(project: Project, by: str, until: str, objective: str, ids
     except OSError as error:
         die(f"não foi possível gravar {path}: {error.strerror}")
     print(f"{mid} criado em {project.rel(path)}: vale até {instant_text(deadline)}, para {', '.join(scope)}")
+    warn_rehearsal(project, clock)
     return 0
 
 
@@ -5989,6 +6017,435 @@ def cmd_mandate_stop(project: Project, by: str) -> int:
     return 1 if failures else 0
 
 
+# ---------------------------------------------------------------- ensaio de permissões antes do mandato (SPEC-0144)
+
+REHEARSAL_VALID = dt.timedelta(hours=24)
+REHEARSAL_RESULTS = {"ok": "rodou", "refused": "recusado", "failed": "rodou e falhou"}
+# Chave do sdd-config → para que serve. As primeiras são rápidas; as outras podem demorar ou esperar por algo de fora.
+REHEARSAL_KEYS = {"lint": "estilo e erros simples do código", "arch_test": "regras de arquitetura", "security_scan": "varredura de segurança",
+                  "health_command": "conferência da máquina antes de cada passo"}
+SHOWN_KEYS = {"build": "montagem do projeto", "test": "suíte completa de testes", "test_property": "testes de propriedade",
+              "test_integration": "testes de integração", "test_e2e": "testes de ponta a ponta", "coverage": "cobertura dos testes",
+              "mutation": "teste de mutação", "ci": "espera da CI"}
+DEPLOY_KEYS = ("deploy_staging", "deploy_production")
+
+
+def word_set(text: str) -> frozenset:
+    return frozenset(text.split())
+
+
+# Só a forma simples de um comando é ensaiada: programas e argumentos por extenso, ligados por `&&`, `||` ou `;`. O resto só é mostrado,
+# porque o texto não diz o que rodaria. Depois dela, os nomes e as palavras abaixo são uma rede de proteção, e NÃO uma lista completa: um
+# script faz qualquer coisa por dentro, e por isso o SKILL.md manda ler cada comando antes de rodar. Na dúvida, "só mostrar".
+SHELL_TOKEN_RE = re.compile(r"""\s+|(?P<operator>&&|\|\||;)
+    |(?:2>&1|(?:&|[12])?>>?\s*/dev/null)(?=[\s;&|<>]|$)
+    |(?P<word>(?!\#)(?:\$HOME(?=/))?(?:[^\s'"\\$`|&;<>(){}]|'[^']*'|"(?:[^"\\$`]|\\[^$`])*")+)(?=[\s;&|<>]|$)""", re.VERBOSE)
+ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+PLAIN_NAME_RE = re.compile(r"(?:\$HOME/)?[\w.,@%+:~/-]+")  # sem curinga nem espaço: um programa ou um arquivo de script
+DURATION_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?[smhd]?")
+FIND_ACTION_RE = re.compile(r"-(?:exec|ok|delete|fprint|fls)")
+
+# Rodam outro programa, que só dá para achar conhecendo as opções de cada um; e palavras do shell que abrem um bloco.
+RUNS_ANOTHER = word_set(
+    "sudo doas su runuser xargs parallel watch nohup setsid stdbuf ionice taskset chroot unshare flock strace busybox script expect entr fd "
+    "docker docker-compose podman podman-compose nerdctl nix nix-shell devbox nvm env-cmd cross-env-shell concurrently sops workspaces ssh eval exec command builtin trap awk gawk mawk sed timeit pdb if for while until case select function coproc")
+# Falam com serviços de fora, ou encerram e movem coisas nesta máquina.
+TALKS_OUTSIDE = word_set(
+    "gh glab hub tea aws gcloud gsutil bq az doctl oci heroku fly flyctl vercel netlify wrangler firebase supabase rclone s3cmd crontab at "
+    "ansible ansible-playbook scp sftp rsync ftp telnet nc curl wget http https xh aws-vault chamber doppler infisical vault op mail sendmail psql mysql mongosh redis-cli mv dd kill shutdown "
+    "reboot")
+PREFIXES = word_set("env nice time timeout")
+RUNNERS = word_set("uv uvx npx npm pnpm pnpx yarn bunx poetry pipenv pipx pdm hatch rye bundle conda mamba")  # `uv run x`, `npx x`
+RUNNER_WORDS = word_set("run exec x dlx tool")
+# Só preparam o ambiente e chamam o programa que vem depois: `cross-env CI=1 x`, `direnv exec . x`, `mise exec node@22 -- x`.
+EXECUTORS = word_set("mise rtx asdf direnv cross-env dotenv dotenvx pyenv rbenv nodenv corepack lerna turbo nx")
+CALLS_LIMIT = 10  # programas que chamam programas, num comando só
+INTERPRETERS = word_set("python pypy py ipython node nodejs ts-node tsx deno bun ruby perl php lua pwsh rscript julia groovy "
+                        "tclsh sh bash zsh dash ksh fish csh tcsh")
+RUNTIME_CHECKS = word_set("lint check test fmt")  # `deno lint`, `bun test`
+# Programas em que só estes subcomandos são de leitura.
+READING_SUBCOMMANDS = {
+    "git": word_set("blame cat-file check-ignore describe diff diff-index diff-tree grep help log ls-files ls-tree merge-base rev-list "
+                    "rev-parse shortlog show status version"),
+    "kubectl": word_set("describe diff explain get logs top version"),
+    "helm": word_set("dependency env get history lint list search show status template version"),
+    "terraform": word_set("fmt graph init output plan providers show validate version"),
+    "tofu": word_set("fmt graph init output plan providers show validate version"),
+    "pulumi": word_set("about preview version")}
+VALUE_OPTIONS = word_set("-C --git-dir --work-tree -n --namespace --context --kube-context --cluster --kubeconfig -s --stack")  # e o valor
+# Programas que leem, conferem ou formatam: o que vem depois é nome de arquivo ou de teste (`pytest -k push`), não uma ação. Só vale para
+# o primeiro programa do comando: chamado por outro, o mesmo nome pode ser uma tarefa (`turbo run test deploy`).
+READERS = word_set(
+    "actionlint bandit black cat cd diff echo egrep eslint fgrep flake8 gitleaks golangci-lint grep hadolint head isort jest ls mocha mypy "
+    "phpunit prettier printf pylint pyright pytest rg rspec rubocop ruff shellcheck tail test tsc vitest wc which yamllint")
+# Palavras que contam em qualquer pedaço de um nome (`deploy-prod`, `publishToMaven`, `scripts/deploy.sh`).
+RISKY_WORDS = word_set(
+    "push publish unpublish republish merge deploy redeploy predeploy postdeploy undeploy release upload send sendmail email promote "
+    "rollout rollback apply submit enviar publicar mesclar implantar subir "
+    "delete destroy remove uninstall rm rmi rmdir unlink del erase purge prune drop dropdb wipe clean cleanup distclean teardown terminate "
+    "archive reset flush flushall truncate shred mkfs apagar excluir remover limpar")
+RISKY_OPTIONS = word_set("delete push publish deploy upload prune prod")  # `docker buildx build --push`
+NAME_PIECE_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+
+
+def simple_commands(text: str) -> list:
+    """As palavras de cada comando, com as aspas; [] se o texto não tem a forma simples."""
+    commands, at = [[]], 0
+    while at < len(text):
+        token = SHELL_TOKEN_RE.match(text, at)
+        if not token or (token["operator"] and not commands[-1]):
+            return []
+        at = token.end()
+        if token["operator"]:
+            commands.append([])
+        elif token["word"]:
+            commands[-1].append(token["word"])
+    if text.rstrip().endswith(";") and not commands[-1]:  # um `;` no fim é aceito
+        commands.pop()
+    return commands if all(commands) else []
+
+
+def program_name(word: str) -> str:
+    """`/usr/bin/python3.12` → python; `ruff@0.17.0` → ruff."""
+    return word.rpartition("/")[2].lower().partition("@")[0].removesuffix(".exe").rstrip("0123456789.")
+
+
+def subcommand(words: list, i: int) -> int:
+    """A posição da primeira palavra a partir de `i` que não é opção nem valor de opção."""
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in VALUE_OPTIONS else 1
+    return min(i, len(words))
+
+
+def is_script(word: str) -> bool:
+    return bool(PLAIN_NAME_RE.fullmatch(word)) and not word.startswith("-") and ("/" in word or "." in word)
+
+
+def program_doubt(words: list, i: int) -> str:
+    """Por que o programa words[i], com o que vem logo depois dele, não pode ser ensaiado; "" = pode."""
+    name, after = program_name(words[i]), words[i + 1:i + 3]
+    first, second = (*after, "", "")[:2]
+    if name in RUNS_ANOTHER:
+        return f"`{name}` roda outro comando"
+    if name in TALKS_OUTSIDE:
+        return f"`{name}` age fora do projeto"
+    if name in PREFIXES and (first.startswith("-") or (name == "timeout" and not DURATION_RE.fullmatch(first))):
+        return f"`{name}` com opções"
+    if name in INTERPRETERS:
+        module = name == "python" and first == "-m"
+        check = (name in ("deno", "bun") and first in RUNTIME_CHECKS) or (name == "php" and after == ["artisan", "test"])
+        named = (name, first) in (("bun", "run"), ("deno", "task")) and second and not second.startswith("-")
+        # `php -l x.php`, `node --check x.js` e `node --test`, sem outra opção depois, que poderia trazer código escrito na linha.
+        flag = (name, first) == ("node", "--test") or ((name, first) in (("php", "-l"), ("node", "--check")) and is_script(second))
+        flag = flag and not any(words[k].startswith("-") for k in range(i + 2, len(words)))
+        known = module or check or named or flag or is_script(first)
+        return "" if known else f"`{name}` sem um arquivo de script logo depois do nome"
+    at = subcommand(words, i + 1) if name in READING_SUBCOMMANDS else len(words)
+    return f"`{name} {short(words[at], 40)}` não é só leitura" if at < len(words) and words[at] not in READING_SUBCOMMANDS[name] else ""
+
+
+def next_program(words: list, i: int) -> int:
+    """A posição do programa que words[i] chama; `i` se ele não chama outro, ou se há opções no meio e não dá para saber qual é."""
+    name, start = program_name(words[i]), i + 1
+    if name == "python" and words[start:start + 1] == ["-m"]:
+        return start + 1
+    if name in PREFIXES:
+        start += name == "timeout"
+        while name == "env" and start < len(words) and ASSIGNMENT_RE.match(words[start]):
+            start += 1
+        return start
+    if name == "yarn" and words[start:start + 1] == ["workspace"]:
+        start += 2
+    while name in RUNNERS | EXECUTORS and start < len(words) and words[start] in RUNNER_WORDS:
+        start += 1
+    if name in EXECUTORS:  # uma opção antes do programa fica no lugar dele, e o comando só é mostrado
+        start += name == "direnv"  # a pasta
+        if name in ("mise", "rtx") and "--" in words[start:]:  # antes do `--` vêm as versões das ferramentas
+            start = words.index("--", start)
+        while start < len(words) and (words[start] == "--" or ASSIGNMENT_RE.match(words[start])):
+            start += 1
+        return start if start < len(words) else i
+    return start if name in RUNNERS and start < len(words) and not words[start].startswith("-") else i
+
+
+def risky_word(text: str) -> str:
+    """A palavra de risco no texto de um argumento; "" = nenhuma."""
+    option, _, value = text.partition("=") if text.startswith("-") else ("", "", text)
+    if option.lstrip("-").lower() in RISKY_OPTIONS:
+        return option
+    names = [word.rpartition("/")[2] for word in value.split() if word != "Release"]  # `-c Release` é o modo de compilação
+    return next((piece for name in names for piece in NAME_PIECE_RE.findall(name) if piece.lower() in RISKY_WORDS), "")
+
+
+def command_doubt(raw: list) -> str:
+    """Por que um comando da forma simples não pode ser ensaiado; "" = pode."""
+    first = start = next((i for i, word in enumerate(raw) if not ASSIGNMENT_RE.match(word)), len(raw))
+    words = ["".join(shlex.split(word)) for word in raw]
+    for _ in range(CALLS_LIMIT):
+        if start >= len(words) or words[start].startswith("-") or not PLAIN_NAME_RE.fullmatch(words[start]):
+            return "o nome do programa não está por extenso"
+        doubt, called = program_doubt(words, start), next_program(words, start)
+        if doubt:
+            return doubt
+        if called == start:
+            break
+        start = called
+    else:
+        return "tem programas demais, um chamando o outro"
+    name, end = program_name(words[start]), len(words)
+    if any(map(FIND_ACTION_RE.match, words)) and "find" in map(program_name, words):
+        return "`find` com uma ação sobre o que encontra"
+    if name in RUNNERS:  # com opções no meio: qualquer palavra pode ser o programa, fora o caminho que não é de um executável
+        if any(" " in word for word in words[start:]):
+            return f"`{name}` com opções e um texto que pode ser outro comando"
+        named = (i for i in range(start + 1, end) if "/" not in words[i] or words[i].rpartition("/")[0].endswith("bin"))
+        doubt = next(filter(None, (program_doubt(words, i) for i in named)), "")
+        if doubt:
+            return doubt
+    elif start == first and (name in READERS or name in READING_SUBCOMMANDS):
+        end = start if name in READERS else subcommand(words, start + 1)
+    values = [ASSIGNMENT_RE.sub("", word, count=1) if i < start else word for i, word in enumerate(words[:end])]
+    risky = next(filter(None, map(risky_word, values)), "")
+    return f"tem `{short(risky, 40)}`" if risky else ""
+
+
+def outside_effect(command: str) -> str:
+    """Por que o comando não pode ser ensaiado; "" = tem a forma simples, e nada nele parece enviar, publicar, implantar ou apagar."""
+    commands = simple_commands(command)
+    if not commands:
+        return "não tem a forma simples (programa e argumentos por extenso, sem `|`, redirecionamento, variável nem parênteses)"
+    return next(filter(None, map(command_doubt, commands)), "")
+
+
+# Num comando, o seletor ideográfico conta como invisível em qualquer lugar.
+HIDDEN_IN_COMMAND_RE = re.compile(f"{INVISIBLE_RE.pattern}|[\U000e0100-\U000e01ef]")
+
+
+def shown_command(command: str) -> str:
+    """O comando como está na configuração, numa linha só, com o que o terminal não mostraria em escapes."""
+    return HIDDEN_IN_COMMAND_RE.sub(lambda match: json.dumps(match.group())[1:-1], printable(command))
+
+
+def has_deploy(project: Project, command: str) -> bool:
+    """O comando de uma chave de deploy está inteiro neste?"""
+    def plain(text):
+        return f" {' '.join(re.sub(r'[;&|()]', ' ', text).split())} "
+    return any(project.cfg(key) and plain(project.cfg(key)) in plain(command) for key in DEPLOY_KEYS)
+
+
+def rehearsal_warning(project: Project, command: str) -> str:
+    """Por que o comando não pode ser ensaiado; "" = pode."""
+    if has_deploy(project, command):
+        return "tem o comando de uma chave de implantação do sdd-config, que um mandato nunca libera"
+    hidden = "tem caractere que não aparece na tela, e o texto mostrado não é igual ao que rodaria"
+    reason = hidden if shown_command(command) != command else outside_effect(command)
+    return f"{reason}. Se ele só confere, ponha uma versão simples dele em `autonomy.rehearsal`" if reason else ""
+
+
+def read_rehearsal(project: Project) -> dict:
+    """{comando: (resultado, instante)} da anotação. O que não dá para ler, ou não tem a forma certa, conta como ausente."""
+    path = shared_file(project, "rehearsal.json")
+    try:
+        text, cut = end_of_file(path) if path else (b"{}", False)
+        note = {} if cut else json.loads(text.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    found = {}
+    for command, entry in note.items() if isinstance(note, dict) else ():
+        result, at = (entry.get("result"), parse_instant(entry.get("at"))) if isinstance(entry, dict) else (None, None)
+        if at and isinstance(result, str) and result in REHEARSAL_RESULTS:
+            with suppress(OverflowError, ValueError, OSError):  # no limite do calendário, o fuso da máquina não deixa mostrar
+                instant_text(at)
+                found[command] = (result, at)
+    return found
+
+
+def rehearsal_items(project: Project, clock: dt.datetime) -> list:
+    """Os comandos do sdd-config que um mandato pode pedir, um item por comando, com o último resultado anotado."""
+    suites = {name: suite.get("run") for name, suite in project.cfg_map("test_suites").items() if isinstance(suite, dict)}
+    scans = security_settings(project)[0]["scans"]
+    rehearse = [(project.cfg(key), purpose) for key, purpose in REHEARSAL_KEYS.items()]
+    rehearse += [(command, "ensaio a mais (autonomy.rehearsal)") for command in extra_rehearsal(project)[0]]
+    show = [(project.cfg(key), purpose) for key, purpose in SHOWN_KEYS.items()]
+    show += [(run.strip(), f"suíte de testes {name}") for name, run in suites.items() if isinstance(run, str)]
+    show += [(scans[layer].strip(), f"varredura {layer}") for layers in SCAN_LAYERS.values() for layer in layers
+             if isinstance(scans.get(layer), str) and scan_waiver(scans[layer]) is None]
+    notes, items = read_rehearsal(project), {}
+    for group, commands in (("rehearse", rehearse), ("show", show)):
+        for command, purpose in commands:
+            if not command:
+                continue
+            if command not in items:
+                result, at = notes.get(command, ("", clock))
+                last = {"result": result, "at": at.isoformat()} if result and at <= clock else None
+                warning = rehearsal_warning(project, command) if group == "rehearse" else ""
+                items[command] = {"command": command, "purpose": purpose, "group": "show" if warning else group, "warning": warning,
+                                  "last": last}
+                continue
+            item = items[command]
+            item["purpose"] += "" if purpose in item["purpose"].split("; ") else f"; {purpose}"
+            item["group"] = "show" if group == "show" else item["group"]
+    return list(items.values())
+
+
+def described_items(project: Project, scope: list, allow: list) -> list:
+    """O que o mandato faz fora da máquina, para as specs do escopo, sem o comando: o núcleo não conhece a plataforma."""
+    ids = ", ".join([sid for sid in scope if project.specs[sid].tier != "epic"] or scope)
+    purposes = [f"enviar a branch de cada spec: {ids}", f"abrir o PR de cada spec: {ids}"]
+    purposes += [f"fazer o merge do PR, com H1, G5 e CI verdes: {ids}"] if "merge" in allow else []
+    return [{"command": None, "purpose": purpose, "group": "show", "warning": "", "last": None} for purpose in purposes]
+
+
+def result_text(last: dict) -> str:
+    return f"{REHEARSAL_RESULTS[last['result']]} em {instant_text(parse_instant(last['at']))}"
+
+
+def cmd_mandate_rehearse(project: Project, args) -> int:
+    """Lista os comandos ou anota o resultado de um. Quem roda é o agente, pela ferramenta dele: só assim o pedido de permissão aparece."""
+    if args.record is None and args.result:
+        die("--result só vale com --record")
+    if args.record is not None and (args.scope or args.allow or args.json):
+        die("--record anota um resultado e só aceita --result")
+    if args.record is not None and not args.result:
+        die(f"--record precisa de --result {'|'.join(REHEARSAL_RESULTS)}")
+    if args.record is None and not args.scope:
+        die("diga as specs do mandato, com --scope, ou anote um resultado, com --record")
+    scope = mandate_scope(project, args.scope or [])
+    problems = autonomy_settings(project)[1]
+    if problems:
+        die("configuração inválida: " + "; ".join(problems))
+    clock = now()
+    items = rehearsal_items(project, clock)
+    if args.record is not None:
+        return record_rehearsal(project, args.record, args.result, items, clock)
+    items += described_items(project, scope, args.allow)
+    path = shared_file(project, "rehearsal.json")
+    problem = save_note(path, "{}", keep=False) or lock_problem(path.with_suffix(".lock"))
+    if problem:
+        print(f"aviso: não vai dar para anotar os resultados do ensaio ({printable(problem)})", file=sys.stderr)
+    if args.json:
+        text = json.dumps({"items": items}, ensure_ascii=False, indent=2)
+        print("\n".join(shown_command(line) for line in text.split("\n")))  # os mesmos escapes do JSON: quem lê recebe o texto exato
+        return 0
+    for group, title in (("rehearse", "Ensaiar, um por vez, com a pessoa presente (leia cada comando antes de rodar):"),
+                         ("show", "Só mostrar, para a pessoa saber o que vem depois (não rode no ensaio):")):
+        print(title)
+        found = [item for item in items if item["group"] == group]
+        for item in found:
+            purpose = shown_command(item["purpose"])
+            print(f"  - {purpose if item['command'] is None else shown_command(item['command'])}")
+            print(f"      para: {purpose}" if item["command"] is not None else "      sem comando: depende da plataforma do projeto")
+            if item["warning"]:
+                print(f"      aviso: {shown_command(item['warning'])}")
+            if item["last"]:
+                print(f"      último resultado: {result_text(item['last'])}")
+        if not found:
+            print("  nada")
+        print()
+    print(f"Anote cada resultado: mandate rehearse --record '<comando>' --result {'|'.join(REHEARSAL_RESULTS)}")
+    print("Use aspas simples: dentro das duplas, o shell troca `$` e crase antes de anotar. Uma aspa simples do comando vira '\\''.")
+    return 0
+
+
+LOCK_SECONDS = 5
+
+
+@contextmanager
+def file_lock(path: Path):
+    """Uma gravação por vez, com espera curta. A trava é do sistema, sobre um arquivo vazio que fica: ela some com o processo, mesmo se ele
+    morrer no meio. OSError diz por que não deu."""
+    for attempt in range(1, NOTE_ATTEMPTS + 1):
+        try:
+            path.parent.mkdir(exist_ok=True)
+            file = path.open("ab+")
+            break
+        except (FileNotFoundError, FileExistsError):  # outro comando criou ou apagou a pasta neste instante
+            if attempt == NOTE_ATTEMPTS:
+                raise
+    with file:
+        end = time.monotonic() + LOCK_SECONDS
+        while not try_lock(file):
+            if time.monotonic() >= end:
+                raise TimeoutError(f"outro `mandate rehearse --record` está gravando há mais de {LOCK_SECONDS} s; tente de novo")
+            time.sleep(0.05)
+        yield
+
+
+def try_lock(file) -> bool:
+    """Trava o arquivo sem esperar; falso se outro processo está com a trava. Fechar o arquivo a solta."""
+    try:
+        import fcntl
+    except ImportError:
+        try:
+            import msvcrt
+        except ImportError:  # sistema sem nenhuma das duas: grava sem a trava
+            return True
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    try:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        if error.errno in (errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS):  # o sistema de arquivos não aceita trava
+            return True
+        raise
+    return True
+
+
+def lock_problem(path: Path) -> str:
+    """Por que a trava que já existe não abre; "" = abre, ou ainda não existe. Não trava nem cria nada."""
+    try:
+        if os.path.lexists(path):
+            path.open("rb+").close()
+    except OSError as error:
+        return f"{path.name}: {error.strerror or error}"
+    return ""
+
+
+def record_rehearsal(project: Project, command: str, result: str, items: list, clock: dt.datetime) -> int:
+    if command not in [item["command"] for item in items]:
+        die(f"{quoted(command)} não está na lista de `mandate rehearse`: use o texto exato de um comando dela")
+    path = shared_file(project, "rehearsal.json")
+    try:
+        with file_lock(path.with_suffix(".lock")) if path else nullcontext():  # ler e gravar sem outro no meio
+            notes = {**read_rehearsal(project), command: (result, clock)}
+            note = json.dumps({name: {"result": value, "at": at.isoformat()} for name, (value, at) in notes.items()}, indent=2)
+            problem = save_note(path, note, keep=True) if len(note) <= MACHINE_LOG_LIMIT else f"passaria de 1 MB; apague {path}"
+    except OSError as error:
+        problem = error.strerror or str(error)
+    if problem:
+        die(f"o resultado não foi anotado: {printable(problem)}", 1)
+    print(f"Anotado: {shown_command(command)} — {REHEARSAL_RESULTS[result]} em {instant_text(clock)}")
+    if result == "refused":
+        print("Quem libera é a pessoa, na própria ferramenta. Não tente outro caminho; se ela liberar, rode de novo e anote.")
+    return 0
+
+
+def warn_rehearsal(project: Project, clock: dt.datetime):
+    """Diz no stderr o que ficou recusado e o que falta ensaiar. Nunca impede o mandato."""
+    items = rehearsal_items(project, clock)
+    refused = [item for item in items if item["last"] and item["last"]["result"] == "refused"]
+    missing = [item for item in items if item["group"] == "rehearse" and item not in refused
+               and not (item["last"] and clock - parse_instant(item["last"]["at"]) <= REHEARSAL_VALID)]
+    for title, found in (("recusados no último ensaio; o trabalho para neles se a pessoa não liberar", refused),
+                         ("sem ensaio nas últimas 24 h; com a pessoa ainda presente, use `mandate rehearse`", missing)):
+        if found:
+            print(f"aviso: comandos {title}:", file=sys.stderr)
+        for item in found:
+            print(f"  - {shown_command(item['command'])}", file=sys.stderr)
+
+
+def refused_lines(project: Project, clock: dt.datetime) -> list:
+    """O que a pessoa precisa liberar: os recusados que ainda estão na configuração, sem prazo, até um resultado novo."""
+    return [f"- Permissão: {result_text(item['last'])}; libere na sua ferramenta e peça outro ensaio: {no_tags(shown_command(item['command']))}"
+            for item in rehearsal_items(project, clock) if item["last"] and item["last"]["result"] == "refused"]
+
+
 # ---------------------------------------------------------------- decisões do agente e relatório de volta (SPEC-0129)
 
 DECISIONS_TITLE = "## Decisões"
@@ -6018,7 +6475,11 @@ PR_REF_RE = re.compile(r"\b(?:[PM]R|(?:pull|merge) request)s? ?[#!]?\d+\b(?!\.\d
 def one_line(text: str) -> str:
     """Texto livre numa linha só, visível, sem abrir comentário nem tag: assim ele não some, nem esconde o que vem depois, no mandato,
     na spec, no relatório e no PR."""
-    return re.sub(r"<(?=[a-zA-Z/!?])", "&lt;", printable(" ".join(text.split())))
+    return no_tags(printable(" ".join(text.split())))
+
+
+def no_tags(text: str) -> str:
+    return re.sub(r"<(?=[a-zA-Z/!?])", "&lt;", text)
 
 
 def seen_text(text: str) -> str:
@@ -6434,7 +6895,7 @@ def report_blocks(project: Project, mandate: dict, found: dict, clock: dt.dateti
     drafts = {doc.id: h1_problem(project, doc) for doc in docs if doc.status == "proposed"}
     waiting = [doc for doc in docs if drafts.get(doc.id) == ""]
     why.update({sid: f"rascunho: {problem}" for sid, problem in drafts.items() if problem and why.get(sid) == NO_H1})
-    return [("Precisa de você", needs_person(project, docs, waiting, why, merges, decisions)),
+    return [("Precisa de você", needs_person(project, docs, waiting, why, merges, decisions) + refused_lines(project, clock)),
             ("Pronto", ready_lines(docs, mandate["granted_at"].astimezone().date())),
             ("Andamento e o que foi pulado", progress_lines(project, scope, why, merge)),
             ("Tempo parado por falta de H1 (a espera inteira das specs do escopo, inclusive antes do mandato)",
@@ -6533,6 +6994,8 @@ def cmd_mandate(project: Project, args) -> int:
         return cmd_mandate_revert(project, args.id, args.by, args.reason)
     if args.action == "report":
         return cmd_mandate_report(project, args.id)
+    if args.action == "rehearse":
+        return cmd_mandate_rehearse(project, args)
     return cmd_mandate_status(project) if args.action == "status" else cmd_mandate_stop(project, args.by)
 
 
@@ -8358,6 +8821,12 @@ def main(argv=None):
     p.add_argument("--scope", nargs="+", action="extend", required=True, metavar="SPEC-X", help="specs; um épico inclui as filhas de agora")
     p.add_argument("--rule", default="", help="regra da pessoa para dúvidas; completa a ordem de autonomy.doubt_sources")
     p.add_argument("--allow", action="append", choices=MANDATE_ALLOW, default=[], help="limite que a pessoa liberou")
+    p = actions.add_parser("rehearse", help="os comandos que o mandato vai pedir, para ensaiar com a pessoa presente; não roda nenhum")
+    p.add_argument("--scope", nargs="+", action="extend", metavar="SPEC-X", help="as specs do mandato; obrigatório para listar")
+    p.add_argument("--allow", action="append", choices=MANDATE_ALLOW, default=[], help="limite que a pessoa vai liberar no mandato")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--record", metavar="COMANDO", help="anota o resultado de um comando da lista, com o texto exato; só com --result")
+    p.add_argument("--result", choices=tuple(REHEARSAL_RESULTS), help="ok (rodou), refused (sem permissão) ou failed (rodou e falhou)")
     p = actions.add_parser("next", help="o que fazer agora (exit 0) ou por que parar (exit 3); só leitura")
     p.add_argument("--json", action="store_true")
     p.add_argument("--approvals-checked", action="store_true",
@@ -8523,7 +8992,7 @@ def main(argv=None):
 
 def writes_records(args) -> bool:
     """Comando que grava registros: `living-docs` só com --init e `whats-new` só com --ack (sem eles, só leem).
-    `mandate next`, `mandate status` e `mandate report` não mudam registros."""
+    `mandate next`, `mandate status`, `mandate report` e `mandate rehearse` não mudam registros."""
     if args.command == "living-docs":
         return args.init
     if args.command == "whats-new":
