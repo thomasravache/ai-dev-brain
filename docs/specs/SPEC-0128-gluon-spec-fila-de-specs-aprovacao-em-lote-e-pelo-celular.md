@@ -165,8 +165,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: documentação da skill e modelo do `sdd-config` (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -209,7 +209,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-11 | 2026-12-24T00:24:41Z | review | minor | falso-positivo | 06a26ea: nome legítimo (Kassim, Cancelier) e link com "cancel" fazem a aprovação de emenda ser recusada | teste:skills/gluon-spec/tests/test_approvals.py::test_the_name_of_an_approver_is_never_a_refusal | falhou em 34b31a6, antes da correção; passa em b65af87 (link: test_the_address_of_the_comment_is_not_read_as_a_refusal) (manual) | 2027-06-21 |
 | ACH-12 | 2026-12-24T00:24:41Z | review | minor | resposta-que-engana | 06a26ea: mandate next rodando várias vezes ao mesmo tempo responde stop sem motivo (5 de 240) | teste:skills/gluon-spec/tests/test_approvals.py::test_another_process_in_the_folder_does_not_change_the_answer | falhou em 34b31a6, antes da correção; passa em b65af87 (manual) | 2027-06-21 |
 | ACH-13 | 2026-12-24T00:24:41Z | review | minor | regra-sem-teste | 06a26ea: passam sem a exclusão de null e n/a, sem o separador entre seções e sem comparar --by e --via gravados | teste:skills/gluon-spec/tests/test_approvals.py::test_the_contract_is_each_section_in_its_place | falha com a regra quebrada de propósito numa cópia, como test_an_empty_value_is_not_an_approval e test_an_approval_that_would_be_saved_differently_is_refused; passam em 34b31a6 (manual) | 2027-06-21 |
-| ACH-14 | 2026-12-24T00:40:24Z | review | minor | h1-aceito-sem-prova | b65af87: recusa colada no link por pontuação conta como aprovação; sem approvers, link http ou seguido de ")" conta sem nome |  |  |  |
+| ACH-14 | 2026-12-24T00:40:24Z | review | minor | h1-aceito-sem-prova | b65af87: recusa colada no link por pontuação conta como aprovação; sem approvers, link http ou seguido de ")" conta sem nome | teste:skills/gluon-spec/tests/test_approvals.py::test_a_refusal_next_to_the_address_is_still_a_refusal | falhou em 8b938fd, antes da correção, com test_an_address_is_not_a_name; passam em f58112c (manual) | 2027-06-21 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
