@@ -9,6 +9,11 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`).
 
 ## [Unreleased]
 
+## [2026.12.4] - 2026-12-24
+
+### Changed
+- `SKILL.md` e `references/adapters.md`: fluxos de copiar e achar, que entraram depois da troca de versão da 2026.12.3 (SPEC-0117). Nenhum comando muda.
+
 ## [2026.12.3] - 2026-12-16
 
 ### Added

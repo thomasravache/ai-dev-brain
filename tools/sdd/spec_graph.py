@@ -5,21 +5,30 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import difflib
+import errno
+import hashlib
 import heapq
+import html
 import json
 import math
 import os
 import re
+import shlex
 import shutil
+import signal
+import stat
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unicodedata
 from collections import Counter, defaultdict, deque
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 
-SDD_TOOL_VERSION = "2026.11.11"
+SDD_TOOL_VERSION = "2026.12.8"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_DIR = SKILL_DIR / "references"
 ASSETS_DIR = SKILL_DIR / "assets"
@@ -33,7 +42,8 @@ TEST_ID_RE = re.compile(r"\b(?:CH|UT|IT|CT|E2E)-\d{2,}\b")
 TEST_DEF_RE = re.compile(r"\*\*((?:CH|UT|IT|CT|E2E)-\d{2,})\*\*")
 TEST_TAG_RE = re.compile(r"\b(SPEC-\d{4,}):((?:CH|UT|IT|CT|E2E)-\d{2,})\b")
 PLACEHOLDER_RE = re.compile(r"\{\{[^{}]*\}\}")
-COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+COMMENT_RE = re.compile(r"<!--(?:-?>|.*?--!?>)", re.DOTALL)  # `<!-->`, `<!--->` e `--!>` também fecham, como no HTML
+FENCE_RE = re.compile(r"^[ \t]*(?P<fence>```|~~~).*?(?:^[ \t]*(?P=fence)[^\n]*$|\Z)", re.DOTALL | re.MULTILINE)
 CONVENTIONAL_RE = re.compile(r"^(\w+)(?:\([^)]*\))?!?:")
 WILDCARD_RE = re.compile(r"[*?]")
 CHECKBOX_RE = re.compile(r"^\s*[-*] \[( |x|X)\]", re.MULTILINE)
@@ -54,17 +64,59 @@ TYPES_BY_TIER = {
 SIZES = ("S", "M", "L")
 ADR_STATUSES = ("proposed", "accepted", "rejected", "deprecated", "superseded")
 ADR_ORIGINS = ("decision", "user", "as-is")
+H1_POLICIES = ("chat", "pr-approval", "pr-comment")
 GATE_ROWS = ("G0", "G1", "G2", "G3", "G4", "G5", "H2", "G6", "G7")
 DELIVERY_SUBSECTIONS = ("O que foi entregue", "Como foi feito", "Verificação", "Definição de Pronto", "Deploy", "Pendências")
 IMPEDIMENT_TYPES = ("spec", "decisão", "trabalho", "externo", "falha")
 IMPEDIMENT_COLUMNS = ("ID", "Aberto em", "Fase/Gate", "Tipo", "Descrição", "Tentativas", "Responsável", "Resolução", "Fechado em")
 IMP_ID_RE = re.compile(r"^IMP-(\d{2,})$")
+# Registro de Achados (SPEC-0131): o achado grave ou repetido precisa de um destino antes do G4.
+FINDINGS_SECTION = "Registro de Achados"
+FINDING_COLUMNS = ("ID", "Data", "Origem", "Severidade", "Classe", "Achado", "Destino", "Prova", "Revisar em")
+FINDING_ORIGINS = ("review", "ci", "production")
+FINDING_SEVERITIES = ("blocker", "major", "minor")
+FINDING_CLASS_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+ACH_ID_RE = re.compile(r"^ACH-(\d{2,})$")
+FINDING_DATE = "%Y-%m-%dT%H:%M:%SZ"  # UTC com segundos: dá a ordem das repetições no mesmo dia
+GUARD_TYPES = ("api", "tipo", "lint", "arquitetura", "teste", "spec")
+NO_GUARD = "nenhum:"            # Destino de `guard --none`: "nenhum: <motivo>", com quem aceitou na Prova
+ACCEPTED_BY = "aceito por "
+GUARDRAIL_POLICIES = ("off", "warn", "fail")
+GUARDRAIL_DEFAULTS = {"policy": "warn", "severities": ["blocker", "major"], "repeat_threshold": 2, "review_days": 180}
+# Casos de Abuso (SPEC-0132): o tipo da mudança pede os casos; as perguntas e os casos prontos estão em references/security.md.
+ABUSE_SECTION = "Casos de Abuso"
+NO_ABUSE_EXAMPLE = "por que nada sensível muda"  # nas mensagens; copiado, não vale como motivo
+SECURITY_TRIGGERS = ("acesso", "dinheiro", "dados-usuario", "upload", "integracao", "ia", "recurso-caro")
+SECURITY_POLICIES = ("off", "warn", "fail")
+SECURITY_DEFAULTS = {"cases": "warn", "extra": {}, "waived": {}, "paths": {}, "scans": {}}
+SCAN_LAYERS = {"G5": ("secrets", "dependencies", "code", "iac"), "G6": ("dynamic",)}  # gate → camadas de security.scans
+SCAN_WAIVER_RE = re.compile(r"N/A\b(.*)", re.IGNORECASE | re.DOTALL)
+SCAN_MISSING = "varredura não configurada"
+PRODUCTION_ENVS = ("production", "prod", "prd", "producao")  # comparados depois do norm()
+# Propriedades (SPEC-0135): regras provadas com muitas entradas geradas; a prática está em references/testing.md.
+PROPERTIES_SECTION = "Propriedades"
+NO_PROPERTY_EXAMPLE = "por que nenhuma regra vale para toda entrada"
+PROPERTY_COLUMNS = ("ID", "Para toda entrada…", "Origem", "Entradas e bordas", "Testes")
+PROPERTY_DEFAULTS = {"policy": "warn", "triggers": ["dinheiro"]}
+DOUBT_SOURCES = ("adr", "padrao", "pesquisa")  # onde o agente procura antes de decidir; também a ordem padrão
+RECHECK_MINUTES = 30  # autonomy.approvals_recheck_minutes: por quanto tempo vale "conferi, e não há aprovação nova"
+# Máquina no modo autônomo (SPEC-0137): os limites que o `machine` do sdd-config troca; 0 desliga o item.
+MACHINE_DEFAULTS = {"min_free_memory_mb": 1024, "max_swap_pct": 90, "min_free_disk_mb": 2048, "min_battery_pct": 30}
+MACHINE_COMMANDS = ("health_command", "agent_command")
+NOT_A_COMMAND_RE = re.compile(r"true|false|[+-]?[0-9]+(?:[.,][0-9]+)?", re.IGNORECASE)  # quem quis ligar ou desligar
+PROPERTY_ID_RE = re.compile(r"\bINV-\d+(?!-?\d)")  # INV-2024-001 é número de fatura
+NO_PROPERTY_RE = re.compile(r"^[ \t>*-]*Nenhuma[ \t*]*[:—–-](.*)", re.MULTILINE)
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
 CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 EXTERNAL_RE = re.compile(r"^([a-z][a-z0-9-]*):(\S+)$")
+APPROVER_RE = re.compile(r"(\s*[^\s=][^=]*)=\s*[a-z][a-z0-9-]*:\S+")
 COMMIT_TYPES = ("build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test")
 CONVENTIONAL_BY_TYPE = {"feature": "feat", "fix": "fix", "refactor": "refactor", "migration": "refactor", "foundation": "build"}
 CHANGELOG_BY_TYPE = {"feature": "Added", "fix": "Fixed", "refactor": "Changed", "migration": "Changed", "foundation": "Added"}
+CHANGELOG_CATEGORIES = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
+# PR de versão (SPEC-0125, ADR-0031): com `release`, o índice, o CHANGELOG e a versão só mudam no comando `release`.
+INDEX_POLICIES = ("commit", "release")
+RELEASE_DEFAULTS = {"index_policy": "commit", "release_marker": "", "release_prepare": ""}
 PR_TITLE_DEFAULT = "{conv}: {title} [{id}]"
 PR_TITLE_FIELDS = {"conv", "type", "title", "id", "scope"}
 MERGE_GATES = ("G0", "G1", "G2", "G3", "G4")
@@ -100,6 +152,11 @@ H1_QUESTION = ("Os contratos e os cenários de teste estão adequados e seguem o
                "Digite 'Aprovado' para prosseguir ou solicite ajustes.")
 H2_QUESTION = ("Onda N integrada: build, testes (unitários, integração, contrato, E2E), arquitetura e CI passando (G5). "
                "Deseja revisar antes de prosseguir? Digite 'Aprovado' para seguir ou solicite ajustes.")
+H2_STEP = f"H2: pergunte exatamente: \"{H2_QUESTION}\""
+G6_STEP = "G6: Release publica em staging pelo pipeline (smoke + E2E); produção só após confirmação explícita do usuário"
+MERGE_STEP = ("MERGE: o mandato libera o merge do PR desta spec. Antes, confira se ele já foi feito: os arquivos não dizem. Se não foi, "
+              "faça o merge só com a CI verde no último commit do PR; sem a CI verde, registre um `impede`. Se já foi, siga para o "
+              f"{G6_STEP}")
 GATE_STATUSES = ("N/A", "FAIL", "PENDING", "PASS")
 LEGACY_DIRS = ("proposed", "approved", "implemented", "deprecated")
 RED_TYPES = {"test"}
@@ -111,6 +168,7 @@ DEFAULT_TEST_PATHS = [
     "**/*Tests.*", "**/*Test.*", "**/test_*.py", "**/*_test.*",
 ]
 DEFAULT_SCOPE_EXEMPT = ["docs/specs/**", "docs/adr/**"]
+MANDATES_SCOPE = "docs/mandates/**"  # sempre isento: o scope_exempt do projeto troca o padrão acima
 DEFAULT_ROOT_DOCS = ["README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"]
 DEFAULT_MANIFESTS = [
     "**/package.json", "**/*.csproj", "**/*.fsproj", "**/Directory.Packages.props", "**/packages.config",
@@ -161,6 +219,11 @@ def today() -> str:
     return dt.date.today().isoformat()
 
 
+def now() -> dt.datetime:
+    """O relógio do mandato, em UTC; só os testes o trocam."""
+    return dt.datetime.now(dt.timezone.utc)
+
+
 def valid_date(value: str) -> bool:
     try:
         dt.date.fromisoformat(value)
@@ -186,6 +249,9 @@ def parse_scalar(value: str):
     return value
 
 
+YAML_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:(?:\s+(.*))?$")
+
+
 def parse_yaml_subset(text: str) -> dict:
     """YAML subset: `key: value`, inline `[a, b]`, `- item` block lists and indented nested mappings."""
     rows = [(len(raw) - len(raw.lstrip(" ")), raw.strip()) for raw in text.splitlines()
@@ -208,7 +274,7 @@ def _parse_block(rows, i: int, indent: int):
         if rows[i][0] > indent:
             i += 1
             continue
-        pair = re.match(r"^([A-Za-z_][\w-]*)\s*:(?:\s+(.*))?$", rows[i][1])
+        pair = YAML_KEY_RE.match(rows[i][1])
         i += 1
         if not pair:
             continue
@@ -265,11 +331,18 @@ def set_meta(text: str, key: str, value) -> str:
     return "\n".join(lines)
 
 
+def fence_after(line: str, fence: str) -> str:
+    """A cerca de código aberta depois desta linha, "```" ou "~~~"; "" = nenhuma. Uma não fecha a outra."""
+    mark = line.lstrip()[:3]
+    if mark not in ("```", "~~~") or fence not in ("", mark):
+        return fence
+    return "" if fence else mark
+
+
 def parse_sections(body: str):
-    sections, heading, buf, fence = [], None, [], False
+    sections, heading, buf, fence = [], None, [], ""
     for line in body.split("\n"):
-        if line.lstrip().startswith("```"):
-            fence = not fence
+        fence = fence_after(line, fence)
         if not fence and line.startswith("## "):
             if heading is not None:
                 sections.append((heading, "\n".join(buf)))
@@ -324,7 +397,14 @@ def find_sub(subs, keyword: str):
 
 
 def md_cell(text: str) -> str:
-    return re.sub(r"\r\n?|\n", " ", str(text).replace("|", "\\|"))
+    """Texto livre numa célula: `|` não abre coluna, quebra vira espaço e `{{` não vira marcador por preencher (G0)."""
+    text = re.sub(r"\{(?=\{)", r"{\\", str(text).replace("|", "\\|"))
+    return re.sub(r"\r\n?|\n", " ", text)
+
+
+def cell_text(cell: str) -> str:
+    """O texto original de uma célula escrita com md_cell."""
+    return re.sub(r"\{\\(?=\{)", "{", cell.replace("\\|", "|"))
 
 
 # ---------------------------------------------------------------- globs
@@ -462,8 +542,8 @@ def plan_test_ids(doc: Doc):
 
 PRIVATE_BANNER = "MODO PRIVADO"
 # Comandos que gravam registros: em modo privado, cada um termina com um commit no git do spec_root.
-RECORD_COMMANDS = {"new", "new-adr", "set", "gate", "impede", "resolve", "index", "upgrade", "living-docs",
-                   "whats-new"}
+RECORD_COMMANDS = {"new", "new-adr", "set", "gate", "impede", "resolve", "finding", "guard", "index", "upgrade",
+                   "living-docs", "whats-new", "approve"}
 
 
 def normalize_remote(url: str) -> str:
@@ -542,6 +622,7 @@ class Project:
         base = self.spec_root if mode else root / "docs"
         self.specs_dir = base / "specs"
         self.adr_dir = base / "adr"
+        self.mandates_dir = base / "mandates"
         self.config_path = (self.spec_root if mode else self.specs_dir) / "sdd-config.yml"
         self.config = self._load_config()
         self.specs = {}
@@ -594,7 +675,7 @@ class Project:
         docs = self.cfg_list("root_docs", DEFAULT_ROOT_DOCS) + [self.cfg("changelog", "CHANGELOG.md")]
         if not self.private:
             docs += [v.strip() for v in self.cfg_map("living_docs").values() if isinstance(v, str)]
-        return self.cfg_list("scope_exempt", DEFAULT_SCOPE_EXEMPT) + [d for d in docs if d]
+        return self.cfg_list("scope_exempt", DEFAULT_SCOPE_EXEMPT) + [MANDATES_SCOPE] + [d for d in docs if d]
 
     def max_parallel(self) -> int:
         try:
@@ -776,7 +857,7 @@ def cmd_private(project: Project, action: str, spec_root, sync):
 
 
 LEAK_SECTION_TITLES = ("Mapa de Comportamentos", "Registro de Gates", "Relatório de Entrega",
-                       "Registro de Impedimentos", "Questões em Aberto", "Definição de Pronto")
+                       "Registro de Impedimentos", FINDINGS_SECTION, "Questões em Aberto", "Definição de Pronto")
 TEAM_HOOK_MARKERS = ((".husky", "husky"), ("lefthook.yml", "lefthook"), (".lefthook.yml", "lefthook"),
                      (".pre-commit-config.yaml", "pre-commit"))
 
@@ -1163,15 +1244,21 @@ def validate(project: Project, only=None):
     for level, subject, msg in project.load_issues:
         if only is None or subject in only:
             add(level, subject, msg)
+    pending = defaultdict(list)  # uma vez por execução: a repetição olha os achados do projeto inteiro
+    for sid, item in pending_findings(project):
+        pending[sid].append((sid, item))
     for sid in sorted(project.specs):
         if only is None or sid in only:
-            validate_spec(project, project.specs[sid], add)
+            validate_spec(project, project.specs[sid], add, pending[sid])
     for cycle in find_cycles(project):
         if only is None or any(n in only for n in cycle):
             add("ERROR", cycle[0], "ciclo em depends_on: " + " → ".join(cycle))
     for aid in sorted(project.adrs):
         if only is None or aid in only:
             validate_adr(project, project.adrs[aid], add)
+    if only and not only.isdisjoint(project.specs):  # sem `only`, o validate_config já confere
+        for problem in security_settings(project)[1] + property_settings(project)[1] + approver_settings(project)[1]:
+            add("ERROR", "sdd-config", problem)
     if only is None:
         validate_config(project, add)
         validate_change_flow(project, add)
@@ -1718,6 +1805,12 @@ def validate_change_flow(project: Project, add):
                              "— prefira merge commit (ADR de fluxo de mudança) ou registre o commit final no G5")
 
 
+def h2_automatic(project: Project) -> bool:
+    """A política auto-on-green está ligada e tem a aprovação de uma pessoa registrada."""
+    return (project.cfg("h2_policy") == "auto-on-green" and bool(project.cfg("h2_policy_approved_by"))
+            and valid_date(project.cfg("h2_policy_approved_at")))
+
+
 def validate_config(project: Project, add):
     t = project.tracker()
     if t["provider"] != "none":
@@ -1731,28 +1824,31 @@ def validate_config(project: Project, add):
         if missing:
             add("WARN", "sdd-config", f"tracker.issue_types sem mapeamento para: {', '.join(missing)}")
     h1 = project.cfg("h1_policy", "chat")
-    if h1 not in ("chat", "pr-approval"):
-        add("ERROR", "sdd-config", f"h1_policy '{h1}' inválida (chat | pr-approval)")
+    if h1 not in H1_POLICIES:
+        add("ERROR", "sdd-config", f"h1_policy '{h1}' inválida ({' | '.join(H1_POLICIES)})")
     elif h1 == "pr-approval":
         for sid, doc in sorted(project.specs.items()):
             if doc.status in APPROVED_PLUS and not doc.legacy and not doc.scalar("approved_via"):
-                add("WARN", sid, "h1_policy pr-approval: registre approved_via (ex: \"PR #12\") com o revisor em approved_by")
+                add("WARN", sid, "h1_policy pr-approval: registre approved_via (o link https:// do PR) com o revisor em approved_by")
     policy = project.cfg("h2_policy", "per-wave")
-    policy_approved = bool(project.cfg("h2_policy_approved_by") and valid_date(project.cfg("h2_policy_approved_at")))
+    automatic = h2_automatic(project)
     if policy not in ("per-wave", "auto-on-green"):
         add("ERROR", "sdd-config", f"h2_policy '{policy}' inválida (per-wave | auto-on-green)")
-    elif policy == "auto-on-green" and not policy_approved:
+    elif policy == "auto-on-green" and not automatic:
         add("ERROR", "sdd-config", "h2_policy auto-on-green exige h2_policy_approved_by e h2_policy_approved_at (decisão humana registrada)")
     h2_texts = defaultdict(list)
     for sid, doc in sorted(project.specs.items()):
         evidence = ((gate_table(doc) or {}).get("H2") or {}).get("evidence", "")
         if evidence and not evidence.startswith("política auto-on-green") and not doc.legacy:
             h2_texts[re.sub(r"\s+", " ", evidence.lower())].append(sid)
-    policy_declared = policy == "auto-on-green" and policy_approved
     for evidence, sids in h2_texts.items():
-        if len(sids) >= 3 and not policy_declared:
+        if len(sids) >= 3 and not automatic:
             add("WARN", "sdd-config", f"H2 com o mesmo texto em {len(sids)} specs ('{evidence[:50]}') — se é uma autorização "
                                       "permanente, declare h2_policy: auto-on-green no sdd-config.yml em vez de repeti-la")
+    for problem in (suite_config_problems(project) + guardrail_settings(project)[1] + security_settings(project)[1]
+                    + property_settings(project)[1] + release_settings(project)[1] + autonomy_settings(project)[1]
+                    + approver_settings(project)[1] + command_problems(project) + machine_settings(project)[1]):
+        add("ERROR", "sdd-config", problem)
     fields = set(re.findall(r"\{(\w+)\}", project.cfg("pr_title", PR_TITLE_DEFAULT)))
     if fields - PR_TITLE_FIELDS:
         add("ERROR", "sdd-config", f"pr_title com campos desconhecidos: {', '.join(sorted(fields - PR_TITLE_FIELDS))} "
@@ -1765,7 +1861,7 @@ def validate_config(project: Project, add):
                                       "— rode `vendor --force` para atualizar")
 
 
-def validate_spec(project: Project, doc: Doc, add):
+def validate_spec(project: Project, doc: Doc, add, pending=()):
     sid = doc.id
     if not SPEC_ID_RE.match(sid):
         add("ERROR", sid or doc.path.name, "id inválido (esperado SPEC-NNNN)")
@@ -1787,6 +1883,9 @@ def validate_spec(project: Project, doc: Doc, add):
         shown = ", ".join(p[:40] for p in placeholders[:4]) + (" …" if len(placeholders) > 4 else "")
         add("ERROR", sid, f"{len(placeholders)} marcador(es) {{{{...}}}} não preenchido(s): {shown}")
     validate_refs(project, doc, add)
+    changed = contract_problem(project, doc)
+    if changed:
+        add("ERROR", sid, changed)
     if doc.legacy:
         if doc.status in OPEN:
             add("WARN", sid, "spec legada aberta — reescreva no template atual (depends_on, touches, seções) e remova `legacy`")
@@ -1809,6 +1908,7 @@ def validate_spec(project: Project, doc: Doc, add):
             add("ERROR", sid, f"seção vazia: '{keyword}'")
     validate_questions(doc, add)
     validate_impediments(project, doc, add)
+    validate_findings(project, doc, add, pending)
     if doc.tier == "epic":
         validate_epic(project, doc, add)
     else:
@@ -1926,6 +2026,8 @@ def validate_executable(project: Project, doc: Doc, add):
             add("WARN", sid, "outra spec consome o contrato desta spec lite — contrato público pede tier full")
         if user_facing == "true" and "E2E" not in kinds:
             add("WARN", sid, "defeito em jornada de usuário: o teste de regressão deveria ser E2E (E2E-xx)")
+    validate_abuse_cases(project, doc, defined, add)
+    validate_properties(project, doc, defined, add)
 
     checklist = doc.section("Checklist")
     if checklist is not None:
@@ -2007,7 +2109,9 @@ def validate_delivery(doc: Doc, defined, add):
 def validate_contract_map(doc: Doc, defined, add):
     sid = doc.id
     content = COMMENT_RE.sub("", doc.section("Contrato") or "")
-    tables = [(h, rows) for h, rows in parse_tables(content) if any(norm(c) == "testes" for c in h)]
+    others = abuse_cases(doc)[1] + properties(doc)[1]  # conferidos em validate_abuse_cases e validate_properties
+    tables = [(h, rows) for h, rows in parse_tables(content)
+              if any(norm(c) == "testes" for c in h) and (h, rows) not in others]
     if not tables:
         add("ERROR", sid, "contrato sem 'Mapa de Comportamentos' (tabela com coluna 'Testes')")
         return
@@ -2024,6 +2128,474 @@ def validate_contract_map(doc: Doc, defined, add):
             missing = [r for r in refs if r not in defined]
             if missing:
                 add("ERROR", sid, f"comportamento '{label}' referencia teste ausente do plano: {', '.join(missing)}")
+
+
+def security_settings(project: Project):
+    """(valores de `security`, problemas): valor ausente ou inválido fica com o padrão, e o inválido vira problema."""
+    path = project.config_path
+    settings = dict(SECURITY_DEFAULTS)
+    problems = block_problems(path.read_text(encoding="utf-8"), "security") if path.exists() else []
+    config = project.config.get("security")
+    if config in (None, "", "{}"):
+        return settings, problems
+    if not isinstance(config, dict):
+        return settings, [*problems, f"security precisa ser um mapa com {', '.join(SECURITY_DEFAULTS)}"]
+    problems += [f"security.{key}: chave desconhecida (use {', '.join(SECURITY_DEFAULTS)})"
+                 for key in config if key not in SECURITY_DEFAULTS]
+    cases = config.get("cases", "")
+    if cases in SECURITY_POLICIES:
+        settings["cases"] = cases
+    elif cases != "":
+        problems.append(f"security.cases '{cases}' inválido ({' | '.join(SECURITY_POLICIES)})")
+    for key in ("extra", "waived"):
+        value = config.get(key, "")
+        if isinstance(value, dict):
+            settings[key] = value
+        elif value not in ("", "{}"):
+            problems.append(f"security.{key} precisa ser um mapa, com um gatilho por linha (gatilho: \"texto\")")
+    known = [*SECURITY_TRIGGERS, *settings["extra"]]
+    unexplained = [t for t, reason in settings["waived"].items() if not isinstance(reason, str) or not reason.strip()]
+    problems += [f"security.waived.{t}: dispensa sem motivo" for t in unexplained]
+    problems += [f"security.waived.{t}: gatilho desconhecido (use {', '.join(known)})"
+                 for t in settings["waived"] if t not in known]
+    settings["waived"] = {t: reason for t, reason in settings["waived"].items() if t not in unexplained}
+    paths = config.get("paths", "")
+    if isinstance(paths, dict):
+        settings["paths"] = {t: patterns for t, patterns in paths.items() if t in known and is_path_list(patterns)}
+        problems += [f"security.paths.{t}: " + ("precisa de uma lista de caminhos, sem item vazio (ex: [\"src/pasta/**\"])"
+                                                if t in known else f"gatilho desconhecido (use {', '.join(known)})")
+                     for t in paths if t not in settings["paths"]]
+    elif paths not in ("", "{}"):
+        problems.append("security.paths precisa ser um mapa, com um gatilho por linha (gatilho: [\"caminho\"])")
+    scans = config.get("scans", "")
+    if isinstance(scans, dict) and scans:
+        settings["scans"] = scans
+        problems += scan_problems(scans)
+    elif scans not in ("", "{}", {}):  # {}: nenhuma linha lida, e block_problems já apontou cada uma
+        problems.append("security.scans precisa ser um mapa, com uma camada por linha (camada: \"comando\")")
+    return settings, problems
+
+
+def is_path_list(value) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(p, str) and p.strip() for p in value)
+
+
+def security_path_results(project: Project, doc: Doc, files) -> list:
+    """Linhas do G4 de `security.paths` (SPEC-0134): a configuração inválida e, por gatilho, os arquivos alterados que casam
+    com ele sem a declaração ou sem o caso de abuso na spec. O arquivo e o gatilho vêm primeiro: a evidência corta o fim."""
+    settings, problems = security_settings(project)
+    results = [("FAIL", "G4", problem) for problem in problems]
+    if settings["cases"] == "off":
+        return results
+    old_spec = "security" not in doc.meta and doc.status in APPROVED_PLUS  # aprovada antes de o campo existir: só avisa
+    level = "FAIL" if settings["cases"] == "fail" and not old_spec else "WARN"
+    declared = doc.list("security")
+    covered = {dict(zip([norm(c) for c in header], row)).get("gatilho") for header, rows in abuse_cases(doc)[1] for row in rows}
+    for trigger, patterns in settings["paths"].items():
+        # Com a barra: submódulo ou link no lugar da pasta aparece no git só com o nome dela.
+        found = [f for f in files if matches_any(f, patterns) or matches_any(f + "/", patterns)]
+        if not found or trigger in settings["waived"] or (trigger in declared and trigger in covered):
+            continue
+        more = f" (e mais {len(found) - 1})" if len(found) > 1 else ""
+        missing = "não tem caso de abuso para ele" if trigger in declared else "não declara esse gatilho"
+        results.append((level, "G4", f"{found[0]}{more} é '{trigger}', e a spec {missing}"))
+    return results
+
+
+def property_settings(project: Project):
+    """(valores de `properties`, problemas). Sem a chave, a política é `off`; no bloco, valor ausente ou inválido fica com o
+    padrão, e o inválido vira problema."""
+    path = project.config_path
+    settings = dict(PROPERTY_DEFAULTS)
+    problems = block_problems(path.read_text(encoding="utf-8"), "properties") if path.exists() else []
+    if "properties" not in project.config:
+        return {**settings, "policy": "off"}, problems
+    config = project.config["properties"]
+    if config in (None, "", "{}"):
+        return settings, problems
+    if not isinstance(config, dict):
+        return settings, [*problems, f"properties precisa ser um mapa com {', '.join(PROPERTY_DEFAULTS)}"]
+    problems += [f"properties.{key}: chave desconhecida (use {', '.join(PROPERTY_DEFAULTS)})"
+                 for key in config if key not in PROPERTY_DEFAULTS]
+    policy = config.get("policy", "")
+    if policy in SECURITY_POLICIES:
+        settings["policy"] = policy
+    elif policy != "":
+        problems.append(f"properties.policy '{policy}' inválido ({' | '.join(SECURITY_POLICIES)})")
+    known = [*SECURITY_TRIGGERS, *security_settings(project)[0]["extra"]]
+    triggers = config.get("triggers", "")
+    if isinstance(triggers, list):
+        settings["triggers"] = [t for t in triggers if t in known]
+        problems += [f"properties.triggers: gatilho '{t}' desconhecido (use {', '.join(known)}, ou declare em security.extra)"
+                     for t in triggers if t not in known]
+    elif triggers != "":
+        problems.append("properties.triggers precisa ser uma lista de gatilhos (ex: [dinheiro])")
+    return settings, problems
+
+
+def doubt_sources_problem(sources) -> str:
+    """Por que a ordem de consulta das dúvidas não vale; "" = vale."""
+    if not isinstance(sources, list) or not sources:
+        return f"precisa ser uma lista numa ordem de consulta (ex: [{', '.join(DOUBT_SOURCES)}])"
+    unknown = [str(s) for s in sources if s not in DOUBT_SOURCES]
+    if unknown:
+        return f"fonte desconhecida: {', '.join(unknown)} (use {', '.join(DOUBT_SOURCES)})"
+    if len(set(sources)) < len(sources):
+        return "fonte repetida"
+    return "" if sources[0] == "adr" else "adr é sempre a primeira fonte e não pode sair"
+
+
+def approver_settings(project: Project):
+    """(nomes de quem pode aprovar, problemas) de `approvers`. Sem a chave, ou com a lista vazia, qualquer nome vale."""
+    path = project.config_path
+    problems = block_problems(path.read_text(encoding="utf-8"), "approvers") if path.exists() else []
+    items = project.config.get("approvers", "") or []
+    if not isinstance(items, list):
+        return [], problems or ["approvers precisa ser uma lista (ex: [ana=plataforma:login])"]
+    matches = [APPROVER_RE.fullmatch(item) if isinstance(item, str) else None for item in items]
+    problems += [f"approvers: '{printable(str(item))}' inválido (use nome=plataforma:login)"
+                 for item, match in zip(items, matches) if not match]
+    if not items and not problems and project.cfg("h1_policy") == "pr-comment":
+        problems.append("approvers vazio: h1_policy pr-comment precisa dizer de quem é o comentário que vale "
+                        "(ex: [ana=plataforma:login])")
+    return [match.group(1).strip() for match in matches if match], problems
+
+
+def recheck_minutes(project: Project):
+    """(minutos, problema) de autonomy.approvals_recheck_minutes. Sem a chave, ou com valor inválido, o padrão."""
+    value = project.cfg_map("autonomy").get("approvals_recheck_minutes", "")
+    if value == "":
+        return RECHECK_MINUTES, ""
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,5}", value):
+        return int(value), ""
+    return RECHECK_MINUTES, "autonomy.approvals_recheck_minutes precisa ser um número inteiro de minutos acima de zero (ex: 30)"
+
+
+def extra_rehearsal(project: Project):
+    """(comandos de autonomy.rehearsal, problema). Os itens que valem vêm mesmo com problema: o relatório não pode perder uma recusa."""
+    value = project.cfg_map("autonomy").get("rehearsal", "") or []
+    items = value if isinstance(value, list) else []
+    commands = [item.strip() for item in items if isinstance(item, str) and item.strip()]
+    if isinstance(value, list) and len(commands) == len(value):
+        return commands, ""
+    return commands, "autonomy.rehearsal precisa ser uma lista de comandos em texto, sem item vazio (ex: [\"pytest -q tests/rapidos\"])"
+
+
+def autonomy_settings(project: Project):
+    """(ordem de consulta das dúvidas, problemas) de `autonomy`. Sem a chave, a ordem padrão."""
+    path = project.config_path
+    problems = block_problems(path.read_text(encoding="utf-8"), "autonomy") if path.exists() else []
+    config = project.config.get("autonomy", "")
+    if config in ("", "{}"):
+        return list(DOUBT_SOURCES), problems
+    if not isinstance(config, dict):
+        return list(DOUBT_SOURCES), [*problems, "autonomy precisa ser um mapa com doubt_sources"]
+    known = ("doubt_sources", "approvals_recheck_minutes", "rehearsal")
+    problems += [f"autonomy.{key}: chave desconhecida (use {', '.join(known)})" for key in config if key not in known]
+    problems += filter(None, [recheck_minutes(project)[1], extra_rehearsal(project)[1]])
+    sources = config.get("doubt_sources", "")
+    problem = doubt_sources_problem(sources) if sources != "" else ""
+    if problem:
+        problems.append(f"autonomy.doubt_sources: {problem}")
+    return list(DOUBT_SOURCES) if sources == "" or problem else sources, problems
+
+
+def command_problems(project: Project, keys=MACHINE_COMMANDS) -> list:
+    """Por que estes comandos não valem: não são um comando, ou o leitor de YAML os leria pela metade e rodaria outro."""
+    path = project.config_path
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    problems = [problem for key in keys for problem in block_problems(text, key)]
+    for key in keys:
+        if not isinstance(project.config.get(key, ""), str):
+            problems.append(f"{key} precisa ser um texto")
+        elif NOT_A_COMMAND_RE.fullmatch(project.cfg(key)):
+            problems.append(f"{key}: '{project.cfg(key)}' não é um comando (para desligar, deixe vazio)")
+    return problems
+
+
+def machine_settings(project: Project):
+    """(limites de MACHINE_DEFAULTS, problemas) de `machine`. O item que falta ou não vale fica com o padrão."""
+    path, limits = project.config_path, dict(MACHINE_DEFAULTS)
+    problems = block_problems(path.read_text(encoding="utf-8"), "machine") if path.exists() else []
+    config = project.config.get("machine", "")
+    if config in ("", "{}"):
+        return limits, problems
+    if not isinstance(config, dict):
+        return limits, [*problems, f"machine precisa ser um mapa com {', '.join(MACHINE_DEFAULTS)}"]
+    for key, value in config.items():
+        if key not in MACHINE_DEFAULTS:
+            problems.append(f"machine.{key}: chave desconhecida (use {', '.join(MACHINE_DEFAULTS)})")
+        elif not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,9}", value) or (key.endswith("_pct") and int(value) > 100):
+            what = "de 0 a 100" if key.endswith("_pct") else "a partir de 0"
+            problems.append(f"machine.{key}: '{short(str(value), 40)}' inválido (use um número inteiro {what}; 0 desliga)")
+        else:
+            limits[key] = int(value)
+    return limits, problems
+
+
+def release_config(text: str):
+    """(valores de RELEASE_DEFAULTS, problemas) de um sdd-config. Valor inválido fica com o padrão e vira problema."""
+    config, settings = parse_yaml_subset(text), dict(RELEASE_DEFAULTS)
+    problems = [problem for key in RELEASE_DEFAULTS for problem in block_problems(text, key)]
+    for key in RELEASE_DEFAULTS:
+        value = config.get(key, "")
+        if not isinstance(value, str):
+            problems.append(f"{key} precisa ser um texto")
+        elif key == "index_policy" and value and value not in INDEX_POLICIES:
+            problems.append(f"index_policy '{value}' inválida ({' | '.join(INDEX_POLICIES)})")
+        elif value.strip():
+            settings[key] = value.strip()
+    return settings, problems
+
+
+def release_settings(project: Project):
+    """O release_config do projeto. No modo privado a política não vale: o índice não está no repositório do time."""
+    path = project.config_path
+    return release_config("" if project.private or not path.exists() else path.read_text(encoding="utf-8"))
+
+
+def block_problems(text: str, key: str) -> list:
+    """Linhas da chave `key` do sdd-config que o leitor de YAML perderia sem aviso: a cobrança sumiria e o gate passaria."""
+    key_re = re.compile(rf"""([\s\ufeff]*)(["']?{key}["']?)(?=\s*:)""")
+    probe = f"{key}-em-teste"
+    lines, starts, problems = text.splitlines(), [], []
+    for i, line in enumerate(lines):
+        match = key_re.match(line)
+        if not match:
+            continue
+        # Onde o leitor põe esta linha? Troca o nome da chave por um que não existe e procura no resultado.
+        probed = match.group(1) + probe + line[match.end():]
+        config = parse_yaml_subset("\n".join([*lines[:i], probed, *lines[i + 1:]]))
+        if probe in config and match.group(2) == key:
+            starts.append(i)
+        elif probe in config or probe not in str(config):  # senão, é de outro bloco (ex: pillars.extra)
+            problems.append(f"{key}, linha {i + 1}: chave não lida (escreva {key}: sem aspas nem recuo, com espaço "
+                            "antes do valor)")
+    if len(starts) > 1:
+        problems.append(f"{key} repetido na linha {starts[1] + 1}: só um bloco é lido")
+    elif starts:
+        problems += [f"{key}, linha {number}{f' ({name})' if name else ''}: {problem}"
+                     for number, name, problem in unread_block_lines(lines, starts[0])]
+    return problems
+
+
+def unread_block_lines(lines: list, start: int) -> list:
+    """[(linha, chave, problema)] do bloco que começa em lines[start], com mapas e listas em qualquer nível: o que o leitor de
+    YAML ignoraria ou leria pela metade. As linhas abaixo de uma com problema não são conferidas."""
+    problems, opened, skip = [], False, None
+    base = len(lines[start]) - len(lines[start].lstrip(" "))
+    levels = [(base, False, set())]  # (recuo, é lista, chaves já vistas)
+    for number, raw in enumerate(lines[start:], start + 1):
+        line, indent = raw.strip(), len(raw) - len(raw.lstrip(" "))
+        if not line or line.startswith("#"):
+            continue
+        tab = raw[indent].isspace()  # o leitor só conta espaços: a linha mudaria de nível
+        if number > start + 1 and indent <= base and not tab:
+            break  # próxima chave de fora do bloco
+        if skip is not None and (tab or indent > skip):
+            continue
+        item = line == "-" or line.startswith("- ")
+        if opened and (indent > levels[-1][0] or (item and indent == levels[-1][0])):
+            levels.append((indent, item, set()))
+        while len(levels) > 1 and (indent < levels[-1][0] or (levels[-1][1] and indent == levels[-1][0] and not item)):
+            levels.pop()
+        level, in_list, names = levels[-1]
+        key = None if in_list else YAML_KEY_RE.match(line)
+        name = key.group(1) if key else ""
+        value = line[1:].strip() if in_list else (key.group(2) or "").strip() if key else ""
+        opened = bool(key) and (not value or value.startswith("#"))  # só uma chave vazia tem linhas abaixo dela
+        if tab:
+            problem = "recuo com tabulação (use espaços)"
+        elif indent != level:
+            problem = "recuo diferente do das linhas irmãs, ou valor em mais de uma linha"
+        elif not in_list and not key:
+            problem = "chave não reconhecida (sem aspas, com espaço depois dos dois-pontos)"
+        elif key and name in names:
+            problem = "chave repetida"
+        else:
+            problem = text_problem(value) or (flow_list_problem(value) if value.startswith("[") else "")
+        names.add(name)
+        skip = indent if problem else None
+        if problem:
+            problems.append((number, name, problem))
+    return problems
+
+
+def scan_problems(scans: dict) -> list:
+    known, problems = [layer for layers in SCAN_LAYERS.values() for layer in layers], []
+    for layer, value in scans.items():
+        where = f"security.scans.{layer}"
+        if layer not in known:
+            problems.append(f"{where}: camada desconhecida (use {', '.join(known)})")
+        elif not isinstance(value, str):
+            problems.append(f"{where} precisa ser um comando em texto, numa linha")
+        elif scan_waiver(value) == "":
+            problems.append(f"{where}: dispensa sem motivo (escreva \"N/A — motivo\")")
+    return problems
+
+
+def scan_waiver(value: str):
+    """Motivo da dispensa ("" quando falta), ou None se o valor não é uma dispensa."""
+    match = SCAN_WAIVER_RE.match(value.strip())
+    return match.group(1).strip(" \t.:;*—–-") if match else None
+
+
+def contract_subsections(doc: Doc) -> list:
+    """Subseções do contrato (`full`) ou da mudança proposta (`lite`), sem comentários nem blocos de código."""
+    parent = doc.section("Contrato" if doc.tier == "full" else "Mudança Proposta") or ""
+    return parse_subsections(FENCE_RE.sub("", COMMENT_RE.sub("", parent)))
+
+
+def abuse_cases(doc: Doc):
+    """(texto, tabelas) da seção Casos de Abuso; ("", []) sem a seção."""
+    text = find_sub(contract_subsections(doc), ABUSE_SECTION) or ""
+    return text, [(h, rows) for h, rows in parse_tables(text) if {"caso", "gatilho"} & {norm(c) for c in h}]
+
+
+def written_reason(text: str) -> bool:
+    """O texto depois de "N/A" ou "Nenhuma" diz um motivo? Vazio, "motivo", "N/A" e o exemplo das mensagens não dizem."""
+    text = text.strip(" \t.…:;*—–-\"'`“”‘’()<>")
+    return norm(text) not in ("", "motivo", "n/a", norm(NO_ABUSE_EXAMPLE), norm(NO_PROPERTY_EXAMPLE))
+
+
+def line_cells(line: str) -> list:
+    return [c.strip() for c in CELL_SPLIT_RE.split(line.strip())]
+
+
+def is_property_table(rows) -> bool:
+    """Ao menos duas colunas do contrato numa linha, ou alguma célula INV-N: senão, a tabela é de outro assunto."""
+    columns = {norm(c) for c in PROPERTY_COLUMNS}
+    return any(len(columns & {norm(c) for c in row}) >= 2 or any(PROPERTY_ID_RE.search(c) for c in row) for row in rows)
+
+
+def properties(doc: Doc):
+    """(texto, tabelas, linhas não lidas) das seções Propriedades. O título é exato, com ou sem número: `find_sub` acharia
+    "Propriedades do evento". Da seção de outro assunto só vem o texto."""
+    sections = [content for heading, content in contract_subsections(doc)
+                if norm(re.sub(r"^[\d.]+\s+", "", heading)) == norm(PROPERTIES_SECTION)]
+    tables, unread = [], []
+    for text in sections:
+        lines = [line.strip() for line in text.split("\n") if CELL_SPLIT_RE.search(line)]
+        if not is_property_table(map(line_cells, lines)):
+            continue
+        found = [(h, rows) for h, rows in parse_tables(text) if is_property_table([h, *rows])]
+        read = [["", *row, ""] for _, rows in found for row in rows]
+        lost = unread_rows(text)
+        tables += found
+        unread += [line for line in lines
+                   if line in lost or (PROPERTY_ID_RE.search(line) and line_cells(line) not in read)]
+    return "\n".join(sections), tables, unread
+
+
+def unread_rows(text: str) -> list:
+    """Linhas de tabela que o parse_tables não lê: sem a barra do começo ou do fim, ou em bloco sem cabeçalho e separadora.
+    A linha sem barra corta a tabela; só ela é apontada, porque as de baixo voltam a ser lidas com a correção."""
+    unread = []
+    for paragraph in re.split(r"\n\s*\n", text):
+        lines = [line.strip() for line in paragraph.split("\n")]
+        if not any(line.startswith("|") for line in lines):
+            continue  # texto comum com `|` no meio
+        broken, blocks = [], [[]]
+        for line in lines:
+            if line.startswith("|") and line.endswith("|") and len(line) > 1:
+                blocks[-1].append(line)
+                continue
+            blocks.append([])
+            if CELL_SPLIT_RE.search(line) and re.search(r"\w", line):
+                broken.append(line)
+        unread += broken or [line for block in blocks if not parse_tables("\n".join(block))
+                             for line in block if re.search(r"\w", line)]
+    return unread
+
+
+def check_rows(doc: Doc, section: str, prefix: str, id_column: str, tables, unread, defined, row_problem, add) -> list:
+    """Confere as tabelas de uma seção (linhas não lidas, IDs `prefix`-NN e testes do plano) e devolve as linhas preenchidas, cada
+    uma como {coluna: célula}. `row_problem(linha)` diz o problema das colunas próprias da seção, ou ""."""
+    sid, id_re = doc.id, re.compile(rf"{prefix}-\d{{2,}}")
+    seen, filled = set(), []
+    for line in unread:
+        rid = id_re.search(line)
+        add("ERROR", sid, f"{section}: linha fora da tabela ({rid.group() if rid else line[:60]}) — confira as barras "
+                          "do começo e do fim, a linha separadora e linhas em branco no meio")
+    for header, rows in tables:
+        cols = [norm(c) for c in header]
+        for number, row in enumerate(rows, start=1):
+            if not any(row):
+                continue
+            item = dict(zip(cols, row))
+            rid = item.get(id_column, "")
+            where = f"{section}, linha {number} ({rid or 'sem ID'})"
+            if not id_re.fullmatch(rid):
+                add("ERROR", sid, f"{where}: ID inválido (esperado {prefix}-NN)")
+            elif rid in seen:
+                add("ERROR", sid, f"{where}: ID repetido")
+            problem = row_problem(item)
+            if problem:
+                add("ERROR", sid, f"{where}: {problem}")
+            refs = TEST_ID_RE.findall(item.get("testes", ""))
+            missing = [r for r in refs if r not in defined]
+            if not refs:
+                add("ERROR", sid, f"{where}: sem teste associado")
+            elif missing:
+                add("ERROR", sid, f"{where}: teste ausente do plano: {', '.join(missing)}")
+            seen.add(rid)
+            filled.append(item)
+    return filled
+
+
+def validate_abuse_cases(project: Project, doc: Doc, defined, add):
+    """A tabela é conferida sempre que existe; a falta de declaração ou de caso, só em spec `proposed` (security.cases)."""
+    sid, settings = doc.id, security_settings(project)[0]
+    known = [*SECURITY_TRIGGERS, *settings["extra"]]
+    unknown = f"desconhecido (use {', '.join(known)}, ou declare em security.extra)"
+
+    def trigger_problem(item):
+        trigger = item.get("gatilho", "")
+        return "" if trigger in known else f"gatilho '{trigger}' {unknown}"
+
+    text, tables = abuse_cases(doc)
+    cases = check_rows(doc, ABUSE_SECTION, "AB", "caso", tables, unread_rows(text), defined, trigger_problem, add)
+    covered = {item.get("gatilho", "") for item in cases}
+
+    if doc.status != "proposed" or settings["cases"] == "off":
+        return
+    level = "ERROR" if settings["cases"] == "fail" else "WARN"
+    declared = doc.list("security")
+    if not declared:
+        add(level, sid, f"security não declarado: liste os gatilhos da mudança ({', '.join(known)}) ou use none")
+    elif declared == ["none"]:
+        reasons = re.findall(r"^[ \t>*-]*N/A\b(.*)", text, re.MULTILINE)
+        if cases:
+            add(level, sid, f"security: none junto de casos em {ABUSE_SECTION}: declare os gatilhos deles ou tire os casos")
+        elif not any(map(written_reason, reasons)):
+            add(level, sid, f"security: none sem motivo: na seção {ABUSE_SECTION} escreva \"N/A — <{NO_ABUSE_EXAMPLE}>\"")
+    else:
+        for trigger in declared:
+            if trigger not in covered and trigger not in settings["waived"]:
+                add(level, sid, f"security: gatilho '{trigger}' "
+                                + (f"sem caso em {ABUSE_SECTION}" if trigger in known else unknown))
+
+
+def validate_properties(project: Project, doc: Doc, defined, add):
+    """A tabela é conferida sempre que existe; a falta da seção, só em spec `proposed` com um gatilho de properties.triggers."""
+    def origin_problem(item):
+        return "" if item.get("origem", "").strip(" —–-") else "sem origem (de onde vem a regra)"
+
+    text, tables, unread = properties(doc)
+    rows = check_rows(doc, PROPERTIES_SECTION, "INV", "id", tables, unread, defined, origin_problem, add)
+    declared = bool(rows or unread)  # linha não lida já é erro: não falta a seção, falta corrigir
+    reasons = NO_PROPERTY_RE.findall(text)
+    if declared and reasons:
+        add("ERROR", doc.id, f"{PROPERTIES_SECTION}: \"Nenhuma\" junto de propriedade declarada: deixe só uma das duas")
+    settings = property_settings(project)[0]
+    if doc.status != "proposed" or settings["policy"] == "off" or declared or any(map(written_reason, reasons)):
+        return
+    waived = security_settings(project)[0]["waived"]
+    asking = [t for t in doc.list("security") if t in settings["triggers"] and t not in waived]
+    if asking:
+        add("ERROR" if settings["policy"] == "fail" else "WARN", doc.id,
+            f"{PROPERTIES_SECTION}: seção ausente ou vazia, pedida por {', '.join(asking)}: declare ao menos uma propriedade "
+            f"com teste ou escreva \"Nenhuma — <{NO_PROPERTY_EXAMPLE}>\"")
 
 
 def gate_status(cell: str) -> str:
@@ -2053,23 +2625,25 @@ def normalize_imp_type(value: str):
     return next((t for t in IMPEDIMENT_TYPES if norm(t) == key), None)
 
 
-def impediments(doc: Doc):
-    content = doc.section("Registro de Impedimentos")
-    if content is None:
-        return []
+def record_rows(content: str, columns) -> list:
+    """Linhas de um registro da spec (impedimentos, achados) como dicts com todas as `columns`."""
     items = []
-    for header, rows in parse_tables(COMMENT_RE.sub("", content)):
+    for header, rows in parse_tables(content):
         cols = [norm(c) for c in header]
         if "id" not in cols:
             continue
-        idx = {name: cols.index(norm(name)) for name in IMPEDIMENT_COLUMNS if norm(name) in cols}
+        idx = {name: cols.index(norm(name)) for name in columns if norm(name) in cols}
         for row in rows:
-            item = {name: (row[i].strip().replace("\\|", "|") if i < len(row) else "") for name, i in idx.items()}
-            for name in IMPEDIMENT_COLUMNS:
+            item = {name: (cell_text(row[i].strip()) if i < len(row) else "") for name, i in idx.items()}
+            for name in columns:
                 item.setdefault(name, "")
             if item["ID"]:
                 items.append(item)
     return items
+
+
+def impediments(doc: Doc):
+    return record_rows(COMMENT_RE.sub("", doc.section("Registro de Impedimentos") or ""), IMPEDIMENT_COLUMNS)
 
 
 def open_impediments(doc: Doc):
@@ -2088,15 +2662,19 @@ def impediment_label(item) -> str:
     return f"{item['ID']} ({kind} → {item['Responsável'] or '?'}, {age_days(item['Aberto em'])})"
 
 
+def question_lines(doc: Doc) -> list:
+    return COMMENT_RE.sub("", doc.section("Questões em Aberto") or "").split("\n")
+
+
+def open_questions(doc: Doc) -> list:
+    return [line for line in question_lines(doc) if re.match(r"^\s*[-*] \[ \]", line)]
+
+
 def validate_questions(doc: Doc, add):
-    content = doc.section("Questões em Aberto")
-    if content is None:
-        return
-    lines = COMMENT_RE.sub("", content).split("\n")
-    pending = [l for l in lines if re.match(r"^\s*[-*] \[ \]", l)]
+    pending = open_questions(doc)
     if pending:
         add("ERROR", doc.id, f"{len(pending)} questão(ões) em aberto sem resposta — responda e registre antes do H1")
-    for line in lines:
+    for line in question_lines(doc):
         if re.match(r"^\s*[-*] \[[xX]\]", line) and not re.search(r"\s[—–-]\s", line.split("]", 1)[1]):
             add("WARN", doc.id, f"questão marcada sem resposta registrada ('pergunta — resposta'): '{line.strip()[6:60]}'")
 
@@ -2146,6 +2724,126 @@ def validate_impediments(project: Project, doc: Doc, add):
             for ref in ADR_REF_RE.findall(resolution):
                 if ref not in project.adrs:
                     add("ERROR", sid, f"{iid}: resolução cita {ref}, que não existe em docs/adr/")
+
+
+def guardrail_settings(project: Project):
+    """(valores de `guardrails`, problemas): valor ausente ou inválido fica com o padrão, e o inválido vira problema."""
+    settings, problems = dict(GUARDRAIL_DEFAULTS), []
+    config = project.config.get("guardrails")
+    if config in (None, "", "{}"):
+        return settings, problems
+    if not isinstance(config, dict):
+        return settings, [f"guardrails precisa ser um mapa com {', '.join(GUARDRAIL_DEFAULTS)}"]
+    problems += [f"guardrails.{key}: chave desconhecida (use {', '.join(GUARDRAIL_DEFAULTS)})"
+                 for key in config if key not in GUARDRAIL_DEFAULTS]
+    for key in GUARDRAIL_DEFAULTS:
+        value = config.get(key, "")
+        if value == "":
+            continue
+        if key == "policy":
+            valid, expected = value in GUARDRAIL_POLICIES, " | ".join(GUARDRAIL_POLICIES)
+        elif key == "severities":
+            value = value if isinstance(value, list) else [value]
+            valid, expected = all(s in FINDING_SEVERITIES for s in value), f"lista com {', '.join(FINDING_SEVERITIES)}"
+        else:
+            valid, expected = bool(re.fullmatch(r"[0-9]{1,6}", str(value))), "número inteiro de 0 a 999999; 0 desliga"
+            value = int(value) if valid else value
+        if valid:
+            settings[key] = value
+        else:
+            problems.append(f"guardrails.{key} '{value}' inválido ({expected})")
+    return settings, problems
+
+
+def findings(doc: Doc) -> list:
+    """Linhas do Registro de Achados. Sem tirar comentários: o texto de um achado pode citar `<!--`."""
+    return record_rows(doc.section(FINDINGS_SECTION) or "", FINDING_COLUMNS)
+
+
+def findings_by_class(project: Project) -> dict:
+    """classe → [(spec, achado)] do projeto inteiro, do mais antigo ao mais novo (no mesmo segundo: por spec e por ID)."""
+    classes = defaultdict(list)
+    for sid, doc in project.specs.items():
+        for item in findings(doc):
+            classes[item["Classe"]].append((sid, item))
+
+    def order(entry):
+        sid, item = entry
+        return item["Data"], len(sid), sid, len(item["ID"]), item["ID"]
+    return {name: sorted(entries, key=order) for name, entries in classes.items()}
+
+
+def pending_findings(project: Project, spec_id=None) -> list:
+    """[(spec, achado)] que pedem destino e não têm; só os da spec, quando informada. Vazio com `policy: off`.
+    A repetição cobra da ocorrência `repeat_threshold` em diante: as anteriores não mudam."""
+    settings, _ = guardrail_settings(project)
+    if settings["policy"] == "off" or (spec_id and not findings(project.specs[spec_id])):
+        return []
+    return [(sid, item) for entries in findings_by_class(project).values()
+            for position, (sid, item) in enumerate(entries, start=1)
+            if spec_id in (None, sid) and not item["Destino"]
+            and (item["Severidade"] in settings["severities"] or 0 < settings["repeat_threshold"] <= position)]
+
+
+def pending_text(pending) -> str:
+    shown = sorted(pending, key=lambda entry: entry[1]["ID"])
+    return "achado sem destino: " + ", ".join(f"{i['ID']} ({i['Severidade']}, {i['Classe']})" for _, i in shown)
+
+
+def guard_problem(project: Project, spec_id: str, target: str) -> str:
+    """Por que `target` não serve de destino (`<tipo>:<referência>`); "" quando serve."""
+    kind, _, ref = target.partition(":")
+    if kind not in GUARD_TYPES or not ref:
+        return f"'{target}' fora do formato <tipo>:<referência> (tipos: {' | '.join(GUARD_TYPES)})"
+    if kind == "spec" and ref == spec_id:
+        return f"{ref} é a própria spec do achado — cite a spec que vai criar a proteção"
+    if kind == "spec" and ref not in project.specs:
+        return f"{ref} não existe em docs/specs"
+    return ""
+
+
+def validate_findings(project: Project, doc: Doc, add, pending):
+    """`pending` = achados desta spec que pedem destino (pending_findings)."""
+    sid, items, seen = doc.id, findings(doc), set()
+    for item in items:
+        iid, target = item["ID"], item["Destino"]
+        if not ACH_ID_RE.match(iid):
+            add("ERROR", sid, f"achado com ID inválido '{iid}' (esperado ACH-NN)")
+        if iid in seen:
+            add("ERROR", sid, f"achado {iid} duplicado")
+        seen.add(iid)
+        try:  # ida e volta: o strptime sozinho aceita mês e hora sem o zero à esquerda, o que quebraria a ordem
+            dated = dt.datetime.strptime(item["Data"], FINDING_DATE).strftime(FINDING_DATE) == item["Data"]
+        except ValueError:
+            dated = False
+        if not dated:
+            add("ERROR", sid, f"{iid}: 'Data' deve ser data e hora em UTC, como 2026-12-23T14:05:31Z")
+        for column, accepted in (("Origem", FINDING_ORIGINS), ("Severidade", FINDING_SEVERITIES)):
+            if item[column] not in accepted:
+                add("ERROR", sid, f"{iid}: {column} '{item[column]}' inválida ({' | '.join(accepted)})")
+        if not FINDING_CLASS_RE.fullmatch(item["Classe"]):
+            add("ERROR", sid, f"{iid}: Classe '{item['Classe']}' inválida (minúsculas, números e hífens)")
+        if not item["Achado"]:
+            add("ERROR", sid, f"{iid}: sem descrição do achado")
+        if not target:
+            continue
+        problem = guard_problem(project, sid, target)
+        if target.startswith(NO_GUARD):
+            if not item["Prova"].startswith(ACCEPTED_BY):
+                add("ERROR", sid, f"{iid}: sem proteção e sem quem aceitou — use `guard --none ... --accepted-by`")
+        elif problem:
+            add("ERROR", sid, f"{iid}: Destino {problem}")
+        elif not item["Prova"]:
+            add("ERROR", sid, f"{iid}: Destino sem prova")
+        if item["Revisar em"] not in ("", "—") and not valid_date(item["Revisar em"]):
+            add("ERROR", sid, f"{iid}: 'Revisar em' deve ser uma data YYYY-MM-DD ou —")
+    policy = guardrail_settings(project)[0]["policy"]
+    if pending:
+        add("ERROR" if policy == "fail" and doc.status == "implemented" else "WARN", sid,
+            f"{pending_text(pending)} — rode `guard {sid} ACH-NN`")
+    if (not items and policy != "off" and doc.status in ("approved", "in-progress")
+            and any(h["gate"] == "G4" and h["status"] == "FAIL" for h in gate_history(doc))):
+        add("WARN", sid, f"G4 reprovado no histórico sem nenhum achado registrado — registre com `finding {sid}`")
 
 
 def validate_epic(project: Project, doc: Doc, add):
@@ -2616,6 +3314,12 @@ def cmd_index(project: Project, stdout: bool):
     if stdout:
         print(text)
         return 0
+    settings, problems = release_settings(project)
+    if problems:
+        die(f"sdd-config: {problems[0]}")
+    if settings["index_policy"] == "release":
+        print("index_policy: release — o INDEX.md só muda no comando `release`; `index --stdout` mostra o atual")
+        return 0
     project.specs_dir.mkdir(parents=True, exist_ok=True)
     dest = project.specs_dir / "INDEX.md"
     dest.write_text(text, encoding="utf-8")
@@ -2623,11 +3327,15 @@ def cmd_index(project: Project, stdout: bool):
     return 0
 
 
-def run_git(root: Path, *args, input=None, env=None):
-    """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro)."""
+GIT_PATHS = {"encoding": "utf-8", "errors": "surrogateescape"}  # caminho fora do UTF-8 volta igual para o sistema
+
+
+def run_git(root: Path, *args, input=None, env=None, encoding=None, errors=None):
+    """env: variáveis somadas ao ambiente atual (ex.: GIT_OPTIONAL_LOCKS=0 nas leituras do retro).
+    encoding: codificação da saída (padrão: a da máquina); errors: o que fazer com bytes fora dela (padrão: exceção)."""
     full_env = dict(os.environ, **env) if env else None
     result = subprocess.run(["git", *args], check=False, cwd=root, capture_output=True, text=True, input=input,
-                            env=full_env)
+                            env=full_env, encoding=encoding, errors=errors)
     return result.returncode, result.stdout, result.stderr
 
 
@@ -2677,7 +3385,9 @@ def spec_commits(project: Project, spec_id: str, root: Path, base: str):
         parts = chunk.strip("\n").split("\x1f")
         sha, subject = parts[0].strip(), parts[1] if len(parts) > 1 else ""
         body = parts[2] if len(parts) > 2 else ""
-        files = run_git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha)[1].split()
+        files = diff_files(root, "--no-commit-id", "--root", sha)
+        if files is None:
+            die(f"não foi possível ler os arquivos do commit {sha[:7]}")
         if "scaffold" in subject.lower() and (project.private or subject.lower().startswith("chore")):
             kind = "scaffold"
         elif project.private:
@@ -2848,6 +3558,8 @@ def verify_spec(project: Project, spec_id: str, base, git_root=None):
     else:
         results.append(("PASS", "G4", f"escopo: {len(changed)} arquivo(s) dentro de touches"))
 
+    results += security_path_results(project, doc, [f for f in changed if not is_exempt(f)])
+
     if reds:
         edited = sorted({f"{f} ({c['sha'][:7]})" for i, c in enumerate(mine)
                          if i > reds[0] and c["kind"] != "red" for f in c["files"] if is_test(f)})
@@ -2931,19 +3643,26 @@ def cmd_impacted(project: Project, spec_id: str):
     return 0
 
 
+def changelog_entries(docs) -> dict:
+    """{categoria do Keep a Changelog: linhas}, na ordem das categorias e das specs."""
+    groups = defaultdict(list)
+    for d in docs:
+        groups[CHANGELOG_BY_TYPE.get(d.type, "Changed")].append(f"- {d.title} ({d.id})")
+    return {category: groups[category] for category in CHANGELOG_CATEGORIES if groups[category]}
+
+
+def print_changelog(entries: dict):
+    for category, lines in entries.items():
+        print(f"### {category}\n" + "\n".join(lines) + "\n")
+
+
 def cmd_report(project: Project, spec_id: str, changelog: bool = False):
     doc = project.specs.get(spec_id)
     if doc is None:
         die(f"{spec_id} não encontrada")
     if changelog:
         docs = project.children(spec_id) if doc.tier == "epic" else [doc]
-        groups = defaultdict(list)
-        for d in docs:
-            if d.status != "deprecated":
-                groups[CHANGELOG_BY_TYPE.get(d.type, "Changed")].append(f"- {d.title} ({d.id})")
-        for category in ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"):
-            if groups[category]:
-                print(f"### {category}\n" + "\n".join(groups[category]) + "\n")
+        print_changelog(changelog_entries(d for d in docs if d.status != "deprecated"))
         return 0
     meta = [f"**Tipo:** {doc.type or '?'}", f"**Tier:** {doc.tier}", f"**Status:** {doc.status}"]
     if doc.scalar("parent"):
@@ -2972,7 +3691,7 @@ def cmd_report(project: Project, spec_id: str, changelog: bool = False):
 GATE_COMMANDS = {
     "G2": ("build", "test", "lint", "coverage"),
     "G3": ("arch_test",),
-    "G5": ("build", "test", "test_integration", "test_e2e", "arch_test", "security_scan"),
+    "G5": ("build", "test", "test_property", "test_integration", "test_e2e", "arch_test", "security_scan"),
     "G6": ("smoke_test",),
 }
 RUNNABLE_GATES = {"G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"}
@@ -2981,14 +3700,349 @@ GATE_PILLAR = {"G3": "arquitetura", "G6": "entrega"}
 MANUAL_PREFIX = "MANUAL:"
 
 
-def run_shell(command: str, cwd: Path):
-    try:
-        result = subprocess.run(command, shell=True, check=False, cwd=cwd, capture_output=True, text=True, timeout=1800)
-    except subprocess.TimeoutExpired:
-        return 124, "timeout (30 min)"
-    lines = [l.strip() for l in (result.stdout + "\n" + result.stderr).splitlines() if l.strip()]
+def run_shell(command: str, cwd: Path, own_group=False, env=None, show=False, probe=None, started=None):
+    """(exit, última linha da saída). own_group: o comando roda num grupo próprio, para uma interrupção encerrar também
+    os filhos dele. env: variáveis somadas ao ambiente atual. show: imprime a saída inteira.
+    probe: conferência curta, com o prazo em segundos. Roda em grupo próprio, sem entrada e sem stderr, e devolve o que diz o
+    read_probe. started: função que recebe o número do grupo assim que ele começa."""
+    full_env, own_group = dict(os.environ, **env) if env else None, own_group or probe is not None
+    with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE if probe is None else subprocess.DEVNULL,
+                          stdin=None if probe is None else subprocess.DEVNULL,
+                          encoding="utf-8", errors="replace", start_new_session=own_group, env=full_env) as process:
+        try:
+            if started:
+                started(process.pid)
+            if probe is not None:
+                return read_probe(process, probe)
+            out, err = process.communicate(timeout=1800)
+        except subprocess.TimeoutExpired as expired:
+            stop_process(process, own_group)
+            if show:
+                for text, stream in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
+                    print((text or b"").decode("utf-8", "replace"), end="", file=stream)
+            return 124, "timeout (30 min)"
+        except BaseException:  # inclusive SystemExit (exit_on_signals) e Ctrl-C
+            stop_process(process, own_group)
+            raise
+    if show:
+        print(out, end="")
+        print(err, end="", file=sys.stderr)
+    lines = [l.strip() for l in (out + "\n" + err).splitlines() if l.strip()]
     summary = next((l for l in reversed(lines) if not l.startswith("---")), "")
-    return result.returncode, summary[:90]
+    return process.returncode, summary[:90]
+
+
+PROBE_LIMIT = 64 * 1024  # bytes do stdout
+
+
+def read_probe(process, seconds: float):
+    """(exit, stdout) do processo principal, sem esperar o filho que segura a saída; (None, motivo) se passou do prazo ou de
+    PROBE_LIMIT. Nada do grupo sobra."""
+    data, fd = bytearray(), os.dup(process.stdout.fileno())  # cópia só da leitura: ela pode acabar depois do Popen
+
+    def read():
+        with suppress(OSError), os.fdopen(fd, "rb", buffering=0) as pipe:
+            while len(data) <= PROBE_LIMIT:
+                chunk = pipe.read(PROBE_LIMIT + 1 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+
+    reader, end = threading.Thread(target=read, daemon=True), time.monotonic() + seconds
+    reader.start()
+    while process.poll() is None and len(data) <= PROBE_LIMIT and time.monotonic() < end:
+        time.sleep(0.02)
+    code = process.poll()
+    stop_process(process, True, PROBE_GRACE_SECONDS)
+    reader.join(PROBE_GRACE_SECONDS)  # sem o grupo a saída fecha; só um filho que saiu dele ainda a seguraria
+    if len(data) > PROBE_LIMIT:
+        return None, f"escreveu mais de {PROBE_LIMIT // 1024} KB"
+    return (None, f"passou de {seconds} s") if code is None else (code, bytes(data).decode("utf-8", "replace"))
+
+
+def plan_scans(project: Project, gate: str, env):
+    """(comandos das camadas que rodam no gate, na ordem do contrato; trechos da evidência sobre as que não rodam)."""
+    scans = security_settings(project)[0]["scans"]
+    if not scans:
+        uncovered = gate == "G5" and not project.cfg("security_scan")
+        return {}, [f"{SCAN_MISSING} (security.scans e security_scan vazios)"] if uncovered else []
+    commands, missing, waived, notes = {}, [], [], []
+    for layer in SCAN_LAYERS.get(gate, ()):
+        command = scans.get(layer, "").strip()
+        reason = scan_waiver(command)
+        if not command:
+            missing.append(layer)
+        elif reason is not None:
+            waived.append(f"{layer} ({reason})")
+        elif layer == "dynamic" and norm((env or "").strip()) in PRODUCTION_ENVS:
+            notes.append(f"{layer} não roda em produção (--env {env})")
+        else:
+            commands[layer] = command
+    if missing:
+        notes.append(f"{SCAN_MISSING}: {', '.join(missing)}")
+    if waived:
+        notes.append(f"dispensada: {', '.join(waived)}")
+    return commands, notes
+
+
+def scan_text(layer: str, code: int, summary: str) -> str:
+    """Único ponto que monta o texto de uma camada que rodou: vai para a evidência, o histórico e a saída do gate.
+    `secrets` leva só o código: a saída dela pode ter o próprio segredo, passe ou falhe."""
+    return f"{layer} exit {code}" + ("" if layer == "secrets" else f" ({summary})")
+
+
+STOP_GRACE_SECONDS = 5
+PROBE_GRACE_SECONDS = 1
+
+
+def stop_process(process, own_group: bool, grace=STOP_GRACE_SECONDS):
+    """Encerra o comando. Com grupo próprio, pede a todos os processos dele que saiam e, depois do prazo, força."""
+    if own_group and hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            end = time.monotonic() + grace
+            while time.monotonic() < end:
+                process.poll()  # recolhe o shell: sem isso o grupo nunca fica vazio
+                os.killpg(process.pid, 0)
+                time.sleep(0.05)
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass  # o grupo já terminou
+    else:
+        process.kill()
+    process.wait()
+
+
+@contextmanager
+def exit_on_signals():
+    """Enquanto o bloco roda, SIGTERM e SIGHUP viram SystemExit, e os `finally` limpam o que foi criado. Sinal que não
+    existe no sistema ou que a pessoa mandou ignorar (nohup) fica como está."""
+    handled = []
+
+    def leave(number, _frame):
+        for sig in handled:
+            signal.signal(sig, signal.SIG_IGN)  # um segundo sinal não interrompe a limpeza
+        raise SystemExit(128 + number)
+
+    try:
+        for sig in (getattr(signal, name, None) for name in ("SIGTERM", "SIGHUP")):
+            if sig is None or signal.getsignal(sig) != signal.SIG_DFL:
+                continue
+            try:
+                signal.signal(sig, leave)
+            except ValueError:  # fora da thread principal não há como tratar sinais
+                continue
+            handled.append(sig)
+        yield
+    finally:
+        for sig in handled:
+            signal.signal(sig, signal.SIG_DFL)
+
+
+@contextmanager
+def hold_signals():
+    """Segura SIGINT, SIGTERM e SIGHUP até o fim do bloco, aqui e nos processos que ele abrir: a limpeza termina e só
+    depois o sinal vale. Sem efeito em sistema sem máscara de sinais."""
+    if not hasattr(signal, "pthread_sigmask"):
+        yield
+        return
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
+# Gates que aceitam a seleção de suítes; o G5 e o CI rodam sempre a suíte completa.
+SUITE_GATES = ("G1", "G2")
+
+
+def affected_gates(project: Project) -> list:
+    """Gates com seleção de suítes. Lista vazia desliga (o cfg_list trocaria pelo padrão); sem valor = padrão."""
+    value = project.config.get("affected_gates")
+    if isinstance(value, list):
+        return value
+    return [value.strip()] if isinstance(value, str) and value.strip() else list(SUITE_GATES)
+
+
+def suite_paths(suite) -> list:
+    """Padrões de caminho de uma suíte de `test_suites`; [] quando faltam ou não são texto."""
+    paths = suite.get("paths") if isinstance(suite, dict) else None
+    paths = paths if isinstance(paths, list) else [paths]
+    return [p.strip() for p in paths if isinstance(p, str) and p.strip()]
+
+
+FLOW_ITEM = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s,"'](?:[^,"']*[^\s,"'])?)"""
+FLOW_LIST_RE = re.compile(rf"\s*(?:{FLOW_ITEM}\s*(?:,\s*{FLOW_ITEM}\s*)*,?\s*)?")
+QUOTED_VALUE_RE = re.compile(r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?""")
+YAML_EXTRA_RE = re.compile(r"[&|>]|\*[\w-]+(?:\s+#.*)?$")  # âncora, bloco de texto, apelido
+
+
+def text_problem(value: str) -> str:
+    """Por que o leitor de YAML perderia parte de um texto; "" = lido inteiro."""
+    if not value or value.startswith("#"):
+        return ""
+    if value[0] in "\"'":
+        if not QUOTED_VALUE_RE.fullmatch(value):
+            return "aspas não fechadas ou texto depois delas"
+    elif YAML_EXTRA_RE.match(value):
+        return "âncora, apelido e bloco de texto não são aceitos (texto literal vai entre aspas)"
+    return ""
+
+
+def flow_list_problem(value: str) -> str:
+    """Por que o leitor de YAML perderia parte de uma lista numa linha só, `[a, b]`; "" = lida inteira."""
+    parsed = parse_scalar(value)
+    if not isinstance(parsed, list):
+        return "lista não fechada na mesma linha (em várias linhas, use um `- item` por linha)"
+    inner = re.split(r"\s+#", value, maxsplit=1)[0].strip()[1:-1]
+    whole = [parse_scalar(i) for i in re.findall(FLOW_ITEM, inner)] if FLOW_LIST_RE.fullmatch(inner) else None
+    return "" if parsed == whole else "item com vírgula ou aspas que não fecham (use um item por caminho)"
+
+
+def suite_value_problem(value: str, field: str, item: bool = False) -> str:
+    """Por que o leitor de YAML perderia parte do valor de um campo de suíte; "" = lido inteiro."""
+    problem = text_problem(value)
+    if problem or field != "paths" or not value or value.startswith("#"):
+        return problem
+    if value.startswith("[") and not item:
+        return flow_list_problem(value)
+    parsed = parse_scalar(value)
+    if isinstance(parsed, list):
+        return "lista dentro de lista"
+    return "vírgula no caminho (use um item por caminho)" if "," in parsed else ""
+
+
+def suite_block_problems(text: str) -> list:
+    """Linhas do bloco `test_suites` que o leitor de YAML ignoraria ou leria pela metade: a suíte sumiria sem aviso.
+    Um problema por suíte, com a linha; o que não é reconhecido é erro."""
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if re.match(r"test_suites\s*:", line)]
+    if not starts:
+        return []
+    if len(starts) > 1:
+        return [f"test_suites repetido na linha {starts[1] + 1}: só um bloco é lido"]
+    header = YAML_KEY_RE.match(lines[starts[0]].strip())
+    valued = bool(header and header.group(2) and not header.group(2).startswith("#"))
+    problems, names = [], set()
+    level = field_level = item_level = None  # recuos: nome da suíte, campos dela e itens de paths
+    name, field, fields, skip = "", "", set(), False
+    for number, raw in enumerate(lines[starts[0] + 1:], starts[0] + 2):
+        line, indent = raw.strip(), len(raw) - len(raw.lstrip(" "))
+        if not line or line.startswith("#"):
+            continue
+        if re.match(r"[\w\"'][^:]*:", raw) or raw.rstrip() in ("---", "..."):
+            break  # próxima chave de topo
+        level = indent if level is None else level
+        key = YAML_KEY_RE.match(line)
+        value = (key.group(2) or "").strip() if key else ""
+        problem = ""
+        if valued:
+            problem = "test_suites já tem valor na própria linha, e as suítes abaixo não são lidas"
+        elif raw[indent] == "\t":
+            problem = "recuo com tabulação (use espaços)"
+        elif indent == level:
+            name, field, fields, skip = key.group(1) if key else line, "", set(), False
+            field_level = item_level = None
+            if not key:
+                problem = "nome de suíte não reconhecido (letras, números, _ e -, começando por letra ou _)"
+            elif name in names:
+                problem = "nome de suíte repetido"
+            names.add(name)
+        elif skip:
+            continue
+        else:
+            field_level = indent if field_level is None else field_level
+            if field == "paths" and line.startswith("- ") and indent >= field_level and item_level in (None, indent):
+                item_level = indent
+                problem = suite_value_problem(line[1:].strip(), field, item=True)
+            elif key and indent == field_level and indent > level:
+                name_of_field, field = key.group(1), ""
+                problem = (f"campo {name_of_field} repetido" if name_of_field in fields
+                           else suite_value_problem(value, name_of_field))
+                fields.add(name_of_field)
+                if not value or value.startswith("#"):
+                    field, item_level = name_of_field, None  # só um campo vazio pode ter itens abaixo
+            else:
+                problem = "linha não reconhecida (recuo ou formato)"
+        if problem:
+            problems.append(f"test_suites, linha {number}{f' ({name})' if name else ''}: {problem}")
+            if valued:
+                break
+            skip = True
+    return problems
+
+
+def suite_config_problems(project: Project) -> list:
+    """Erros de `test_suites` e `affected_gates`, com a suíte e o campo; lista vazia = válida ou ausente."""
+    path = project.config_path
+    problems = suite_block_problems(path.read_text(encoding="utf-8")) if path.exists() else []
+    suites = project.config.get("test_suites")
+    if problems:
+        pass  # o que o leitor devolveu está incompleto: conferir os campos só repetiria o erro
+    elif isinstance(suites, dict):
+        for name, suite in suites.items():
+            if not suite_paths(suite):
+                problems.append(f"test_suites.{name} sem paths (lista de caminhos da suíte)")
+            if not isinstance(suite, dict) or not isinstance(suite.get("run"), str):
+                problems.append(f"test_suites.{name} sem a chave run (comando da suíte; \"\" = nada a rodar)")
+        if suites and not project.cfg("test"):
+            problems.append("test_suites exige o comando test (a suíte completa, usada no G5 e na dúvida)")
+    elif suites and suites != "{}":
+        problems.append("test_suites precisa ser um mapa: nome da suíte → paths e run")
+    invalid = [str(g) for g in affected_gates(project) if g not in SUITE_GATES]
+    if invalid:
+        problems.append(f"affected_gates com gate não aceito: {', '.join(invalid)} (aceita só {' e '.join(SUITE_GATES)})")
+    return problems
+
+
+def diff_files(root: Path, *args):
+    """Caminhos de um `git diff-tree`, como estão no disco (sem as aspas e os escapes do git); None se o git falhar.
+    Arquivo movido conta nos dois caminhos. Byte fora da codificação e caractere de controle (ex.: quebra de linha) no nome
+    viram o caractere de substituição: os padrões de pasta continuam casando, e o nome cabe numa linha da saída."""
+    code, out, _ = run_git(root, "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", *args,
+                           encoding="utf-8", errors="replace")
+    return [re.sub(r"[\x01-\x1f\x7f]", "\ufffd", f) for f in out.split("\0") if f] if code == 0 else None
+
+
+def changed_files(root: Path, base: str):
+    """Arquivos alterados do merge-base com `base` até o HEAD de `root`; None sem merge-base ou se o git falhar.
+    O arquivo movido conta também no caminho de onde saiu: a suíte de lá foi afetada."""
+    code, merge_base, _ = run_git(root, "merge-base", base, "HEAD")
+    return diff_files(root, merge_base.strip(), "HEAD") if code == 0 else None
+
+
+def select_suites(project: Project, gate: str, root: Path, full: bool):
+    """([(suíte, comando)], motivo): as suítes afetadas, ou [] para rodar o `test` completo. Motivo "" = sem seleção
+    configurada para o gate. Na dúvida, sempre a suíte completa."""
+    suites = project.cfg_map("test_suites")
+    if not suites or gate not in affected_gates(project):
+        return [], ""
+    if full:
+        return [], "suíte completa (--full)"
+    if suite_config_problems(project):
+        return [], "suíte completa (configuração de test_suites inválida: rode validate)"
+    base = project.cfg("base_branch", "main")
+    files = changed_files(root, base)
+    if files is None:
+        return [], f"suíte completa (sem merge-base com {base})"
+    unmapped = [f for f in files if not any(matches_any(f, suite_paths(s)) for s in suites.values())]
+    if unmapped:
+        more = f" e mais {len(unmapped) - 1}" if len(unmapped) > 1 else ""
+        return [], f"suíte completa ({unmapped[0]}{more} sem suíte)"
+    runnable = [(name, suite) for name, suite in suites.items() if suite["run"].strip()]
+    chosen = [(name, suite["run"]) for name, suite in runnable if any(matches_any(f, suite_paths(suite)) for f in files)]
+    if not chosen:
+        return [], "suíte completa (nenhuma suíte afetada tem comando)"
+    return chosen, f"suítes afetadas {len(chosen)}/{len(runnable)}"
+
+
+def run_tests(project: Project, gate: str, workdir: Path, full: bool):
+    """Roda as suítes afetadas, todas até o fim, ou o `test` completo: (motivo, [(nome, exit, resumo)])."""
+    chosen, reason = select_suites(project, gate, workdir, full)
+    commands = chosen or [("test", project.cfg("test"))]
+    return reason, [(name, *run_shell(command, workdir)) for name, command in commands]
 
 
 def head_ref(cwd: Path):
@@ -3022,11 +4076,13 @@ def rewrite_doc(doc: Doc, text: str):
     doc.__init__(doc.path, text)
 
 
-# Histórico de reprovações (SPEC-0078): subseção abaixo da tabela do Registro de Gates, escrita só pelo `gate`.
+# Histórico de reprovações (SPEC-0078): subseção abaixo da tabela do Registro de Gates, escrita só pelo `gate` e
+# pelo `resolve` de um impedimento `falha` (a linha RETOMADA, SPEC-0127).
 HISTORY_TITLE = "### Histórico de reprovações"
 HISTORY_LINE_RE = re.compile(r"^- (\S+) (\S+) (\S+) — (.+)$")
 HISTORY_SHA_RE = re.compile(r"^([0-9a-f]{7,40}|\?)(?: \(árvore suja\))?$")
 HISTORY_PASS_RE = re.compile(r"^depois de (\d+) reprovação\(ões\)$")
+HISTORY_RESUME_RE = re.compile(r"^IMP-\d{2,} resolvido$")
 FAIL_STREAK_LIMIT = 3
 
 
@@ -3054,6 +4110,8 @@ def parse_history_line(line: str):
     if status == "PASS":
         after = HISTORY_PASS_RE.match(rest.strip())
         return {"gate": gate, "status": "PASS", "date": date, "after": int(after.group(1))} if after else None
+    if status == "RETOMADA":
+        return {"gate": gate, "status": status, "date": date} if HISTORY_RESUME_RE.match(rest.strip()) else None
     if status != "FAIL" or " — " not in rest:
         return None
     evidence, tail = rest.rsplit(" — ", 1)
@@ -3077,12 +4135,32 @@ def consecutive_fails(doc: Doc, gate: str) -> int:
     return streak_in(gate_history(doc), gate)
 
 
-def streak_in(history, gate: str) -> int:
+def streak_in(history, gate: str, resets=("PASS",)) -> int:
     count = 0
     for h in history:
         if h["gate"] == gate:
-            count = count + 1 if h["status"] == "FAIL" else 0
+            count = count + 1 if h["status"] == "FAIL" else 0 if h["status"] in resets else count
     return count
+
+
+def attempts_since_resume(history, gate: str) -> int:
+    """Como streak_in, mas recomeça também na RETOMADA. Só o mandato conta assim: os avisos de `gate` e `status` não mudam."""
+    return streak_in(history, gate, ("PASS", "RETOMADA"))
+
+
+def put_resume_lines(doc: Doc, item) -> list:
+    """`falha` resolvido: grava a RETOMADA nos gates que pararam a spec (entre eles, os citados em --phase) e os devolve.
+    A linha guarda a ordem: falhar, resolver e falhar de novo cabem no mesmo dia."""
+    history = gate_history(doc)
+    counts = {gate: attempts_since_resume(history, gate) for gate in GATE_ROWS}
+    gates = [g for g, n in counts.items() if n >= FAIL_STREAK_LIMIT] or [g for g, n in counts.items() if n]
+    gates = [g for g in gates if re.search(rf"\b{g}\b", item["Fase/Gate"])] or gates
+    lines = doc.text.split("\n")
+    for gate in gates:
+        put_history_line(lines, f"- {gate} RETOMADA {today()} — {item['ID']} resolvido")
+    if gates:
+        rewrite_doc(doc, "\n".join(lines))
+    return gates
 
 
 def put_history_line(lines, line: str):
@@ -3137,13 +4215,15 @@ def pillar_waivers(project: Project) -> dict:
 
 
 def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, manual, allow_dirty, expect_green=False,
-             at=None):
+             at=None, full=False, env=None):
     doc = project.specs.get(spec_id)
     if doc is None or doc.tier == "epic":
         die(f"{spec_id} não encontrada ou é épico (gates são por spec executável)")
     gate = gate.upper()
     if gate not in GATE_ROWS:
         die(f"gate inválido {gate} ({' | '.join(GATE_ROWS)})")
+    if env is not None and (gate != "G6" or not run or not env.strip()):
+        die("--env diz o ambiente do deploy: vale só no G6, com --run e um nome (ex: --env production)")
     gates = gate_table(doc) or {}
     order = list(GATE_ROWS)
     workdir = Path(cwd).resolve() if cwd else project.root
@@ -3157,6 +4237,11 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
     pending = [g for g in order[:order.index(gate)] if not gate_ok(gates, g)]
     if pending:
         die(f"{gate} só depois de {', '.join(pending)} (PASS ou N/A)")
+    if gate == "G4" and not run and pending_findings(project, spec_id):  # com --run, quem cobra é o gate_run
+        text = f"{pending_text(pending_findings(project, spec_id))} — rode `guard {spec_id} ACH-NN`"
+        if guardrail_settings(project)[0]["policy"] == "fail":
+            die(f"G4 não passa com {text}")
+        print(f"aviso: {text}")
 
     if na:
         if len(na.strip()) < 15:
@@ -3193,52 +4278,72 @@ def cmd_gate(project: Project, spec_id, gate, run, cwd, na, fail, by, evidence, 
         print(f"{spec_id} {gate} = PASS (manual) — {evidence}")
         return 0
 
-    branch_dir = workdir
     if gate == "G1" and not at and project.private:
         reds = [c for c in spec_commits(project, spec_id, workdir, project.cfg("base_branch", "main"))[2]
                 if c["kind"] == "red"]
         at = reds[-1]["sha"] if reds else None
-    temp_dir = None
     if gate == "G1" and at:
         if run_git(workdir, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}")[0] != 0:
             die(f"--at {at}: commit não encontrado")
-        temp_dir = Path(tempfile.mkdtemp(prefix="sdd-g1-"))
-        code, _, err = run_git(workdir, "worktree", "add", "--detach", str(temp_dir / "wt"), at)
-        if code != 0:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            die(f"git worktree add falhou: {err.strip()}")
-        workdir = temp_dir / "wt"
-    try:
-        return gate_run(project, doc, spec_id, gate, workdir, branch_dir, by, allow_dirty, expect_green, bool(at),
-                        evidence)
-    finally:
-        if temp_dir:
-            if run_git(branch_dir, "worktree", "remove", "--force", str(workdir))[0] != 0:
-                print(f"aviso: remova a worktree temporária com `git worktree remove --force {workdir}`", file=sys.stderr)
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        with temp_worktree(project, workdir, at, "sdd-g1-") as folder:
+            return gate_run(project, doc, spec_id, gate, folder, workdir, by, allow_dirty, expect_green, True, evidence, full)
+    return gate_run(project, doc, spec_id, gate, workdir, workdir, by, allow_dirty, expect_green, bool(at), evidence, full,
+                    env)
+
+
+@contextmanager
+def temp_worktree(project: Project, repo: Path, commit: str, prefix: str, hooks=True):
+    """Pasta do projeto numa worktree temporária de `repo` no commit indicado (a raiz dela, ou a subpasta em que o projeto
+    fica no repositório). Removida na saída, mesmo com falha ou interrupção. hooks=False: sem os hooks de checkout."""
+    same_repo = common_git_dir(repo) == common_git_dir(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix")[1].strip() if same_repo else ""
+    with exit_on_signals():
+        temp_dir = Path(tempfile.mkdtemp(prefix=prefix))
+        folder = temp_dir / "wt"
+        options = () if hooks else ("-c", f"core.hooksPath={temp_dir / 'sem-hooks'}")  # pasta que não existe
+        try:
+            code, _, err = run_git(repo, *options, "worktree", "add", "--detach", str(folder), commit)
+            if code != 0:
+                die(f"git worktree add falhou: {err.strip()}")
+            if not (folder / subfolder).is_dir():
+                die(f"a pasta do projeto ({subfolder}) não existe no commit {commit}")
+            yield folder / subfolder
+        finally:
+            with hold_signals():
+                # --force duas vezes: um `worktree add` interrompido deixa a worktree trancada.
+                code = run_git(repo, "worktree", "remove", "--force", "--force", str(folder))[0]
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                if code != 0 and temp_dir.name in run_git(repo, "worktree", "list", "--porcelain")[1]:
+                    print(f"aviso: remova a worktree temporária com `git worktree remove --force {folder}`", file=sys.stderr)
 
 
 def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_dir: Path, by, allow_dirty, expect_green,
-             at_red: bool, note=None):
+             at_red: bool, note=None, full=False, env=None):
     sha, dirty = head_ref(workdir)
     if dirty and not allow_dirty and gate != "G0":
         die(f"há alterações não commitadas em {workdir}: a evidência precisa apontar um commit (commite ou use --allow-dirty)")
-    parts, ok = [], True
+    parts, notices, ok = [], [], True
     if gate == "G0":
-        errors = [m for lvl, s, m in validate(project, {spec_id}) if lvl == "ERROR" and s == spec_id]
+        errors = [m for lvl, s, m in validate(project, {spec_id}) if lvl == "ERROR" and s in (spec_id, "sdd-config")]
         ok = not errors
         parts.append(f"validate: {len(errors)} erro(s)")
+        parts += security_settings(project)[1][:1] + property_settings(project)[1][:1]
     elif gate in ("G1", "G4"):
-        _, results = verify_spec(project, spec_id, None, git_root=workdir)
+        # No checkout temporário o verify olha o repositório inteiro: os testes podem ficar fora da pasta do projeto.
+        top = run_git(workdir, "rev-parse", "--show-toplevel")[1].strip() if workdir != branch_dir else workdir
+        _, results = verify_spec(project, spec_id, None, git_root=top)
         wanted = {"G1"} if gate == "G1" else {"G1", "G4"}
         fails = [m for lvl, g, m in results if lvl == "FAIL" and g in wanted]
         ok = not fails
         parts.append(f"verify {'+'.join(sorted(wanted))}: {'PASS' if ok else 'FAIL — ' + fails[0][:70]}")
         if gate == "G1" and ok and project.cfg("test"):
-            code, summary = run_shell(project.cfg("test"), workdir)
-            red = code != 0
+            reason, runs = run_tests(project, gate, workdir, full)
+            red = any(code != 0 for _, code, _ in runs)
             ok = red or expect_green
-            parts.append(f"`{project.cfg('test')}` exit {code} ({'red' if red else 'verde'}: {summary})")
+            if not reason:
+                runs = [(f"`{project.cfg('test')}`", *runs[0][1:])]
+            parts.append((f"{reason}: " if reason else "") + "; ".join(
+                f"{name} exit {code} ({'red' if code else 'verde'}: {summary})" for name, code, summary in runs))
             if not red and not expect_green and not at_red:
                 reds = [c for c in spec_commits(project, spec_id, workdir, project.cfg("base_branch", "main"))[2]
                         if c["kind"] == "red"]
@@ -3250,6 +4355,16 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
             if "APPROVED" not in by.upper():
                 ok = False
             parts.append(f"revisão: {by}")
+            settings, problems = guardrail_settings(project)
+            pending = pending_findings(project, spec_id)
+            if pending and settings["policy"] == "fail":
+                ok = False
+                parts.append(pending_text(pending))
+            elif pending:
+                notices.append(f"aviso: {pending_text(pending)} — rode `guard {spec_id} ACH-NN`")
+            if problems:
+                ok = False
+                parts.append(problems[0])
     elif gate == "G7":
         issues = []
         plan = set(plan_test_ids(doc))
@@ -3263,13 +4378,24 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
     else:
         keys = GATE_COMMANDS[gate] + (("ci",) if gate == "G5" and project.private else ())
         configured = [key for key in keys if project.cfg(key)]
-        if not configured:
+        problems = security_settings(project)[1] if gate in SCAN_LAYERS else []
+        if problems:
+            die(f"{gate} não roda com a configuração inválida no sdd-config: {'; '.join(problems)}")
+        scans, scan_notes = plan_scans(project, gate, env)
+        if not configured and not scans:
             die(f"nenhum comando configurado para {gate} ({', '.join(GATE_COMMANDS[gate])}) — configure no sdd-config "
                 f"ou registre N/A com --na apontando a spec que vai criá-lo")
         for key in configured:
-            code, summary = run_shell(project.cfg(key), workdir)
-            parts.append(f"{key} exit {code} ({summary})")
+            reason, runs = run_tests(project, gate, workdir, full) if key == "test" else \
+                ("", [(key, *run_shell(project.cfg(key), workdir))])
+            parts.append((f"{reason}: " if reason else "")
+                         + "; ".join(f"{name} exit {code} ({summary})" for name, code, summary in runs))
+            ok = ok and all(code == 0 for _, code, _ in runs)
+        for layer, command in scans.items():  # todas até o fim, mesmo depois de uma falha
+            code, summary = run_shell(command, workdir)
+            parts.append(scan_text(layer, code, summary))
             ok = ok and code == 0
+        parts += scan_notes
     if project.private and gate in ("G4", "G5"):
         code, merge_base, _ = run_git(workdir, "merge-base", project.cfg("base_branch", "main"), "HEAD")
         branch = run_git(workdir, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
@@ -3287,16 +4413,15 @@ def gate_run(project: Project, doc: Doc, spec_id, gate, workdir: Path, branch_di
     if project.private and gate in ("G1", "G2", "G3", "G4", "G5"):
         write_commit_ledger(project, doc, branch_dir)
     print(f"{spec_id} {gate} = {'PASS' if ok else 'FAIL'} — {evidence_text}")
-    if warning:
-        print(warning)
+    for notice in notices + ([warning] if warning else []):
+        print(notice)
     return 0 if ok else 1
 
 
 def section_bounds(lines, keyword: str):
-    key, start, fence = norm(keyword), None, False
+    key, start, fence = norm(keyword), None, ""
     for i, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            fence = not fence
+        fence = fence_after(line, fence)
         if fence or not line.startswith("## "):
             continue
         if start is not None:
@@ -3306,16 +4431,52 @@ def section_bounds(lines, keyword: str):
     return (start, len(lines)) if start is not None else None
 
 
-def impediment_table_lines(doc: Doc):
+def record_table_lines(doc: Doc, section: str, needed=()):
+    """(linhas da spec, índices das linhas da tabela, cabeçalho normalizado). Para se faltar uma coluna de `needed`."""
     lines = doc.text.split("\n")
-    bounds = section_bounds(lines, "Registro de Impedimentos")
+    bounds = section_bounds(lines, section)
     if bounds is None:
-        die(f"{doc.id} não tem a seção 'Registro de Impedimentos' — atualize a spec para o template atual")
+        die(f"{doc.id} não tem a seção '{section}' — atualize a spec para o template atual")
     table = [i for i in range(bounds[0] + 1, bounds[1]) if lines[i].strip().startswith("|")]
     if len(table) < 2:
-        die(f"{doc.id}: tabela do Registro de Impedimentos não encontrada")
+        die(f"{doc.id}: tabela do {section} não encontrada")
     header = [norm(c.strip()) for c in CELL_SPLIT_RE.split(lines[table[0]].strip()[1:-1])]
+    missing = [name for name in needed if norm(name) not in header]
+    if missing:
+        die(f"{doc.id}: tabela do {section} sem a coluna {', '.join(missing)} — restaure o cabeçalho (o git tem a versão anterior)")
     return lines, table, header
+
+
+def check_findings_table(doc: Doc):
+    """Para, dizendo a coluna, se a tabela de achados foi editada à mão e perdeu uma. Sem a seção, nada a conferir."""
+    if section_bounds(doc.text.split("\n"), FINDINGS_SECTION) is not None:
+        record_table_lines(doc, FINDINGS_SECTION, FINDING_COLUMNS)
+
+
+def with_record_row(doc: Doc, section: str, values: dict) -> str:
+    """O texto da spec com mais uma linha no fim da tabela do registro; coluna sem valor fica vazia."""
+    lines, table, header = record_table_lines(doc, section)
+    by_column = {norm(name): value for name, value in values.items()}
+    lines.insert(table[-1] + 1, "| " + " | ".join(md_cell(by_column.get(col, "")) for col in header) + " |")
+    return "\n".join(lines)
+
+
+def add_record_row(doc: Doc, section: str, values: dict):
+    rewrite_doc(doc, with_record_row(doc, section, values))
+
+
+def update_record_row(doc: Doc, section: str, row_id: str, values: dict):
+    """Troca as colunas de `values` na linha `row_id` do registro; o resto do arquivo não muda."""
+    lines, table, header = record_table_lines(doc, section, values)
+    for idx in table[2:]:
+        cells = [c.strip() for c in CELL_SPLIT_RE.split(lines[idx].strip()[1:-1])]
+        if cells and cells[0] == row_id:
+            cells += [""] * (len(header) - len(cells))
+            for name, value in values.items():
+                cells[header.index(norm(name))] = md_cell(value)
+            lines[idx] = "| " + " | ".join(cells) + " |"
+            break
+    rewrite_doc(doc, "\n".join(lines))
 
 
 def cmd_impede(project: Project, spec_id: str, kind: str, reason: str, owner: str, phase, tried):
@@ -3325,16 +4486,19 @@ def cmd_impede(project: Project, spec_id: str, kind: str, reason: str, owner: st
     normalized = normalize_imp_type(kind)
     if normalized is None:
         die(f"tipo '{kind}' inválido ({' | '.join(IMPEDIMENT_TYPES)})")
-    lines, table, header = impediment_table_lines(doc)
-    numbers = [int(m.group(1)) for item in impediments(doc) for m in [IMP_ID_RE.match(item["ID"])] if m]
-    iid = f"IMP-{max(numbers, default=0) + 1:02d}"
-    values = {"ID": iid, "Aberto em": today(), "Fase/Gate": phase or "—", "Tipo": normalized,
-              "Descrição": reason, "Tentativas": tried or "—", "Responsável": owner, "Resolução": "", "Fechado em": ""}
-    cells = [md_cell(values.get(next((n for n in IMPEDIMENT_COLUMNS if norm(n) == col), ""), "")) for col in header]
-    lines.insert(table[-1] + 1, "| " + " | ".join(cells) + " |")
-    doc.path.write_text("\n".join(lines), encoding="utf-8")
+    iid, text = with_impediment(doc, normalized, reason, owner, phase, tried)
+    rewrite_doc(doc, text)
     print(f"{spec_id}/{iid} aberto: {normalized} → {owner} — {reason}")
     return 0
+
+
+def with_impediment(doc: Doc, kind: str, reason: str, owner: str, phase=None, tried=None) -> tuple:
+    """(IMP-NN, o texto da spec com ele aberto), ainda só em memória."""
+    numbers = [int(m.group(1)) for item in impediments(doc) for m in [IMP_ID_RE.match(item["ID"])] if m]
+    iid = f"IMP-{max(numbers, default=0) + 1:02d}"
+    return iid, with_record_row(doc, "Registro de Impedimentos",
+                                {"ID": iid, "Aberto em": today(), "Fase/Gate": phase or "—", "Tipo": kind,
+                                 "Descrição": reason, "Tentativas": tried or "—", "Responsável": owner})
 
 
 def cmd_resolve(project: Project, spec_id: str, iid: str, resolution: str):
@@ -3354,17 +4518,221 @@ def cmd_resolve(project: Project, spec_id: str, iid: str, resolution: str):
         refs = SPEC_REF_RE.findall(resolution)
         if not refs or any(r not in project.specs for r in refs):
             die("impedimento de trabalho se resolve com uma spec existente: cite o SPEC-NNNN criado (use `new` antes)")
-    lines, table, header = impediment_table_lines(doc)
-    for idx in table[2:]:
-        cells = [c.strip() for c in CELL_SPLIT_RE.split(lines[idx].strip()[1:-1])]
-        if cells and cells[0] == iid:
-            cells += [""] * (len(header) - len(cells))
-            cells[header.index(norm("Resolução"))] = md_cell(resolution)
-            cells[header.index(norm("Fechado em"))] = today()
-            lines[idx] = "| " + " | ".join(cells) + " |"
-            break
-    doc.path.write_text("\n".join(lines), encoding="utf-8")
+    update_record_row(doc, "Registro de Impedimentos", iid, {"Resolução": resolution, "Fechado em": today()})
     print(f"{spec_id}/{iid} resolvido em {today()}: {resolution}")
+    resumed = put_resume_lines(doc, item) if kind == "falha" else []
+    if resumed:
+        print(f"No mandato, a contagem de reprovações recomeça em: {', '.join(resumed)}")
+    return 0
+
+
+# ---------------------------------------------------------------- achados (SPEC-0131)
+
+# Comandos que `guard --run` aceita: os dos gates que verificam código, nunca os de deploy nem um texto livre.
+GUARD_COMMANDS = tuple(dict.fromkeys(key for gate in ("G2", "G3", "G5") for key in GATE_COMMANDS[gate]))
+NOT_RUN_EXITS = (124, 126, 127)  # timeout do run_shell e comando que o shell não conseguiu rodar
+
+
+def cmd_finding(project: Project, spec_id: str, origin: str, severity: str, name: str, what: str):
+    doc = project.specs.get(spec_id)
+    if doc is None:
+        die(f"{spec_id} não encontrada")
+    if not FINDING_CLASS_RE.fullmatch(name):
+        die(f"--class '{name}' inválida: use minúsculas, números e hífens (ex: preco-negativo)")
+    if not what.strip():
+        die("--what vazio: diga o que está errado")
+    check_findings_table(doc)
+    if section_bounds(doc.text.split("\n"), FINDINGS_SECTION) is None:
+        create_findings_section(doc)
+    numbers = [int(m.group(1)) for item in findings(doc) for m in [ACH_ID_RE.match(item["ID"])] if m]
+    iid = f"ACH-{max(numbers, default=0) + 1:02d}"
+    dates = {item["Data"] for _, item in findings_by_class(project).get(name, [])}
+    date = dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE)
+    while date in dates:  # mesmo segundo de outro achado da classe: espera virar, para a ordem ser a do registro
+        time.sleep(0.05)
+        date = dt.datetime.now(dt.timezone.utc).strftime(FINDING_DATE)
+    add_record_row(doc, FINDINGS_SECTION, {"ID": iid, "Data": date, "Origem": origin, "Severidade": severity,
+                                           "Classe": name, "Achado": what.strip()})
+    print(f"{spec_id}/{iid} registrado: {severity}, {name} — {what.strip()}")
+    entries = findings_by_class(project)[name]
+    if len(entries) > 1:
+        print(f"classe {name}: {len(entries)} vezes, contando esta; antes em " + ", ".join(
+            f"{sid}/{item['ID']} ({item['Destino'] or 'sem destino'})" for sid, item in entries
+            if (sid, item["ID"]) != (spec_id, iid)))
+    for sid, item in pending_findings(project):
+        if item["Classe"] == name:
+            print(f"pede destino: `guard {sid} {item['ID']} --with <tipo>:<referência>` ou `--none \"motivo\" --accepted-by <pessoa>`")
+    warn_guardrail_problems(project)
+    return 0
+
+
+def create_findings_section(doc: Doc):
+    """Seção vazia antes do Relatório de Entrega (no fim do arquivo, se a spec não tiver o relatório)."""
+    lines = doc.text.split("\n")
+    bounds = section_bounds(lines, "Relatório de Entrega")
+    block = [f"## {FINDINGS_SECTION}",
+             "<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->",
+             "| " + " | ".join(FINDING_COLUMNS) + " |", "|" + "---|" * len(FINDING_COLUMNS), ""]
+    if bounds is None:
+        lines += ([""] if lines[-1].strip() else []) + block
+    else:
+        lines[bounds[0]:bounds[0]] = block
+    rewrite_doc(doc, "\n".join(lines))
+
+
+def warn_guardrail_problems(project: Project):
+    for problem in guardrail_settings(project)[1]:
+        print(f"aviso: {problem} — usando o padrão", file=sys.stderr)
+
+
+def cmd_guard(project: Project, spec_id: str, iid: str, target, run, red, rule, cwd, proof, none_reason, accepted_by):
+    doc = project.specs.get(spec_id)
+    if doc is None:
+        die(f"{spec_id} não encontrada")
+    check_findings_table(doc)
+    if not any(item["ID"] == iid for item in findings(doc)):
+        die(f"{spec_id}: achado {iid} não encontrado")
+    settings, problems = guardrail_settings(project)
+    if problems:
+        die(f"{problems[0]} — corrija o sdd-config")
+    if run is None and any(option is not None for option in (red, rule, cwd)):
+        die("--red, --rule e --cwd só valem com --run <chave>")
+    if none_reason is not None:
+        if run is not None or proof is not None:
+            die("--none é a falta de proteção: não leva --run nem --proof")
+        if not none_reason.strip() or not (accepted_by or "").strip():
+            die("--none exige o motivo e --accepted-by <pessoa>: só uma pessoa aceita ficar sem proteção")
+        target, evidence = f"{NO_GUARD} {none_reason.strip()}", f"{ACCEPTED_BY}{accepted_by.strip()}"
+    else:
+        if accepted_by is not None:
+            die("--accepted-by só vale com --none")
+        target = ":".join(part.strip() for part in target.split(":", 1))
+        problem = guard_problem(project, spec_id, target)
+        if problem:
+            die(f"--with {problem}")
+        if run is not None and proof is not None:
+            die("use --run ou --proof, não os dois")
+        if run is not None:
+            evidence = prove_guard(project, run, red, rule, Path(cwd).resolve() if cwd else project.root)
+        elif proof is not None and proof.strip():
+            evidence = f"{proof.strip()} (manual)"
+        elif target.startswith("spec:"):
+            evidence = "—"
+        else:
+            die(f"{target} exige prova: --run <chave> --red <commit> --rule <arquivo>, ou --proof \"...\"")
+    dated = settings["review_days"] and not target.startswith("spec:")
+    review = (dt.date.today() + dt.timedelta(days=settings["review_days"])).isoformat() if dated else "—"
+    update_record_row(doc, FINDINGS_SECTION, iid, {"Destino": target, "Prova": evidence, "Revisar em": review})
+    print(f"{spec_id}/{iid} → {target} — {evidence} (revisar em: {review})")
+    return 0
+
+
+def rule_blob(root: Path, commit: str, rule: str) -> str:
+    """Conteúdo (hash do git) do arquivo da regra no commit; "" quando ele não existe ou não é um arquivo."""
+    for entry in run_git(root, "ls-tree", "-z", "--full-tree", commit, "--", rule, errors="replace")[1].split("\0"):
+        info, _, name = entry.partition("\t")
+        if name == rule and info.split()[1] == "blob":
+            return info.split()[2]
+    return ""
+
+
+def common_git_dir(folder: Path):
+    """Pasta do git que as worktrees de um repositório compartilham; None fora de um repositório."""
+    return git_path(folder, "--git-common-dir")
+
+
+def git_path(folder: Path, option: str):
+    """Um caminho do `git rev-parse`, inteiro mesmo com quebra de linha no nome; None se o git falhar."""
+    code, out, _ = run_git(folder, "rev-parse", option, **GIT_PATHS)
+    return Path(os.path.realpath(folder / out.removesuffix("\n"))) if code == 0 else None
+
+
+def relative_rule(rule: str, folders) -> str:
+    """Caminho da regra a partir da raiz do repositório; "" quando `rule` não é absoluto dentro de uma das `folders`."""
+    for folder in folders if Path(rule).is_absolute() else ():
+        top = run_git(folder, "rev-parse", "--show-toplevel")[1].strip()
+        try:
+            return Path(rule).resolve().relative_to(Path(top).resolve()).as_posix()
+        except ValueError:
+            continue
+    return ""
+
+
+def prove_guard(project: Project, key: str, red, rule, workdir: Path) -> str:
+    """Prova de que a proteção pega o erro: o comando falha no --red, passa no HEAD, e a regra é a mesma nos dois.
+    Os dois rodam num checkout temporário limpo: arquivo fora do git, na pasta da pessoa, não entra na prova."""
+    if key not in GUARD_COMMANDS:
+        die(f"--run aceita uma chave de comando do sdd-config ({', '.join(GUARD_COMMANDS)}), não um comando livre")
+    if not project.cfg(key):
+        die(f"--run {key}: chave sem comando no sdd-config")
+    if not red:
+        die("--run exige --red <commit>: o commit que tem a regra e ainda não tem a correção")
+    if not rule:
+        die("--run exige --rule <arquivo>: o arquivo da regra, igual nos dois commits")
+    if not workdir.is_dir():
+        die(f"--cwd {workdir}: pasta não encontrada")
+    if common_git_dir(workdir) != common_git_dir(project.root):
+        die(f"--cwd {workdir}: é de outro repositório — a prova roda no repositório da spec ou numa worktree dele")
+    if relative_rule(rule, (workdir, project.root)):
+        die(f"--rule é o caminho a partir da raiz do repositório: use --rule {relative_rule(rule, (workdir, project.root))}")
+    code, red_sha, _ = run_git(workdir, "rev-parse", "--verify", "--quiet", "--short", f"{red}^{{commit}}")
+    if code != 0:
+        die(f"--red {red}: commit não encontrado")
+    red_sha, rule = red_sha.strip(), Path(rule).as_posix()
+    head_sha, dirty = head_ref(workdir)
+    if dirty:
+        die(f"há alterações não commitadas em {workdir}: a prova precisa apontar um commit (commite antes, inclusive a spec)")
+    if red_sha == head_sha:
+        die(f"--red {red} é o próprio HEAD: a prova compara o commit da regra com o da correção")
+    if run_git(workdir, "merge-base", "--is-ancestor", red_sha, head_sha)[0] != 0:
+        die(f"--red {red} não é ancestral do HEAD {head_sha}: aponte um commit da mesma linha, anterior à correção")
+    before, after = (rule_blob(workdir, commit, rule) for commit in (red_sha, head_sha))
+    for commit, blob in ((f"--red {red_sha}", before), (f"HEAD {head_sha}", after)):
+        if not blob:
+            die(f"--rule {rule}: arquivo não existe no {commit} (caminho a partir da raiz do repositório)")
+    if before != after:
+        die(f"--rule {rule}: a regra mudou entre {red_sha} e {head_sha} — aponte em --red um commit com a regra atual")
+    command = project.cfg(key)
+    with temp_worktree(project, workdir, red_sha, "sdd-guard-", hooks=False) as folder:
+        red_exit, summary = run_shell(command, folder, own_group=True)
+    if red_exit == 0:
+        die(f"{key} passa no --red {red_sha} ({summary}): a regra não pega o erro")
+    if red_exit in NOT_RUN_EXITS or red_exit >= 128 or red_exit < 0:  # negativo: o sinal chegou direto ao processo
+        die(f"{key} não rodou até o fim no --red {red_sha} (exit {red_exit}: {summary}): comando que não rodou ou foi morto "
+            "por sinal não prova a regra")
+    print(f"{key} no --red {red_sha}: exit {red_exit} ({summary})")
+    with temp_worktree(project, workdir, head_sha, "sdd-guard-", hooks=False) as folder:
+        head_exit, summary = run_shell(command, folder, own_group=True)
+    if head_exit != 0:
+        die(f"{key} falha no HEAD {head_sha}, num checkout limpo (exit {head_exit}: {summary}): a correção precisa passar na "
+            "regra. Se o comando depende de algo que o git ignora, use --proof \"...\"")
+    return f"{key}: {red_sha} exit {red_exit} → {head_sha} exit 0 (regra: {rule})"
+
+
+def cmd_guardrails(project: Project, due_only: bool, as_json: bool):
+    warn_guardrail_problems(project)
+    pending = {(sid, item["ID"]) for sid, item in pending_findings(project)}
+    classes = []
+    for name, entries in sorted(findings_by_class(project).items(), key=lambda c: (-len(c[1]), c[0])):
+        rows = []
+        for sid, item in entries:
+            review = item["Revisar em"] if valid_date(item["Revisar em"]) else None
+            rows.append({"spec": sid, "id": item["ID"], "severity": item["Severidade"], "guard": item["Destino"] or None,
+                         "review_at": review, "due": review is not None and review <= today()})
+        rows = [r for r in rows if r["due"]] if due_only else rows
+        if rows:
+            classes.append({"class": name, "count": len(entries), "findings": rows})
+    if as_json:
+        print(json.dumps({"classes": classes}, ensure_ascii=False, indent=2))
+        return 0
+    if not classes:
+        print("Nenhuma revisão vencida." if due_only else "Nenhum achado registrado.")
+    for c in classes:
+        print(f"{c['class']}: {c['count']} {'vez' if c['count'] == 1 else 'vezes'}")
+        for r in c["findings"]:
+            asks = " — pede destino" if (r["spec"], r["id"]) in pending else ""
+            review = f" — revisar em {r['review_at']}{' (vencida)' if r['due'] else ''}" if r["review_at"] else ""
+            print(f"  {r['spec']}/{r['id']} {r['severity']} → {r['guard'] or 'sem destino'}{asks}{review}")
     return 0
 
 
@@ -3374,14 +4742,25 @@ def gate_ok(gates: dict, gate: str) -> bool:
     return gates.get(gate, {}).get("status") in ("PASS", "N/A")
 
 
+def pending_gate(doc: Doc):
+    """O primeiro gate depois do G0 que ainda não está PASS nem N/A; None se todos passaram."""
+    gates = gate_table(doc) or {}
+    return next((g for g in ("G1", "G2", "G3", "G4", "G5", "H2", "G6", "G7") if not gate_ok(gates, g)), None)
+
+
 def has_checklist(doc: Doc) -> bool:
     return bool(CHECKBOX_RE.search(COMMENT_RE.sub("", doc.section("Checklist") or "")))
 
 
+def spec_errors(project: Project, doc: Doc) -> list:
+    """Os erros que o `validate` aponta nesta spec."""
+    only = {doc.id} | ({k.id for k in project.children(doc.id)} if doc.tier == "epic" else set())
+    return [m for lvl, s, m in validate(project, only) if lvl == "ERROR" and s == doc.id]
+
+
 def spec_state(project: Project, doc: Doc):
     """Phases done (8 booleans) and the next mandatory step, derived only from the files."""
-    only = {doc.id} | ({k.id for k in project.children(doc.id)} if doc.tier == "epic" else set())
-    errors = [m for lvl, s, m in validate(project, only) if lvl == "ERROR" and s == doc.id]
+    errors = spec_errors(project, doc)
     stops = open_impediments(doc)
     approved = doc.status in APPROVED_PLUS
 
@@ -3431,18 +4810,17 @@ def spec_state(project: Project, doc: Doc):
         step = (f"EXECUTE: `set {doc.id} status=in-progress` e despache o Test-writer (references/multi-agent.md)"
                 if state == "ready" else f"aguardando: {label}")
     else:
-        gates = gate_table(doc) or {}
         steps = {
             "G1": f"G1: Test-writer escreve os testes do plano; depois `verify {doc.id}` + resumo das falhas → registre G1",
-            "G2": "G2: Implementer faz os testes passarem seguindo o padrão de referência → registre G2 (build + suíte completa)",
+            "G2": "G2: Implementer faz os testes passarem seguindo o padrão de referência → registre G2 (build + testes: suíte completa ou suítes afetadas)",
             "G3": "G3: rode arch_test → registre G3",
             "G4": f"G4: Reviewer independente (`verify {doc.id}` + veredito) → registre G4",
             "G5": "G5: aguarde a onda; Integrator faz merge, roda todas as suítes e o CI (`pr-check`) → registre G5",
-            "H2": f"H2: pergunte exatamente: \"{H2_QUESTION}\"",
-            "G6": "G6: Release publica em staging pelo pipeline (smoke + E2E); produção só após confirmação explícita do usuário",
+            "H2": H2_STEP,
+            "G6": G6_STEP,
             "G7": "CLOSE (G7): Relatório de Entrega com Verificação por teste, docs raiz, CHANGELOG, `set status=implemented`",
         }
-        pending = next((g for g in ("G1", "G2", "G3", "G4", "G5", "H2", "G6", "G7") if not gate_ok(gates, g)), None)
+        pending = pending_gate(doc)
         step = steps[pending] if pending else f"todos os gates ok — `set {doc.id} status=implemented` e `validate`"
     t = project.tracker()
     if t["provider"] != "none" and doc.status != "deprecated" and not project.external_ref(doc):
@@ -3514,6 +4892,9 @@ def status_body(project: Project, ids, today=None):
             print(progress_panel(doc, done))
             print(f"\nPróximo passo: {step}\n")
         return 0
+    reminder = mandate_reminder(project)
+    if reminder:
+        print(reminder)
     for path, why in stale_worktrees(project):
         print(f"⚠ worktree esquecida {path}: {why}")
     for path, why in misplaced_worktrees(project):
@@ -3536,6 +4917,2086 @@ def status_body(project: Project, ids, today=None):
         print(f"{doc.id}  {doc.status:<11} {phase:<20} {doc.title}")
         print(f"             → {step.splitlines()[0]}")
     return 0
+
+
+# ---------------------------------------------------------------- aprovação (H1): resumo, lote e contrato aprovado (SPEC-0128)
+
+# O que a pessoa aprova em cada tier, e por isso entra na impressão digital.
+CONTRACT_SECTIONS = {"full": ("Contrato", "Plano de Testes"), "lite": ("Mudança Proposta", "Plano de Testes"),
+                     "epic": ("Escopo", "Critérios de Aceite")}
+APPROVED_CONTRACT_RE = re.compile(r"sha256:([0-9a-f]{64});emendas=([0-9]{1,6})")
+# Código fica inteiro: um `<!--` dentro dele aparece para quem lê.
+VISIBLE_RE = re.compile(rf"(?P<code>{FENCE_RE.pattern}|`[^`\n]+`)|{COMMENT_RE.pattern}"
+                        r"|(?P<box>^[ \t>]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t>]+)+\[)[xX](?=\](?:\s|\Z))", re.DOTALL | re.MULTILINE)
+SECTION_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)*[.)]\s+")
+APPROVAL_LINK_RE = re.compile(r"https://[^\s/?#@]*\w[^\s/?#@]*(?:[/?#]\S*)?")  # sem usuário nem senha antes do host
+# "Aprovado por", já sem acento e em minúsculas: data opcional, o nome e, depois dele, só fim, vírgula, parêntese, travessão ou data.
+DATE_PATTERN = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})"
+APPROVED_CELL = rf"(?:{DATE_PATTERN}\s*(?:[,—–-]\s*)?)?(?P<name>%s)(?:\s*[,(—–].*|\s+(?:-\s+)?{DATE_PATTERN}.*)?"
+ANY_NAME = r"[^\W\d_][^,(—–]*?"  # sem `approvers`, qualquer nome vale
+AGENT_ROLE = r"(?:architect|arquitet[oa]|agente?)"
+NOT_A_NAME_RE = re.compile(rf"\b{AGENT_ROLE}\b|\b(?:sim|ok|aprovad[oa]|n/a|null|nenhum[a]?)\Z|\A\W*\Z")
+CELL_LINK_RE = re.compile(r"https?://[^\s,;—–()]*")
+NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|negou|vetad|vetou|cancel|sem aprov|pendent|pendencia"
+                             r"|aguard|falta|conferir|confirmar|em analise|talvez|a definir|tbd\b|not\b|reject|pending"
+                             rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
+# Invisíveis que o isprintable() deixa passar: a célula mostraria um nome e guardaria outro.
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+                          "\U00016fe4\U0001d159]"
+                          # O seletor ideográfico faz parte de nomes, mas só logo depois de um ideograma.
+                          "|(?<![\u3006\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff])[\U000e0100-\U000e01ef]")
+# (seção resumida numa linha, seção mostrada em até BRIEF_LINES linhas, título dela no resumo). No lite, o contrato é a mudança.
+BRIEF_SECTIONS = {"full": ("Visão Geral", "Contrato", "Contrato"), "lite": ("", "Mudança Proposta", "O que muda"),
+                  "epic": ("Visão", "Escopo", "Escopo")}
+BRIEF_LINES = 5
+
+
+def visible(text: str) -> str:
+    """O texto sem comentários HTML e com toda caixa desmarcada: nada disso muda o que a pessoa aprovou."""
+    return VISIBLE_RE.sub(lambda m: m.group("code") or (f"{m.group('box')} " if m.group("box") else ""), text)
+
+
+def visible_sections(doc: Doc, keyword: str) -> list:
+    """[(título, conteúdo)] das seções com `keyword` no título, como a pessoa as lê."""
+    return [(heading, content) for heading, content in parse_sections(visible(doc.body)) if norm(keyword) in norm(heading)]
+
+
+def visible_section(doc: Doc, keyword: str) -> str:
+    return next((content for _, content in visible_sections(doc, keyword)), "")
+
+
+def contract_digest(doc: Doc) -> str:
+    """SHA-256 das seções aprovadas, com o título sem o número. Uma segunda seção com o mesmo nome também conta. Espaço no fim
+    e linha vazia, não."""
+    parts = []
+    for keyword in CONTRACT_SECTIONS[doc.tier]:
+        for heading, content in visible_sections(doc, keyword):
+            title = SECTION_NUMBER_RE.sub("", heading)
+            parts += [f"\0{keyword}\0{title}", *filter(None, (line.rstrip() for line in content.split("\n")))]
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def approved_by_person(cell: str, names: list) -> bool:
+    """A célula "Aprovado por" diz que uma pessoa aprovou, no formato de APPROVED_CELL? Com `approvers`, o nome é um deles, inteiro.
+    Na dúvida, não: recusa, pendência, agente e caractere invisível não contam."""
+    def plain(text):
+        return " ".join(re.sub(r"[*`]", " ", norm(text)).split())
+
+    text = plain(cell)
+    match = re.fullmatch(APPROVED_CELL % ("|".join(re.escape(plain(name)) for name in names) or ANY_NAME), text)
+    if not match or not cell.isprintable() or INVISIBLE_RE.search(cell):
+        return False
+    # O nome declarado pode conter uma dessas palavras ("Pierre Cancelier"), e o endereço do comentário também.
+    note = CELL_LINK_RE.sub(" ", text[match.end("name"):] if names else text)
+    return not NOT_APPROVED_RE.search(note) and not NOT_A_NAME_RE.search(CELL_LINK_RE.sub(" ", match.group("name")).rstrip())
+
+
+def approved_amendments(project: Project, doc: Doc) -> int:
+    """Quantas linhas de Emendas uma pessoa aprovou. Linha com colunas a mais ou a menos não conta: a célula seria outra."""
+    names, problems = approver_settings(project)
+    count = 0
+    for header, rows in parse_tables(FENCE_RE.sub("", visible_section(doc, "Emendas"))):
+        cols = [norm(c) for c in header]
+        if not problems and "aprovado por" in cols:
+            count += sum(len(row) == len(cols) and approved_by_person(row[cols.index("aprovado por")], names) for row in rows)
+    return count
+
+
+def contract_record(project: Project, doc: Doc) -> str:
+    """O valor de `approved_contract`: a impressão digital e quantas emendas aprovadas já estão nela."""
+    return f"sha256:{contract_digest(doc)};emendas={approved_amendments(project, doc)}"
+
+
+APPROVED_FORMAT = "\"Aprovado por\" no formato `nome, data` (recusa, pendência e agente não contam)"
+
+
+def contract_problem(project: Project, doc: Doc) -> str:
+    """Por que o contrato não é o que a pessoa aprovou; "" = é, ou a spec não tem `approved_contract`."""
+    written = approval_fields(doc)["approved_contract"]
+    if doc.status not in APPROVED_PLUS or not written:
+        return ""
+    record = APPROVED_CONTRACT_RE.fullmatch(doc.scalar("approved_contract"))
+    if doc.tier not in TIERS:
+        return f"tier inválido '{doc.tier}': não dá para conferir o contrato aprovado"
+    if written > 1 or not record:
+        return "approved_contract malformado: é gravado só pelo `approve`; recupere o valor no histórico do git"
+    if contract_digest(doc) == record.group(1) or approved_amendments(project, doc) > int(record.group(2)):
+        return ""
+    return ("contrato ou plano de testes mudou depois do H1, sem emenda aprovada: desfaça a mudança, ou registre a linha em "
+            f"Emendas, com {APPROVED_FORMAT}, e rode `approve {doc.id}`")
+
+
+def h1_problem(project: Project, doc: Doc) -> str:
+    """Por que o `approve` recusaria dar o H1 a esta spec; "" = ela só espera a pessoa."""
+    return g0_problem(project, doc) or record_problem(project, doc, approved_doc(project, doc, "pessoa", "chat"), "pessoa", "chat")
+
+
+def g0_problem(project: Project, doc: Doc) -> str:
+    """Por que a spec não espera o H1; "" = proposta, sem impedimento e com G0 PASS. O G0 do épico é o `validate`."""
+    damage = damaged_approval(doc)
+    if damage:
+        return damage
+    if doc.status != "proposed":
+        return f"não espera o H1 (status: {doc.status or 'vazio'})"
+    stops = open_impediments(doc)
+    if stops:
+        return f"impedimento aberto: {', '.join(i['ID'] for i in stops)}"
+    errors = spec_errors(project, doc)
+    if errors:
+        return f"sem G0: o `validate` aponta {len(errors)} erro(s), como: {errors[0]}"
+    if not passed_g0(project, doc):
+        return "sem G0 = PASS no Registro de Gates"
+    return ""
+
+
+def approval_problem(project: Project, doc: Doc) -> str:
+    """Por que o `approve` não pode registrar esta spec; "" = pode: espera o H1, ou tem emenda aprovada ainda não registrada."""
+    if damaged_approval(doc) or doc.status not in APPROVED_PLUS:
+        return g0_problem(project, doc)
+    if doc.tier not in TIERS:
+        return f"tier inválido '{doc.tier}'"
+    if not approval_fields(doc)["approved_contract"]:
+        return "já aprovada, sem approved_contract: não dá para saber o que mudou desde o H1"
+    record = APPROVED_CONTRACT_RE.fullmatch(doc.scalar("approved_contract"))
+    if not record:
+        return contract_problem(project, doc)
+    if approved_amendments(project, doc) <= int(record.group(2)):
+        return f"já aprovada, e nenhuma linha nova de Emendas tem {APPROVED_FORMAT}"
+    return ""
+
+
+def approver_name(project: Project, by: str) -> str:
+    """O nome de quem respondeu; com `approvers`, só um deles."""
+    name = person_name(by)
+    names, problems = approver_settings(project)
+    if problems:
+        die("configuração inválida: " + "; ".join(problems))
+    if names and name not in names:
+        die(f"{quoted(name)} não está em approvers, no sdd-config ({', '.join(map(quoted, names))})")
+    return name
+
+
+def check_via(via: str):
+    if via != "chat" and not (via.isprintable() and APPROVAL_LINK_RE.fullmatch(via)):
+        die("--via precisa dizer onde a pessoa aprovou: chat, ou o link https:// do comentário")
+
+
+def cmd_approve(project: Project, ids, by: str, via: str) -> int:
+    """Registra o H1, ou a emenda aprovada, que uma pessoa já deu. Uma spec que não pode impede o lote inteiro."""
+    name = approver_name(project, by)
+    check_via(via)
+    refused = [f"{sid}: repetida no lote" for sid, count in Counter(ids).items() if count > 1]
+    for sid in dict.fromkeys(ids):
+        doc = project.specs.get(sid) if SPEC_ID_RE.match(sid) else None
+        problem = approval_problem(project, doc) if doc else "spec não encontrada"
+        refused += [f"{sid}: {problem}"] if problem else []
+    approved = {}
+    for sid in () if refused else ids:  # em memória, para conferir o lote já aprovado antes de gravar
+        approved[sid] = approved_doc(project, project.specs[sid], name, via)
+        problem = record_problem(project, project.specs[sid], approved[sid], name, via)
+        refused += [f"{sid}: {problem}"] if problem else []
+    if refused:
+        die("nada foi aprovado. " + "; ".join(map(printable, refused)))
+    write_all(project, {doc.path: doc.text for doc in approved.values()})
+    for sid, doc in ((sid, project.specs[sid]) for sid in ids):
+        print(f"{sid}: aprovada por {name} em {today()}, via {via}" if doc.status == "proposed" else
+              f"{sid}: emenda registrada; o contrato aprovado agora é o atual")
+    adrs = list(dict.fromkeys(adr.id for sid in ids for adr in new_adrs(project, project.specs[sid])))
+    if adrs:
+        print(f"ADRs ainda propostos: {', '.join(adrs)}. Se a pessoa os aprovou junto: `set {' '.join(adrs)} status=accepted`")
+    return 0
+
+
+def approved_doc(project: Project, doc: Doc, name: str, via: str) -> Doc:
+    """A spec com a aprovação registrada, ainda só em memória. A emenda não muda o status nem quem deu o H1."""
+    fields = {"approved_contract": contract_record(project, doc)}
+    if doc.status == "proposed":
+        fields = {"status": "approved", "approved_by": name, "approved_at": today(), "approved_via": via, **fields}
+    text = doc.text
+    for key, value in fields.items():
+        text = set_meta(text, key, value)
+    return Doc(doc.path, text)
+
+
+def record_problem(project: Project, old: Doc, doc: Doc, name: str, via: str) -> str:
+    """O que há de errado em `doc`, que é a spec `old` já com a aprovação registrada; "" = nada."""
+    if damaged_approval(doc) or not has_h1(doc) or old.status == "proposed" and (
+            (doc.scalar("approved_by"), doc.scalar("approved_via")) != (name, via)):
+        return "o frontmatter não guarda essa aprovação como foi dada (confira --by, --via e os campos approved_*)"
+    project.specs[old.id] = doc
+    try:
+        errors = spec_errors(project, doc)
+    finally:
+        project.specs[old.id] = old
+    return f"aprovada, o `validate` a reprovaria: {errors[0]}" if errors else ""
+
+
+def with_line_endings(text: str, before) -> str:
+    """O texto com o fim de linha que o arquivo já usava: a leitura troca CRLF por LF. Onde o sistema já grava CRLF, nada a fazer."""
+    crlf = (before or b"").count(b"\r\n")
+    return text.replace("\n", "\r\n") if os.linesep == "\n" and crlf * 2 > (before or b"").count(b"\n") else text
+
+
+def write_all(project: Project, texts: dict, unchanged="nada foi aprovado"):
+    """Grava {arquivo: texto}: ou todos, ou nenhum. `unchanged`: o que a pessoa lê quando não deu."""
+    for path in texts:
+        check_writable(project, path)
+    before, reason, written = {path: file_bytes(path) for path in texts}, "", False
+    try:
+        with exit_on_signals():
+            for path, text in texts.items():
+                path.write_text(with_line_endings(text, before[path]), encoding="utf-8")
+            written = True
+    except OSError as error:
+        reason = error.strerror
+    finally:
+        if not written:
+            with hold_signals():
+                for path, content in before.items():
+                    try:
+                        path.write_bytes(content)
+                    except OSError as error:
+                        print(f"erro: {project.rel(path)} não voltou ao que era ({error.strerror}): confira com `git diff`",
+                              file=sys.stderr)
+    if not written:
+        die(f"não deu para gravar, e {unchanged}: {reason}")
+
+
+def new_adrs(project: Project, doc: Doc) -> list:
+    """Os ADRs da spec que ainda esperam a decisão da pessoa."""
+    return [project.adrs[aid] for aid in doc.list("adrs") if aid in project.adrs and project.adrs[aid].status == "proposed"]
+
+
+def cmd_brief(project: Project, ids) -> int:
+    """O que a pessoa precisa para decidir o H1, curto o bastante para o celular. Só lê."""
+    unknown = [sid for sid in ids if sid not in project.specs]
+    if unknown:
+        die(f"spec não encontrada: {printable(', '.join(unknown))}")
+    blocked = approver_settings(project)[1]  # com `approvers` malformado, o `approve` recusaria todas
+    problems = {sid: h1_problem(project, project.specs[sid]) or "; ".join(blocked) for sid in ids or sorted(project.specs)
+                if ids or project.specs[sid].status == "proposed"}
+    waiting = [sid for sid, problem in problems.items() if not problem]
+    print(f"{len(waiting)} spec(s) à espera do H1" if waiting else "Nenhuma spec à espera do H1.")
+    for sid in waiting:
+        print("\n" + "\n".join(brief_block(project, project.specs[sid])))
+    for sid, problem in problems.items():
+        if problem and (ids or passed_g0(project, project.specs[sid])):  # rascunho só aparece quando a pessoa pergunta por ele
+            print(f"\n{sid}, sem resumo: {short(problem)}")
+    return 0
+
+
+def passed_g0(project: Project, doc: Doc) -> bool:
+    if doc.tier == "epic":
+        return not spec_errors(project, doc)
+    return (gate_table(doc) or {}).get("G0", {}).get("status") == "PASS"
+
+
+def short(text: str, limit: int = 200) -> str:
+    """Texto da spec numa linha só, sem caractere de controle e cortado em `limit`."""
+    text = printable(" ".join(text.split()))
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def opening_lines(doc: Doc, keyword: str) -> list:
+    """As linhas da seção até a primeira subseção, sem as vazias e sem as cercas dos blocos de código."""
+    lines, fence = [], ""
+    for line in visible_section(doc, keyword).split("\n"):
+        before, fence = fence, fence_after(line, fence)
+        if before != fence:
+            continue
+        if line.startswith("### ") and not fence:
+            break
+        if line.strip():
+            lines.append(line.rstrip())
+    return lines
+
+
+def brief_block(project: Project, doc: Doc) -> list:
+    """O resumo de uma spec. Toda linha tirada dela leva um prefixo: não imita o título de outra nem outro campo."""
+    what, contract, label = BRIEF_SECTIONS[doc.tier]
+    kind = " · ".join(filter(None, (doc.tier, doc.type, doc.scalar("size"))))
+    out = [f"{doc.id} — {short(doc.title)} ({short(kind)})"]
+    if what:
+        out.append(f"  O que muda: {short(' '.join(opening_lines(doc, what)), 400)}")
+    lines = opening_lines(doc, contract)
+    shown = [printable(line.expandtabs(4)) for line in lines[:BRIEF_LINES]]
+    out.append(f"  {label}{f' ({len(shown)} de {len(lines)} linhas)' if len(lines) > len(shown) else ''}:")
+    out += [f"    | {line if len(line) <= 300 else line[:299] + '…'}" for line in shown]
+    if doc.tier == "epic":
+        out.append(f"  Testes: no plano de cada filha ({len(project.children(doc.id))})")
+    else:
+        tests = plan_test_ids(doc)
+        levels = Counter(tid.split("-")[0] for tid in tests)
+        out.append(f"  Testes: {len(tests)} ({', '.join(f'{count} {level}' for level, count in levels.items())})")
+    adrs = "; ".join(f"{adr.id} {short(adr.title, 80)}" for adr in new_adrs(project, doc))
+    return [*out, f"  Riscos: {short(brief_risks(doc), 400)}", f"  ADRs novos: {adrs or 'nenhum'}"]
+
+
+def brief_risks(doc: Doc) -> str:
+    """A seção Riscos; sem ela, o que a spec declara de sensível, a quebra de contrato e como desfazer."""
+    written = [re.sub(r"^\s*[-*] ", "", line) for line in opening_lines(doc, "Riscos")]
+    if written:
+        return "; ".join(written)
+    sensitive = ", ".join(item for item in doc.list("security") if item != "none")
+    rollback = labeled_line(doc, "Plano de Rollout" if doc.tier == "full" else "Mudança Proposta", "Rollback")
+    parts = (("mexe com ", sensitive), ("quebra: ", doc.scalar("breaking")), ("para desfazer: ", rollback))
+    return "; ".join(label + value for label, value in parts if value) or "nenhum declarado"
+
+
+# ---------------------------------------------------------------- mandato: trabalho sem a pessoa por perto (SPEC-0127)
+
+MANDATE_ID_RE = re.compile(r"MAND-(\d{4,})")
+MANDATE_LIMIT = dt.timedelta(hours=24)
+MANDATE_ALLOW = ("merge",)
+MANDATE_NEVER = "H1, produção, gastos, apagar dados e credenciais"
+MANDATE_FIELDS = ("id", "granted_by", "granted_at", "until", "scope", "objective", "rule", "allow", "doubt_sources", "status")
+MANDATE_END_FIELDS = ("stopped_by", "stopped_at")
+MANDATE_BODY = f"""
+Autorização para o agente trabalhar sem a pessoa por perto, gravada por `mandate start`. Não edite: um campo fora do formato
+torna o mandato ilegível, e o trabalho para. Nunca libera: {MANDATE_NEVER}.
+Para encerrar antes do prazo: `mandate stop --by <nome>`.
+"""
+NO_MANDATE = "nenhum mandato: só uma pessoa autoriza, com `mandate start`"
+NO_H1 = "sem H1: falta a aprovação de uma pessoa"
+NO_MERGE_GATES = "o merge é da pessoa, porque o G5 ou o H2 está em N/A; feito o merge, falta registrar o G6"
+NO_H2 = "espera o H2: a integração precisa da aprovação de uma pessoa"
+MANDATE_STOP_EXIT = 3
+CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})", re.MULTILINE)
+# Uma worktree na saída sem -z. Fora deste formato, o caminho tem quebra de linha e não dá para saber onde ele termina.
+WORKTREE_BLOCK_RE = re.compile(r"worktree .+\n(?:bare|HEAD [0-9a-f]+(?:\n(?:branch .+|detached))?)"
+                               r"(?:\nlocked(?: .*)?)?(?:\nprunable(?: .*)?)?\n?")
+APPROVAL_FIELD_RE = re.compile(r"^\s*[\"']?(status|approved_(?:by|at|via|contract))[\"']?\s*:")
+
+
+def printable(text: str) -> str:
+    """Quebra de linha, cor de terminal e caractere invisível viram escapes, como no JSON."""
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in text)
+
+
+def quoted(text: str) -> str:
+    """Texto da pessoa entre aspas e numa linha só, no arquivo e na tela: não vira outro campo nem imita outra linha."""
+    return printable(json.dumps(text, ensure_ascii=False))
+
+
+def parse_instant(value):
+    """Data e hora com fuso, em UTC; None se faltar o fuso ou se não for uma data."""
+    try:
+        instant = dt.datetime.fromisoformat(re.sub(r"[zZ]$", "+00:00", value.strip()))
+        return instant.astimezone(dt.timezone.utc) if instant.tzinfo else None
+    except (AttributeError, ValueError, OverflowError):  # não é texto, não é data, sai do calendário ao mudar de fuso
+        return None
+
+
+def instant_text(instant: dt.datetime) -> str:
+    """No fuso da máquina, que é o de quem lê."""
+    return instant.astimezone().isoformat(sep=" ", timespec="seconds")
+
+
+def read_mandate(path: Path, clock: dt.datetime) -> dict:
+    """Os campos do mandato, com as datas já convertidas. ValueError diz por que o arquivo não vale: na dúvida, não vale."""
+    text = path.read_text(encoding="utf-8")
+    front, body = split_frontmatter(text)
+    if front is None:
+        raise ValueError("sem frontmatter completo")
+    if CONFLICT_RE.search(text):
+        raise ValueError("conflito de merge")
+    lines = [line for line in front.splitlines() if line.strip()]
+    keys = [YAML_KEY_RE.match(line) for line in lines]
+    unread = next((line for line, key in zip(lines, keys) if not key or unread_block_lines([line], 0)), None)
+    if unread is not None:
+        raise ValueError(f"linha não reconhecida: {quoted(unread[:60])}")
+    names = [key.group(1) for key in keys]
+    fields = parse_yaml_subset(front)
+    known = MANDATE_FIELDS + (MANDATE_END_FIELDS if fields.get("status") == "stopped" else ())
+    wrong = [n for n in MANDATE_FIELDS if n not in names] + [n for n in names if n not in known or names.count(n) > 1]
+    if wrong:
+        raise ValueError(f"campo faltando, repetido ou desconhecido: {', '.join(dict.fromkeys(wrong))}")
+    fields.update(granted_at=parse_instant(fields["granted_at"]), until=parse_instant(fields["until"]))
+    problem = mandate_problem(path, fields, clock)
+    if problem:
+        raise ValueError(problem)
+    return {**fields, "path": path, "decisions": read_decisions(body)}
+
+
+def mandate_problem(path: Path, fields: dict, clock: dt.datetime) -> str:
+    """O primeiro valor que não vale num mandato com todos os campos; "" = todos valem."""
+    if fields["id"] != path.stem or not MANDATE_ID_RE.fullmatch(path.stem):
+        return "id diferente do nome do arquivo"
+    if any(not isinstance(fields[name], str) or not fields[name].strip() for name in ("granted_by", "objective")):
+        return "granted_by ou objective vazio"
+    if not isinstance(fields["rule"], str):
+        return "rule precisa ser um texto"
+    if fields["granted_at"] is None or fields["until"] is None:
+        return "granted_at ou until não é data e hora com fuso"
+    if fields["granted_at"] > clock:
+        return "granted_at no futuro"
+    if not dt.timedelta(0) < fields["until"] - fields["granted_at"] <= MANDATE_LIMIT:
+        return "o prazo passa de 24 h ou vem antes do início"
+    scope = fields["scope"]
+    if not isinstance(scope, list) or not scope or not all(isinstance(s, str) and SPEC_ID_RE.match(s) for s in scope):
+        return "scope precisa ser uma lista de SPEC-NNNN"
+    if not isinstance(fields["allow"], list) or any(item not in MANDATE_ALLOW for item in fields["allow"]):
+        return f"allow só aceita {', '.join(MANDATE_ALLOW)}"
+    if doubt_sources_problem(fields["doubt_sources"]):
+        return f"doubt_sources: {doubt_sources_problem(fields['doubt_sources'])}"
+    return "" if fields["status"] in ("active", "stopped") else f"status '{fields['status']}' desconhecido"
+
+
+def mandate_number(name: str) -> int:
+    match = MANDATE_ID_RE.match(name)
+    return int(match.group(1)) if match else 0
+
+
+def mandate_files(folder: Path) -> list:
+    """Os arquivos da pasta de mandatos, do mais antigo para o mais novo. OSError se ela existe e não pode ser lida."""
+    try:
+        names = os.listdir(folder)  # o glob esconderia a falta de permissão
+    except FileNotFoundError:
+        return []
+    names = [name for name in names if name.endswith(".md") and name not in ("INDEX.md", "README.md")]
+    return [folder / name for name in sorted(names, key=lambda name: (mandate_number(name), name))]
+
+
+def load_mandates(folder: Path, clock: dt.datetime) -> dict:
+    """mandates: os lidos; active: os ativos entre eles; problems: com qualquer um, nenhum mandato da pasta vale;
+    unread: os problemas de acesso, em que não dá para saber se há mandato ativo."""
+    found = {"mandates": [], "problems": [], "unread": []}
+    try:
+        paths = mandate_files(folder)
+    except OSError as error:
+        paths = []
+        found["unread"].append(printable(f"pasta de mandatos ilegível, {folder}: {error.strerror}"))
+    for path in paths:
+        try:
+            found["mandates"].append(read_mandate(path, clock))
+        except OSError as error:
+            found["unread"].append(printable(f"mandato ilegível, {path}: {error.strerror}"))
+        except ValueError as error:
+            found["problems"].append(printable(f"mandato ilegível, {path}: {error}"))
+    active = found["active"] = [m for m in found["mandates"] if m["status"] == "active" and clock < m["until"]]
+    if len(active) > 1:
+        found["problems"].append(f"mais de um mandato ativo: {', '.join(m['id'] for m in active)}")
+    found["problems"] += found["unread"]
+    return found
+
+
+def listed_worktrees(root: Path):
+    """([linhas do git sobre cada worktree], problemas), a principal primeiro. O caminho vem inteiro, sem aparar."""
+    code, out, _ = run_git(root, "worktree", "list", "--porcelain", "-z", **GIT_PATHS)
+    if code == 0:
+        return [block.split("\0") for block in out.split("\0\0") if block], []
+    code, out, error = run_git(root, "worktree", "list", "--porcelain", **GIT_PATHS)  # git anterior ao 2.36, sem o -z
+    if code != 0:
+        return [], [f"outras worktrees não conferidas, `git worktree list` falhou: {error.strip()}"]
+    blocks = [block for block in out.split("\n\n") if block]
+    unsafe = [block for block in blocks if not WORKTREE_BLOCK_RE.fullmatch(block)]
+    return ([block.split("\n") for block in blocks if block not in unsafe],
+            [f"worktree não conferida, caminho com quebra de linha: {block}" for block in unsafe])
+
+
+def is_worktree(path: Path, repository: Path) -> bool:
+    """A pasta existe, e o git a reconhece como a raiz de uma worktree deste repositório?"""
+    try:
+        return git_path(path, "--git-common-dir") == repository and git_path(path, "--show-toplevel") == Path(os.path.realpath(path))
+    except OSError:
+        return False
+
+
+def is_missing(path: Path) -> bool:
+    try:
+        path.lstat()
+        return False
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+
+
+def main_worktree(root: Path, listed: Path, repository: Path) -> Path:
+    """O checkout principal. Com a pasta do git separada, o git lista essa pasta no lugar dele."""
+    if is_worktree(listed, repository):
+        return listed
+    try:
+        return main_checkout(git_path(root, "--show-toplevel") or root)
+    except (OSError, RuntimeError, ValueError):  # RuntimeError: laço de links no resolve(), até o Python 3.12
+        return listed
+
+
+def worktree_roots(root: Path):
+    """(raízes das worktrees do repositório, o que não deu para conferir). Só fica de fora, sem aviso, a que não existe mais
+    e o git marca para limpeza, e o repositório principal sem arquivos (bare)."""
+    repository = common_git_dir(root)
+    if repository is None:
+        broken = any(os.path.lexists(folder / ".git") for folder in (root, *root.parents))
+        return [], [f"outras worktrees não conferidas: o git não reconhece {root}"] if broken else []
+    entries, problems = listed_worktrees(root)
+    roots = []
+    for number, (first, *marks) in enumerate(entries):
+        listed = path = Path(first[len("worktree "):])
+        if "bare" in marks:
+            continue
+        if number == 0:
+            path = main_worktree(root, listed, repository)
+        if is_worktree(path, repository):
+            roots.append(path)
+        elif not (is_missing(path) and any(mark.startswith("prunable") for mark in marks)):
+            what = "checkout principal não conferido" if number == 0 else "worktree não conferida"
+            problems.append(f"{what}, {listed}: a pasta não pode ser lida ou o git não a reconhece; se existe, rode "
+                            "`mandate stop` nela")
+    return roots, problems
+
+
+def mandate_folders(project: Project):
+    """(pastas de mandatos deste projeto em todas as worktrees, a atual primeiro; o que não deu para conferir). No modo
+    privado, só há uma pasta."""
+    if project.private:
+        return [project.mandates_dir], []
+    roots, problems = worktree_roots(project.root)
+    subfolder = run_git(project.root, "rev-parse", "--show-prefix", **GIT_PATHS)[1].removesuffix("\n")
+    folders = {}
+    for folder in [project.mandates_dir, *(root / subfolder / "docs" / "mandates" for root in roots)]:
+        folders.setdefault(os.path.realpath(folder), folder)
+    return list(folders.values()), [printable(problem) for problem in problems]
+
+
+def load_everywhere(project: Project, clock: dt.datetime) -> dict:
+    """O load_mandates somado de todas as worktrees; a que não deu para conferir conta como problema de acesso."""
+    try:
+        folders, unchecked = mandate_folders(project)
+    except OSError as error:  # sem o programa git
+        folders, unchecked = [project.mandates_dir], [f"outras worktrees não conferidas: {error.strerror}"]
+    found = [load_mandates(folder, clock) for folder in folders]
+    found.append({"mandates": [], "active": [], "problems": unchecked, "unread": unchecked})
+    return {key: [item for one in found for item in one[key]] for key in found[0]}
+
+
+def current_mandate(project: Project, clock: dt.datetime):
+    """(mandato ativo, "", "") ou (None, motivo, explicação). Só a worktree atual conta."""
+    found = load_mandates(project.mandates_dir, clock)
+    if found["problems"]:
+        return None, "none", "; ".join(found["problems"])
+    if found["active"]:
+        return found["active"][0], "", ""
+    if not found["mandates"]:
+        return None, "none", NO_MANDATE
+    last = found["mandates"][-1]
+    if last["status"] == "stopped":
+        by = f" por {quoted(last['stopped_by'])}" if last.get("stopped_by") else ""
+        return None, "stopped", f"mandato {last['id']} encerrado{by}"
+    return None, "expired", f"mandato {last['id']} venceu em {instant_text(last['until'])}"
+
+
+def time_left(mandate: dict, clock: dt.datetime) -> str:
+    minutes = int((mandate["until"] - clock).total_seconds() // 60)
+    return f"faltam {minutes // 60}h{minutes % 60:02d}"
+
+
+def mandate_reminder(project: Project) -> str:
+    """A linha do mandato no `status` geral; "" sem mandato ou com o último encerrado por uma pessoa."""
+    clock = now()
+    mandate, reason, detail = current_mandate(project, clock)
+    if mandate:
+        return (f"Mandato {mandate['id']} ativo até {instant_text(mandate['until'])} ({time_left(mandate, clock)}): rode "
+                "`mandate next` antes de cada passo")
+    return "" if reason == "stopped" or detail == NO_MANDATE else f"⚠ {detail}: sem autorização para trabalhar sozinho"
+
+
+def has_h1(doc: Doc) -> bool:
+    by = doc.scalar("approved_by").lower()
+    return doc.status in APPROVED_PLUS and by not in ("", "null", "~") and valid_date(doc.scalar("approved_at"))
+
+
+def approval_fields(doc: Doc) -> Counter:
+    """Quantas vezes cada campo da aprovação está escrito no frontmatter, mesmo onde o leitor de YAML não o leria."""
+    lines = (split_frontmatter(doc.text)[0] or "").splitlines()
+    return Counter(m.group(1) for m in map(APPROVAL_FIELD_RE.match, lines) if m)
+
+
+def damaged_approval(doc: Doc) -> str:
+    """Por que não dá para confiar no status e no H1 da spec; "" = dá. O leitor ficaria com o último valor, sem aviso."""
+    if CONFLICT_RE.search(doc.text):
+        return f"conflito de merge em {doc.path.name}"
+    repeated = [name for name, count in approval_fields(doc).items() if count > 1]
+    return f"campo repetido em {doc.path.name}: {', '.join(repeated)}" if repeated else ""
+
+
+def sharing_files(project: Project, doc: Doc, scope) -> list:
+    """Specs em andamento, com arquivos em comum, que vêm antes desta. Entre duas em andamento no escopo, a de menor ID."""
+    return [o.id for o in sorted(project.specs.values(), key=lambda d: d.id)
+            if o.status == "in-progress" and o.tier != "epic" and o.id != doc.id
+            and not (doc.status == "in-progress" and o.id in scope and doc.id < o.id) and touches_overlap(doc, o)]
+
+
+def failed_gate(doc: Doc) -> str:
+    """O gate com reprovações seguidas demais desde a última retomada, e o que fazer; "" = nenhum."""
+    history, gates = gate_history(doc), gate_table(doc) or {}
+    for gate in GATE_ROWS:
+        fails = attempts_since_resume(history, gate)
+        if fails >= FAIL_STREAK_LIMIT and not gate_ok(gates, gate):
+            return f"{fails} reprovações seguidas em {gate}: registre `impede {doc.id} --type falha` e aguarde a resolução"
+    return ""
+
+
+def skip_reason(project: Project, doc: Doc, scope, plan) -> str:
+    """Por que uma spec do escopo não pode andar sem a pessoa; "" = pode, ou já foi entregue. Na dúvida, não pode."""
+    damage = damaged_approval(doc)
+    if damage or doc.status in DONE:
+        return damage
+    epic = project.specs.get(doc.scalar("parent"))
+    stops = [(item, "") for item in open_impediments(doc)]
+    stops += [(item, f" no épico {epic.id}") for item in (open_impediments(epic) if epic else [])]
+    if stops:
+        return "; ".join(f"{i['ID']} aberto{where} ({i['Tipo']} → {i['Responsável'] or '?'}): {i['Descrição']}" for i, where in stops)
+    if open_questions(doc):
+        return f"{len(open_questions(doc))} questão(ões) em aberto: a resposta é de uma pessoa"
+    if not has_h1(doc):
+        return failed_gate(doc) or NO_H1
+    changed = contract_problem(project, doc)
+    if changed:
+        return changed
+    if doc.tier == "epic":
+        return ""
+    if failed_gate(doc):
+        return failed_gate(doc)
+    if doc.status == "approved":
+        damaged = [dep for dep in doc.list("depends_on") if dep in project.specs and damaged_approval(project.specs[dep])]
+        if damaged:
+            return f"depende de spec com conflito de merge ou campo repetido: {', '.join(damaged)}"
+        state, label = readiness(project, doc)
+        if state != "ready":
+            return label
+    elif pending_gate(doc) == "H2" and not (
+            h2_automatic(project) and gate_table(doc)["G5"]["status"] == "PASS"):
+        return NO_H2
+    if plan is None:
+        return "ciclo em depends_on impede o planejamento: " + "; ".join(" → ".join(c) for c in find_cycles(project))
+    others = sharing_files(project, doc, scope)
+    return f"arquivos em comum com {', '.join(others)}, em andamento" if others else ""
+
+
+def check_note(project: Project):
+    """Onde fica a anotação de "conferi as aprovações": na pasta do git desta worktree, fora da árvore; None sem git."""
+    try:
+        folder = git_path(project.spec_root if project.private else project.root, "--git-dir")
+    except OSError:  # sem o programa git
+        return None
+    return folder / "sdd" / "approvals-checked.json" if folder else None
+
+
+def checked_wait(mandate: dict, waiting: list) -> dict:
+    """O que a conferência cobre: este mandato (o número pode ser reusado, o horário não) e exatamente estas specs."""
+    return {"mandate": os.path.realpath(mandate["path"]), "granted_at": mandate["granted_at"].isoformat(), "specs": waiting}
+
+
+def already_checked(project: Project, mandate: dict, waiting: list, clock: dt.datetime) -> bool:
+    """As aprovações desta espera já foram conferidas dentro do prazo? Na dúvida, não: conferir de novo é barato."""
+    path = check_note(project)
+    try:
+        note = json.loads(path.read_text(encoding="utf-8")) if path else None
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not isinstance(note, dict):
+        return False
+    at = parse_instant(note.pop("at", None))
+    return (note == checked_wait(mandate, waiting) and at is not None
+            and at <= clock < at + dt.timedelta(minutes=recheck_minutes(project)[0]))
+
+
+def note_check(project: Project, mandate: dict, waiting: list, clock: dt.datetime, keep: bool) -> str:
+    """Anota a conferência; ver save_note."""
+    return save_note(check_note(project), json.dumps({**checked_wait(mandate, waiting), "at": clock.isoformat()}), keep)
+
+
+def save_note(path, note: str, keep: bool) -> str:
+    """Grava a anotação e devolve por que não deu; "" = deu. Com `keep` falso, só descobre se daria, gravando de verdade (disco
+    cheio e ambiente restrito não aparecem nas permissões) e sem deixar nada."""
+    if path is None:
+        return "sem repositório git"
+    if os.path.isdir(path):  # o is_dir() do Path levanta exceção numa pasta sem acesso
+        return f"{path.name} é uma pasta"
+    problem = ""
+    for _ in range(NOTE_ATTEMPTS):
+        try:
+            write_note(path, note, keep)
+            return ""
+        except (FileNotFoundError, FileExistsError) as error:  # outro comando criou ou apagou a pasta neste instante
+            problem = error.strerror or str(error)
+        except OSError as error:
+            return error.strerror or str(error)
+    return problem
+
+
+NOTE_ATTEMPTS = 20  # com limite: `sdd` como arquivo ou link quebrado falha sempre do mesmo jeito
+
+
+def write_note(path: Path, note: str, keep: bool):
+    """Grava a anotação de uma vez só. Com `keep` falso, desfaz o que gravou."""
+    temp, new_folder = None, not path.parent.exists()
+    try:
+        path.parent.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as file:
+            temp = Path(file.name)
+            file.write(note)
+        if keep:
+            os.replace(temp, path)
+    finally:
+        with suppress(OSError):
+            if temp:
+                temp.unlink(missing_ok=True)
+            if new_folder:
+                path.parent.rmdir()  # com a anotação dentro, não sai
+
+
+def mandate_wait(project: Project, mandate: dict, plan, skipped: list, clock: dt.datetime, checked: bool) -> dict:
+    """Sem spec aprovada pronta: conferir as aprovações, escrever um rascunho do escopo ou, sem nada disso, parar."""
+    pending = [doc for doc in (project.specs.get(i["spec"]) for i in skipped if i["why"] == NO_H1) if doc.status == "proposed"]
+    problems = {doc.id: h1_problem(project, doc) for doc in pending}
+    waiting = sorted(sid for sid, problem in problems.items() if not problem)
+    drafts = [doc for doc in pending if problems[doc.id]]
+    ids, wait = ", ".join(waiting), ""
+    blocked = "; ".join(approver_settings(project)[1])
+    if waiting and blocked:
+        wait = f"; esperam o H1: {ids}, mas o `approve` recusaria todas: {blocked}"
+    elif waiting:
+        wait = f"; esperam o H1: {ids}"
+        if checked or not already_checked(project, mandate, waiting, clock):
+            unsaved = note_check(project, mandate, waiting, clock, keep=checked)
+            if not unsaved and not checked:
+                return {"kind": "check_approvals", "spec": waiting[0], "step": (
+                    f"APPROVAL (H1): {ids} — confira se a pessoa já aprovou, onde a h1_policy manda (references/approvals/). Aprovou: "
+                    "`approve <specs> --by <nome> --via <chat ou link>`. Não há aprovação nova: `mandate next --approvals-checked`. "
+                    "Nunca aprove por ela")}
+            if unsaved:  # pedir a conferência aqui a repetiria para sempre
+                wait += f". A conferência das aprovações não pôde ser anotada ({printable(unsaved)}): confira uma vez, antes de parar"
+    if drafts:
+        doc = min(drafts, key=lambda d: (plan[0].get(d.id, 0) if plan else 0, d.id))
+        record = "" if doc.tier == "epic" else " e registre o G0 = PASS"
+        return {"kind": "write_spec", "spec": doc.id, "step": (
+            f"SPEC (G0): escreva {doc.id} até o `validate {doc.id}` sair limpo{record}. Pare aí e nunca a aprove: o H1 é de uma "
+            f"pessoa. Dúvida que só ela responde vai para Questões em Aberto. Falta agora: {short(problems[doc.id], 400)}{wait}")}
+    return {"action": "stop", "reason": "no_work",
+            "detail": f"{mandate['id']}: nenhuma spec do escopo pode andar sem a pessoa{wait}"}
+
+
+def scope_work(project: Project, mandate: dict, plan, found) -> tuple:
+    """(specs do escopo que podem andar, [{spec, why}] das puladas). `found`: os mandatos de todas as worktrees, quando o merge está
+    liberado (merge_allowed); None = o merge é da pessoa."""
+    scope, ready, skipped = list(dict.fromkeys(mandate["scope"])), [], []
+    decisions = known_decisions(found) if found else []
+    for sid in scope:
+        doc = project.specs.get(sid)
+        why = skip_reason(project, doc, scope, plan) if doc is not None else "spec não encontrada"
+        if found and not why and at_merge(project, doc):
+            why = merge_problem(project, doc, decisions, found["problems"])
+        if why:
+            skipped.append({"spec": sid, "why": why})
+        elif doc.tier != "epic" and doc.status not in DONE:  # o trabalho do épico são as filhas; fechar o épico fica com a pessoa
+            ready.append(doc)
+    return ready, skipped
+
+
+def work_step(project: Project, doc: Doc, merge: bool) -> str:
+    """O passo do `status` para uma spec que pode andar. O skip_reason só deixa passar o H2 automático: em vez da pergunta, o comando
+    que o registra. Com o merge liberado, ele vem antes do G6."""
+    step = spec_state(project, doc)[1].replace(H2_STEP, f"H2: política auto-on-green, com G5 PASS → rode `gate {doc.id} H2 --run`")
+    return MERGE_STEP + step[len(G6_STEP):] if merge and step.startswith(G6_STEP) else step
+
+
+def merge_allowed(mandate: dict, found: dict, clock: dt.datetime) -> bool:
+    """`--allow merge` só vale enquanto o mandato está ativo, e em todas as cópias."""
+    return ("merge" in mandate["allow"] and mandate["status"] == "active" and clock < mandate["until"]
+            and mandate_key(mandate) not in ended_mandates(found))
+
+
+def at_merge(project: Project, doc: Doc) -> bool:
+    """O próximo passo é o que vem depois do H2? Com erro no `validate`, ainda não: o passo é corrigi-lo."""
+    return doc.tier != "epic" and pending_gate(doc) == "G6" and spec_state(project, doc)[1].startswith(G6_STEP)
+
+
+def merge_problem(project: Project, doc: Doc, decisions: list, unread: list) -> str:
+    """Por que o agente não pode fazer o merge desta spec; "" = pode. Na dúvida, não pode."""
+    gates, mine = gate_table(doc), decisions_of(decisions, [doc])
+    lost = lost_reverts(project, mine)  # vem antes dos gates: nem a pessoa deve fazer este merge
+    if not lost and any(gates[gate]["status"] != "PASS" for gate in ("G5", "H2")):
+        return NO_MERGE_GATES
+    pending = ", ".join(dict.fromkeys(d["ID"] for d in mine if is_pending(d)))
+    return "; ".join(filter(None, (
+        f"merge parado, pode haver decisão pendente que não deu para ler: {'; '.join(unread)}" if unread else "",
+        f"o merge espera a pessoa confirmar ou reverter {pending}: veja no `mandate report`" if pending else "", lost)))
+
+
+def lost_reverts(project: Project, decisions: list) -> str:
+    """As revertidas cujo impedimento não está aqui: a spec não sabe que precisa desfazê-las. "" = nenhuma."""
+    lost = [d["ID"] for d in decisions if not is_pending(d) and d["Estado"] == REVERTED and not is_impeded(project, d)]
+    return f"{', '.join(lost)} revertida, mas o impedimento dela não está na spec desta worktree: traga o commit do `revert`" if lost else ""
+
+
+def mandate_answer(project: Project, clock: dt.datetime, checked: bool = False) -> dict:
+    """A resposta de `mandate next`: continue com uma spec do escopo, ou pare. `checked`: o agente já conferiu as aprovações."""
+    mandate, reason, detail = current_mandate(project, clock)
+    if mandate is None:
+        return {"action": "stop", "reason": reason, "detail": detail, "skipped": []}
+    plan = compute_waves(project)
+    found = load_everywhere(project, clock) if "merge" in mandate["allow"] else None
+    if found:
+        warn_unread(found)
+        found = found if merge_allowed(mandate, found, clock) else None
+    ready, skipped = scope_work(project, mandate, plan, found)
+    going = {"action": "continue", "kind": "spec", "mandate": mandate["id"],
+             "doubts": {"sources": mandate["doubt_sources"], "rule": mandate["rule"]}}
+    if not ready:
+        answer = mandate_wait(project, mandate, plan, skipped, clock, checked)
+        if answer.get("kind") == "write_spec":
+            skipped = [item for item in skipped if item["spec"] != answer["spec"]]
+        return {**({} if "action" in answer else going), **answer, "skipped": skipped}
+    # Primeiro a que já está em andamento; depois a ordem do `next` geral (onda e ID).
+    doc = min(ready, key=lambda d: (0 if d.status == "in-progress" else plan[0].get(d.id, 0), d.id))
+    return {**going, "spec": doc.id, "step": work_step(project, doc, merge=bool(found)), "skipped": skipped}
+
+
+HEALTH_SECONDS = 5
+HEALTH_WAIT_MINUTES = 5
+STOP_EVENTS = {"wait": "espera", "agent_ended": "agente", "no_progress": "sem progresso", "next_failed": "erro",
+               "may_sleep": "suspensão liberada", "mandate_ended": "fim do mandato"}  # os eventos do registro, com o nome deles no relatório
+MACHINE_LOG_FIELDS = ("at", "mandate", "event", "reason")
+
+
+def with_health(project: Project, answer: dict, clock: dt.datetime, started=None) -> dict:
+    """A resposta depois do `health_command`: a mesma, a mesma em ritmo reduzido, ou uma espera. Comando com defeito não para o
+    trabalho. O que ele escreve é dado: vai numa linha, escapado e cortado. started: ver run_shell."""
+    command = project.cfg("health_command")
+    if answer["action"] != "continue" or not command:
+        return answer
+    problem = "; ".join(command_problems(project, ["health_command"]))
+    if not problem:
+        try:
+            with exit_on_signals():
+                code, out = run_shell(command, project.root, probe=HEALTH_SECONDS, started=started)
+        except OSError as error:
+            code, out = None, error.strerror or str(error)
+        reason = short(out)
+        if code == 0:
+            return answer
+        if code == 1:
+            return {**answer, "parallel": 1, "health": reason or "o health_command pediu atenção e não disse o motivo"}
+        if code == 2 and reason:
+            log_stop(project, clock, answer["mandate"], "wait", reason)
+            step = ("Guarde em commit o que está pronto, não comece trabalho pesado e rode `mandate next` de novo em "
+                    f"{HEALTH_WAIT_MINUTES} minutos")
+            return {**{key: value for key, value in answer.items() if key != "spec"}, "kind": "wait", "step": step, "health": reason}
+        problem = out if code is None else f"saiu com {code}" + (" sem dizer o motivo no stdout" if code == 2 else "")
+    print(f"aviso: health_command não conferiu a máquina ({printable(problem)}); o trabalho segue normal", file=sys.stderr)
+    return answer
+
+
+def shared_file(project: Project, name: str):
+    """Um arquivo fora da árvore, na pasta do git que as worktrees compartilham; None sem git."""
+    try:
+        folder = common_git_dir(project.spec_root if project.private else project.root)
+    except OSError:  # sem o programa git
+        return None
+    return folder / "sdd" / name if folder else None
+
+
+def machine_log(project: Project):
+    """O registro das paradas."""
+    return shared_file(project, "machine.log")
+
+
+def log_stop(project: Project, clock: dt.datetime, mid: str, event: str, reason: str):
+    """Acrescenta uma linha ao registro. Se não der, só avisa: o registro nunca para o trabalho."""
+    path, problem = machine_log(project), "sem repositório git"
+    values = (clock.isoformat(), mid, event, short(reason))
+    line = json.dumps(dict(zip(MACHINE_LOG_FIELDS, values)), ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+    for _ in range(NOTE_ATTEMPTS if path else 0):
+        try:
+            path.parent.mkdir(exist_ok=True)
+            if path.exists() and not path.is_file():  # abrir um pipe ficaria esperando
+                problem = "não é um arquivo comum"
+                break
+            with path.open("ab+") as file:
+                file.seek(max(0, file.tell() - 1))
+                broken = file.read(1) not in (b"", b"\n")  # a última gravação parou no meio: esta linha não se junta a ela
+                file.write(b"\n" * broken + line)
+            return
+        except (FileNotFoundError, FileExistsError) as error:  # outro `mandate next` criou ou apagou a pasta neste instante
+            problem = error.strerror or str(error)
+        except OSError as error:
+            problem = error.strerror or str(error)
+            break
+    print(f"aviso: a parada não foi para o registro machine.log ({printable(problem)})", file=sys.stderr)
+
+
+def read_log_line(raw: bytes):
+    """(instante, mandato, evento, motivo) de uma linha do registro; None se ela não dá para ler."""
+    try:
+        entry = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    values = [entry.get(name) for name in MACHINE_LOG_FIELDS] if isinstance(entry, dict) else [None]
+    if not all(isinstance(value, str) and value.strip() for value in values):
+        return None
+    at = parse_instant(values[0])
+    return (at, *values[1:]) if at and MANDATE_ID_RE.fullmatch(values[1]) else None
+
+
+MACHINE_LOG_LIMIT = 1024 ** 2
+
+
+def end_of_file(path: Path):
+    """(o último 1 MB do arquivo, se ficou alguma parte de fora). OSError se ele não é um arquivo comum."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))  # sem esperar, se for um pipe
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("não é um arquivo comum")
+        start = max(0, info.st_size - MACHINE_LOG_LIMIT)
+        file.seek(start)
+        return file.read(MACHINE_LOG_LIMIT), start > 0
+
+
+def end_of_log(path: Path):
+    """(as linhas do último 1 MB do registro, se ficou alguma parte de fora). OSError se ele não é um arquivo comum."""
+    text, cut = end_of_file(path)
+    return (text.partition(b"\n")[2] if cut else text).split(b"\n"), cut  # a primeira linha veio cortada
+
+
+def machine_lines(project: Project, mandate: dict) -> list:
+    """As paradas deste mandato, na ordem do registro. Repetições seguidas em que só os números mudam viram uma linha, com o primeiro e
+    o último horário e o último motivo. No fim do agente só a espera pode mudar: outro código ou sinal é outra queda."""
+    path = machine_log(project)
+    try:
+        rows, cut = end_of_log(path) if path else ([], False)
+    except OSError as error:
+        if isinstance(error, FileNotFoundError) and not path.is_symlink():  # um link quebrado não é "sem registro"
+            return []
+        return [f"- o registro machine.log não pôde ser lido ({printable(error.strerror or str(error))})"]
+    entries, groups = [read_log_line(row) for row in rows if row.strip()], []
+    for at, mid, event, reason in filter(None, entries):
+        if mid != mandate["id"] or at < mandate["granted_at"]:  # o número pode ser reusado, o horário não
+            continue
+        changing = r"(?<=nova chamada em )[0-9]+" if event == "agent_ended" else r"[0-9]+(?:[.,][0-9]+)*"
+        kind = (event, re.sub(changing, "0", reason))
+        if groups and groups[-1][0] == kind:
+            groups[-1][1:] = [reason, groups[-1][2], at, groups[-1][4] + 1]
+        else:
+            groups.append([kind, reason, at, at, 1])
+    lines = ["- o registro passou de 1 MB, e só o fim dele foi lido: pode haver paradas mais antigas"] if cut else []
+    for (event, _), reason, first, last, count in groups:
+        when = instant_text(first) + (f" a {instant_text(last)}, {count} vezes" if count > 1 else "")
+        lines.append(f"- {when}: {short(one_line(STOP_EVENTS.get(event, event)), 40)} — {short(one_line(reason))}")
+    unread = entries.count(None)
+    return lines + ([f"- {unread} linha{'s' if unread > 1 else ''} do registro que não dá para ler"] if unread else [])
+
+
+def cmd_mandate_next(project: Project, as_json: bool, checked: bool) -> int:
+    clock = now()
+    answer = with_health(project, mandate_answer(project, clock, checked), clock)
+    going = answer["action"] == "continue"
+    if as_json:
+        print(json.dumps(answer, ensure_ascii=False, indent=2))
+    else:
+        if answer.get("kind") == "wait":
+            print(f"Espere ({answer['mandate']}): {answer['health']}")
+            print(answer["step"])
+        elif going:
+            print(f"Continue com {answer['spec']} ({answer['mandate']}): {answer['step']}")
+            print(f"Dúvidas: {doubts_text(answer['doubts']['sources'], answer['doubts']['rule'])}")
+            if "parallel" in answer:
+                print(f"Ritmo reduzido, uma tarefa pesada por vez: {answer['health']}")
+        else:
+            print(f"Pare ({answer['reason']}): {answer['detail']}")
+        for item in answer["skipped"]:
+            print(f"  pulada {item['spec']}: {printable(item['why'])}")
+    return 0 if going else MANDATE_STOP_EXIT
+
+
+def doubts_text(sources: list, rule: str) -> str:
+    return " → ".join(sources) + (f"; regra da pessoa: {quoted(rule)}" if rule else "")
+
+
+def person_name(by: str) -> str:
+    if not by.strip() or not by.isprintable():
+        die("--by precisa do nome da pessoa, numa linha só")
+    return by.strip()
+
+
+def mandate_scope(project: Project, ids) -> list:
+    """As specs do escopo. As filhas do épico entram aqui, uma vez: filha criada ou ligada depois não amplia o mandato."""
+    unknown = [sid for sid in ids if sid not in project.specs or not SPEC_ID_RE.match(sid)]
+    if unknown:
+        die(f"--scope: spec não encontrada: {', '.join(unknown)}")
+    children = {sid: [k.id for k in project.children(sid)] for sid in ids if project.specs[sid].tier == "epic"}
+    return list(dict.fromkeys(s for sid in ids for s in (sid, *children.get(sid, ()))))
+
+
+def cmd_mandate_start(project: Project, by: str, until: str, objective: str, ids, rule: str, allow) -> int:
+    clock, name = now(), person_name(by)
+    if not objective.strip():
+        die("--objective precisa das palavras da pessoa")
+    try:
+        (objective + rule).encode("utf-8")
+    except UnicodeEncodeError:
+        die("--objective e --rule precisam ser texto em UTF-8")
+    deadline = parse_instant(until)
+    if deadline is None:
+        die(f"--until {quoted(until)} precisa ser data e hora ISO 8601 com fuso (ex: 2026-01-31T18:00:00-03:00)")
+    if not dt.timedelta(0) < deadline - clock <= MANDATE_LIMIT:
+        die(f"--until precisa ficar no futuro, a no máximo 24 h de agora ({instant_text(clock)})")
+    scope = mandate_scope(project, ids)
+    sources, problems = autonomy_settings(project)
+    if problems:
+        die("configuração inválida: " + "; ".join(problems))
+    found = load_everywhere(project, clock)
+    if found["problems"]:
+        die("; ".join(found["problems"]) + " — corrija antes de criar outro")
+    if found["active"]:
+        other = found["active"][0]
+        die(f"{other['id']} está ativo até {instant_text(other['until'])} em {printable(str(other['path'].parent))}: encerre com "
+            "`mandate stop --by <nome>`")
+    mid = f"MAND-{max((mandate_number(m['id']) for m in found['mandates']), default=0) + 1:04d}"
+    values = (mid, quoted(name), clock.isoformat(), deadline.isoformat(), fmt_value(scope), quoted(objective), quoted(rule),
+              fmt_value(list(dict.fromkeys(allow))), fmt_value(sources), "active")
+    front = "\n".join(f"{key}: {value}" for key, value in zip(MANDATE_FIELDS, values))
+    path = project.mandates_dir / f"{mid}.md"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as file:  # "x": nunca grava por cima de outro mandato
+            file.write(f"---\n{front}\n---\n\n# {mid}\n{MANDATE_BODY}")
+    except OSError as error:
+        die(f"não foi possível gravar {path}: {error.strerror}")
+    print(f"{mid} criado em {project.rel(path)}: vale até {instant_text(deadline)}, para {', '.join(scope)}")
+    warn_rehearsal(project, clock)
+    return 0
+
+
+def cmd_mandate_status(project: Project) -> int:
+    clock = now()
+    mandate, _, detail = current_mandate(project, clock)
+    if mandate is None:
+        print(f"Sem mandato ativo — {detail}")
+        return 0
+    merge = "liberado, com H1, G5 e CI verdes" if "merge" in mandate["allow"] else "não liberado"
+    print(f"{mandate['id']} — ativo, autorizado por {quoted(mandate['granted_by'])} em {instant_text(mandate['granted_at'])}")
+    print(f"  Prazo: {instant_text(mandate['until'])} ({time_left(mandate, clock)})")
+    print(f"  Objetivo: {quoted(mandate['objective'])}")
+    print(f"  Escopo: {', '.join(mandate['scope'])}")
+    print(f"  Merge: {merge}")
+    print(f"  Nunca liberado: {MANDATE_NEVER}")
+    print(f"  Dúvidas: {doubts_text(mandate['doubt_sources'], mandate['rule'])}")
+    return 0
+
+
+def end_mandate(mandate: dict, name: str, clock: dt.datetime):
+    text = mandate["path"].read_text(encoding="utf-8")
+    for key, value in (("status", "stopped"), ("stopped_by", name), ("stopped_at", clock.isoformat())):
+        text = set_meta(text, key, value)
+    mandate["path"].write_text(text, encoding="utf-8")
+
+
+def cmd_mandate_stop(project: Project, by: str) -> int:
+    """Encerra os ativos de todas as worktrees, com o mesmo horário: as cópias seguem iguais e não conflitam no merge."""
+    clock, name = now(), person_name(by)
+    found = load_everywhere(project, clock)
+    if not found["active"] and not found["unread"]:
+        die("nada a encerrar: " + ("; ".join(found["problems"]) or current_mandate(project, clock)[2]))
+    failures, changed = found["unread"], []
+    for mandate in found["active"]:
+        folder = printable(str(mandate["path"].parent))
+        try:
+            end_mandate(mandate, name, clock)
+            print(f"{mandate['id']} encerrado por {name} em {instant_text(clock)} — {folder}")
+            changed.append(folder)
+        except (OSError, ValueError) as error:
+            failures.append(f"{mandate['id']} segue ativo em {folder}: {error}")
+    if changed and not project.private:  # no modo privado, o commit sai no fim do comando
+        print("Faça o commit em cada pasta que mudou; sem ele, uma worktree nova traz o mandato ainda ativo:")
+        print("\n".join(f"  {folder}" for folder in dict.fromkeys(changed)))
+    for failure in failures:
+        print(f"erro: {failure}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+# ---------------------------------------------------------------- ensaio de permissões antes do mandato (SPEC-0144)
+
+REHEARSAL_VALID = dt.timedelta(hours=24)
+REHEARSAL_RESULTS = {"ok": "rodou", "refused": "recusado", "failed": "rodou e falhou"}
+# Chave do sdd-config → para que serve. As primeiras são rápidas; as outras podem demorar ou esperar por algo de fora.
+REHEARSAL_KEYS = {"lint": "estilo e erros simples do código", "arch_test": "regras de arquitetura", "security_scan": "varredura de segurança",
+                  "health_command": "conferência da máquina antes de cada passo"}
+SHOWN_KEYS = {"build": "montagem do projeto", "test": "suíte completa de testes", "test_property": "testes de propriedade",
+              "test_integration": "testes de integração", "test_e2e": "testes de ponta a ponta", "coverage": "cobertura dos testes",
+              "mutation": "teste de mutação", "ci": "espera da CI"}
+DEPLOY_KEYS = ("deploy_staging", "deploy_production")
+
+
+def word_set(text: str) -> frozenset:
+    return frozenset(text.split())
+
+
+# Só a forma simples de um comando é ensaiada: programas e argumentos por extenso, ligados por `&&`, `||` ou `;`. O resto só é mostrado,
+# porque o texto não diz o que rodaria. Depois dela, os nomes e as palavras abaixo são uma rede de proteção, e NÃO uma lista completa: um
+# script faz qualquer coisa por dentro, e por isso o SKILL.md manda ler cada comando antes de rodar. Na dúvida, "só mostrar".
+SHELL_TOKEN_RE = re.compile(r"""\s+|(?P<operator>&&|\|\||;)
+    |(?:2>&1|(?:&|[12])?>>?\s*/dev/null)(?=[\s;&|<>]|$)
+    |(?P<word>(?!\#)(?:\$HOME(?=/))?(?:[^\s'"\\$`|&;<>(){}]|'[^']*'|"(?:[^"\\$`]|\\[^$`])*")+)(?=[\s;&|<>]|$)""", re.VERBOSE)
+ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+PLAIN_NAME_RE = re.compile(r"(?:\$HOME/)?[\w.,@%+:~/-]+")  # sem curinga nem espaço: um programa ou um arquivo de script
+DURATION_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?[smhd]?")
+FIND_ACTION_RE = re.compile(r"-(?:exec|ok|delete|fprint|fls)")
+
+# Rodam outro programa, que só dá para achar conhecendo as opções de cada um; e palavras do shell que abrem um bloco.
+RUNS_ANOTHER = word_set(
+    "sudo doas su runuser xargs parallel watch nohup setsid stdbuf ionice taskset chroot unshare flock strace busybox script expect entr fd "
+    "docker docker-compose podman podman-compose nerdctl nix nix-shell devbox nvm env-cmd cross-env-shell concurrently sops workspaces ssh eval exec command builtin trap awk gawk mawk sed timeit pdb if for while until case select function coproc")
+# Falam com serviços de fora, ou encerram e movem coisas nesta máquina.
+TALKS_OUTSIDE = word_set(
+    "gh glab hub tea aws gcloud gsutil bq az doctl oci heroku fly flyctl vercel netlify wrangler firebase supabase rclone s3cmd crontab at "
+    "ansible ansible-playbook scp sftp rsync ftp telnet nc curl wget http https xh aws-vault chamber doppler infisical vault op mail sendmail psql mysql mongosh redis-cli mv dd kill shutdown "
+    "reboot")
+PREFIXES = word_set("env nice time timeout")
+RUNNERS = word_set("uv uvx npx npm pnpm pnpx yarn bunx poetry pipenv pipx pdm hatch rye bundle conda mamba")  # `uv run x`, `npx x`
+RUNNER_WORDS = word_set("run exec x dlx tool")
+# Só preparam o ambiente e chamam o programa que vem depois: `cross-env CI=1 x`, `direnv exec . x`, `mise exec node@22 -- x`.
+EXECUTORS = word_set("mise rtx asdf direnv cross-env dotenv dotenvx pyenv rbenv nodenv corepack lerna turbo nx")
+CALLS_LIMIT = 10  # programas que chamam programas, num comando só
+INTERPRETERS = word_set("python pypy py ipython node nodejs ts-node tsx deno bun ruby perl php lua pwsh rscript julia groovy "
+                        "tclsh sh bash zsh dash ksh fish csh tcsh")
+RUNTIME_CHECKS = word_set("lint check test fmt")  # `deno lint`, `bun test`
+# Programas em que só estes subcomandos são de leitura.
+READING_SUBCOMMANDS = {
+    "git": word_set("blame cat-file check-ignore describe diff diff-index diff-tree grep help log ls-files ls-tree merge-base rev-list "
+                    "rev-parse shortlog show status version"),
+    "kubectl": word_set("describe diff explain get logs top version"),
+    "helm": word_set("dependency env get history lint list search show status template version"),
+    "terraform": word_set("fmt graph init output plan providers show validate version"),
+    "tofu": word_set("fmt graph init output plan providers show validate version"),
+    "pulumi": word_set("about preview version")}
+VALUE_OPTIONS = word_set("-C --git-dir --work-tree -n --namespace --context --kube-context --cluster --kubeconfig -s --stack")  # e o valor
+# Programas que leem, conferem ou formatam: o que vem depois é nome de arquivo ou de teste (`pytest -k push`), não uma ação. Só vale para
+# o primeiro programa do comando: chamado por outro, o mesmo nome pode ser uma tarefa (`turbo run test deploy`).
+READERS = word_set(
+    "actionlint bandit black cat cd diff echo egrep eslint fgrep flake8 gitleaks golangci-lint grep hadolint head isort jest ls mocha mypy "
+    "phpunit prettier printf pylint pyright pytest rg rspec rubocop ruff shellcheck tail test tsc vitest wc which yamllint")
+# Palavras que contam em qualquer pedaço de um nome (`deploy-prod`, `publishToMaven`, `scripts/deploy.sh`).
+RISKY_WORDS = word_set(
+    "push publish unpublish republish merge deploy redeploy predeploy postdeploy undeploy release upload send sendmail email promote "
+    "rollout rollback apply submit enviar publicar mesclar implantar subir "
+    "delete destroy remove uninstall rm rmi rmdir unlink del erase purge prune drop dropdb wipe clean cleanup distclean teardown terminate "
+    "archive reset flush flushall truncate shred mkfs apagar excluir remover limpar")
+RISKY_OPTIONS = word_set("delete push publish deploy upload prune prod")  # `docker buildx build --push`
+NAME_PIECE_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
+
+
+def simple_commands(text: str) -> list:
+    """As palavras de cada comando, com as aspas; [] se o texto não tem a forma simples."""
+    commands, at = [[]], 0
+    while at < len(text):
+        token = SHELL_TOKEN_RE.match(text, at)
+        if not token or (token["operator"] and not commands[-1]):
+            return []
+        at = token.end()
+        if token["operator"]:
+            commands.append([])
+        elif token["word"]:
+            commands[-1].append(token["word"])
+    if text.rstrip().endswith(";") and not commands[-1]:  # um `;` no fim é aceito
+        commands.pop()
+    return commands if all(commands) else []
+
+
+def program_name(word: str) -> str:
+    """`/usr/bin/python3.12` → python; `ruff@0.17.0` → ruff."""
+    return word.rpartition("/")[2].lower().partition("@")[0].removesuffix(".exe").rstrip("0123456789.")
+
+
+def subcommand(words: list, i: int) -> int:
+    """A posição da primeira palavra a partir de `i` que não é opção nem valor de opção."""
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in VALUE_OPTIONS else 1
+    return min(i, len(words))
+
+
+def is_script(word: str) -> bool:
+    return bool(PLAIN_NAME_RE.fullmatch(word)) and not word.startswith("-") and ("/" in word or "." in word)
+
+
+def program_doubt(words: list, i: int) -> str:
+    """Por que o programa words[i], com o que vem logo depois dele, não pode ser ensaiado; "" = pode."""
+    name, after = program_name(words[i]), words[i + 1:i + 3]
+    first, second = (*after, "", "")[:2]
+    if name in RUNS_ANOTHER:
+        return f"`{name}` roda outro comando"
+    if name in TALKS_OUTSIDE:
+        return f"`{name}` age fora do projeto"
+    if name in PREFIXES and (first.startswith("-") or (name == "timeout" and not DURATION_RE.fullmatch(first))):
+        return f"`{name}` com opções"
+    if name in INTERPRETERS:
+        module = name == "python" and first == "-m"
+        check = (name in ("deno", "bun") and first in RUNTIME_CHECKS) or (name == "php" and after == ["artisan", "test"])
+        named = (name, first) in (("bun", "run"), ("deno", "task")) and second and not second.startswith("-")
+        # `php -l x.php`, `node --check x.js` e `node --test`, sem outra opção depois, que poderia trazer código escrito na linha.
+        flag = (name, first) == ("node", "--test") or ((name, first) in (("php", "-l"), ("node", "--check")) and is_script(second))
+        flag = flag and not any(words[k].startswith("-") for k in range(i + 2, len(words)))
+        known = module or check or named or flag or is_script(first)
+        return "" if known else f"`{name}` sem um arquivo de script logo depois do nome"
+    at = subcommand(words, i + 1) if name in READING_SUBCOMMANDS else len(words)
+    return f"`{name} {short(words[at], 40)}` não é só leitura" if at < len(words) and words[at] not in READING_SUBCOMMANDS[name] else ""
+
+
+def next_program(words: list, i: int) -> int:
+    """A posição do programa que words[i] chama; `i` se ele não chama outro, ou se há opções no meio e não dá para saber qual é."""
+    name, start = program_name(words[i]), i + 1
+    if name == "python" and words[start:start + 1] == ["-m"]:
+        return start + 1
+    if name in PREFIXES:
+        start += name == "timeout"
+        while name == "env" and start < len(words) and ASSIGNMENT_RE.match(words[start]):
+            start += 1
+        return start
+    if name == "yarn" and words[start:start + 1] == ["workspace"]:
+        start += 2
+    while name in RUNNERS | EXECUTORS and start < len(words) and words[start] in RUNNER_WORDS:
+        start += 1
+    if name in EXECUTORS:  # uma opção antes do programa fica no lugar dele, e o comando só é mostrado
+        start += name == "direnv"  # a pasta
+        if name in ("mise", "rtx") and "--" in words[start:]:  # antes do `--` vêm as versões das ferramentas
+            start = words.index("--", start)
+        while start < len(words) and (words[start] == "--" or ASSIGNMENT_RE.match(words[start])):
+            start += 1
+        return start if start < len(words) else i
+    return start if name in RUNNERS and start < len(words) and not words[start].startswith("-") else i
+
+
+def risky_word(text: str) -> str:
+    """A palavra de risco no texto de um argumento; "" = nenhuma."""
+    option, _, value = text.partition("=") if text.startswith("-") else ("", "", text)
+    if option.lstrip("-").lower() in RISKY_OPTIONS:
+        return option
+    names = [word.rpartition("/")[2] for word in value.split() if word != "Release"]  # `-c Release` é o modo de compilação
+    return next((piece for name in names for piece in NAME_PIECE_RE.findall(name) if piece.lower() in RISKY_WORDS), "")
+
+
+def command_doubt(raw: list) -> str:
+    """Por que um comando da forma simples não pode ser ensaiado; "" = pode."""
+    first = start = next((i for i, word in enumerate(raw) if not ASSIGNMENT_RE.match(word)), len(raw))
+    words = ["".join(shlex.split(word)) for word in raw]
+    for _ in range(CALLS_LIMIT):
+        if start >= len(words) or words[start].startswith("-") or not PLAIN_NAME_RE.fullmatch(words[start]):
+            return "o nome do programa não está por extenso"
+        doubt, called = program_doubt(words, start), next_program(words, start)
+        if doubt:
+            return doubt
+        if called == start:
+            break
+        start = called
+    else:
+        return "tem programas demais, um chamando o outro"
+    name, end = program_name(words[start]), len(words)
+    if any(map(FIND_ACTION_RE.match, words)) and "find" in map(program_name, words):
+        return "`find` com uma ação sobre o que encontra"
+    if name in RUNNERS:  # com opções no meio: qualquer palavra pode ser o programa, fora o caminho que não é de um executável
+        if any(" " in word for word in words[start:]):
+            return f"`{name}` com opções e um texto que pode ser outro comando"
+        named = (i for i in range(start + 1, end) if "/" not in words[i] or words[i].rpartition("/")[0].endswith("bin"))
+        doubt = next(filter(None, (program_doubt(words, i) for i in named)), "")
+        if doubt:
+            return doubt
+    elif start == first and (name in READERS or name in READING_SUBCOMMANDS):
+        end = start if name in READERS else subcommand(words, start + 1)
+    values = [ASSIGNMENT_RE.sub("", word, count=1) if i < start else word for i, word in enumerate(words[:end])]
+    risky = next(filter(None, map(risky_word, values)), "")
+    return f"tem `{short(risky, 40)}`" if risky else ""
+
+
+def outside_effect(command: str) -> str:
+    """Por que o comando não pode ser ensaiado; "" = tem a forma simples, e nada nele parece enviar, publicar, implantar ou apagar."""
+    commands = simple_commands(command)
+    if not commands:
+        return "não tem a forma simples (programa e argumentos por extenso, sem `|`, redirecionamento, variável nem parênteses)"
+    return next(filter(None, map(command_doubt, commands)), "")
+
+
+# Num comando, o seletor ideográfico conta como invisível em qualquer lugar.
+HIDDEN_IN_COMMAND_RE = re.compile(f"{INVISIBLE_RE.pattern}|[\U000e0100-\U000e01ef]")
+
+
+def shown_command(command: str) -> str:
+    """O comando como está na configuração, numa linha só, com o que o terminal não mostraria em escapes."""
+    return HIDDEN_IN_COMMAND_RE.sub(lambda match: json.dumps(match.group())[1:-1], printable(command))
+
+
+def has_deploy(project: Project, command: str) -> bool:
+    """O comando de uma chave de deploy está inteiro neste?"""
+    def plain(text):
+        return f" {' '.join(re.sub(r'[;&|()]', ' ', text).split())} "
+    return any(project.cfg(key) and plain(project.cfg(key)) in plain(command) for key in DEPLOY_KEYS)
+
+
+def rehearsal_warning(project: Project, command: str) -> str:
+    """Por que o comando não pode ser ensaiado; "" = pode."""
+    if has_deploy(project, command):
+        return "tem o comando de uma chave de implantação do sdd-config, que um mandato nunca libera"
+    hidden = "tem caractere que não aparece na tela, e o texto mostrado não é igual ao que rodaria"
+    reason = hidden if shown_command(command) != command else outside_effect(command)
+    return f"{reason}. Se ele só confere, ponha uma versão simples dele em `autonomy.rehearsal`" if reason else ""
+
+
+def read_rehearsal(project: Project) -> dict:
+    """{comando: (resultado, instante)} da anotação. O que não dá para ler, ou não tem a forma certa, conta como ausente."""
+    path = shared_file(project, "rehearsal.json")
+    try:
+        text, cut = end_of_file(path) if path else (b"{}", False)
+        note = {} if cut else json.loads(text.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    found = {}
+    for command, entry in note.items() if isinstance(note, dict) else ():
+        result, at = (entry.get("result"), parse_instant(entry.get("at"))) if isinstance(entry, dict) else (None, None)
+        if at and isinstance(result, str) and result in REHEARSAL_RESULTS:
+            with suppress(OverflowError, ValueError, OSError):  # no limite do calendário, o fuso da máquina não deixa mostrar
+                instant_text(at)
+                found[command] = (result, at)
+    return found
+
+
+def rehearsal_items(project: Project, clock: dt.datetime) -> list:
+    """Os comandos do sdd-config que um mandato pode pedir, um item por comando, com o último resultado anotado."""
+    suites = {name: suite.get("run") for name, suite in project.cfg_map("test_suites").items() if isinstance(suite, dict)}
+    scans = security_settings(project)[0]["scans"]
+    rehearse = [(project.cfg(key), purpose) for key, purpose in REHEARSAL_KEYS.items()]
+    rehearse += [(command, "ensaio a mais (autonomy.rehearsal)") for command in extra_rehearsal(project)[0]]
+    show = [(project.cfg(key), purpose) for key, purpose in SHOWN_KEYS.items()]
+    show += [(run.strip(), f"suíte de testes {name}") for name, run in suites.items() if isinstance(run, str)]
+    show += [(scans[layer].strip(), f"varredura {layer}") for layers in SCAN_LAYERS.values() for layer in layers
+             if isinstance(scans.get(layer), str) and scan_waiver(scans[layer]) is None]
+    notes, items = read_rehearsal(project), {}
+    for group, commands in (("rehearse", rehearse), ("show", show)):
+        for command, purpose in commands:
+            if not command:
+                continue
+            if command not in items:
+                result, at = notes.get(command, ("", clock))
+                last = {"result": result, "at": at.isoformat()} if result and at <= clock else None
+                warning = rehearsal_warning(project, command) if group == "rehearse" else ""
+                items[command] = {"command": command, "purpose": purpose, "group": "show" if warning else group, "warning": warning,
+                                  "last": last}
+                continue
+            item = items[command]
+            item["purpose"] += "" if purpose in item["purpose"].split("; ") else f"; {purpose}"
+            item["group"] = "show" if group == "show" else item["group"]
+    return list(items.values())
+
+
+def described_items(project: Project, scope: list, allow: list) -> list:
+    """O que o mandato faz fora da máquina, para as specs do escopo, sem o comando: o núcleo não conhece a plataforma."""
+    ids = ", ".join([sid for sid in scope if project.specs[sid].tier != "epic"] or scope)
+    purposes = [f"enviar a branch de cada spec: {ids}", f"abrir o PR de cada spec: {ids}"]
+    purposes += [f"fazer o merge do PR, com H1, G5 e CI verdes: {ids}"] if "merge" in allow else []
+    return [{"command": None, "purpose": purpose, "group": "show", "warning": "", "last": None} for purpose in purposes]
+
+
+def result_text(last: dict) -> str:
+    return f"{REHEARSAL_RESULTS[last['result']]} em {instant_text(parse_instant(last['at']))}"
+
+
+def cmd_mandate_rehearse(project: Project, args) -> int:
+    """Lista os comandos ou anota o resultado de um. Quem roda é o agente, pela ferramenta dele: só assim o pedido de permissão aparece."""
+    if args.record is None and args.result:
+        die("--result só vale com --record")
+    if args.record is not None and (args.scope or args.allow or args.json):
+        die("--record anota um resultado e só aceita --result")
+    if args.record is not None and not args.result:
+        die(f"--record precisa de --result {'|'.join(REHEARSAL_RESULTS)}")
+    if args.record is None and not args.scope:
+        die("diga as specs do mandato, com --scope, ou anote um resultado, com --record")
+    scope = mandate_scope(project, args.scope or [])
+    problems = autonomy_settings(project)[1]
+    if problems:
+        die("configuração inválida: " + "; ".join(problems))
+    clock = now()
+    items = rehearsal_items(project, clock)
+    if args.record is not None:
+        return record_rehearsal(project, args.record, args.result, items, clock)
+    items += described_items(project, scope, args.allow)
+    path = shared_file(project, "rehearsal.json")
+    problem = save_note(path, "{}", keep=False) or lock_problem(path.with_suffix(".lock"))
+    if problem:
+        print(f"aviso: não vai dar para anotar os resultados do ensaio ({printable(problem)})", file=sys.stderr)
+    if args.json:
+        text = json.dumps({"items": items}, ensure_ascii=False, indent=2)
+        print("\n".join(shown_command(line) for line in text.split("\n")))  # os mesmos escapes do JSON: quem lê recebe o texto exato
+        return 0
+    for group, title in (("rehearse", "Ensaiar, um por vez, com a pessoa presente (leia cada comando antes de rodar):"),
+                         ("show", "Só mostrar, para a pessoa saber o que vem depois (não rode no ensaio):")):
+        print(title)
+        found = [item for item in items if item["group"] == group]
+        for item in found:
+            purpose = shown_command(item["purpose"])
+            print(f"  - {purpose if item['command'] is None else shown_command(item['command'])}")
+            print(f"      para: {purpose}" if item["command"] is not None else "      sem comando: depende da plataforma do projeto")
+            if item["warning"]:
+                print(f"      aviso: {shown_command(item['warning'])}")
+            if item["last"]:
+                print(f"      último resultado: {result_text(item['last'])}")
+        if not found:
+            print("  nada")
+        print()
+    print(f"Anote cada resultado: mandate rehearse --record '<comando>' --result {'|'.join(REHEARSAL_RESULTS)}")
+    print("Use aspas simples: dentro das duplas, o shell troca `$` e crase antes de anotar. Uma aspa simples do comando vira '\\''.")
+    return 0
+
+
+LOCK_SECONDS = 5
+
+
+@contextmanager
+def file_lock(path: Path):
+    """Uma gravação por vez, com espera curta. A trava é do sistema, sobre um arquivo vazio que fica: ela some com o processo, mesmo se ele
+    morrer no meio. OSError diz por que não deu."""
+    for attempt in range(1, NOTE_ATTEMPTS + 1):
+        try:
+            path.parent.mkdir(exist_ok=True)
+            file = path.open("ab+")
+            break
+        except (FileNotFoundError, FileExistsError):  # outro comando criou ou apagou a pasta neste instante
+            if attempt == NOTE_ATTEMPTS:
+                raise
+    with file:
+        end = time.monotonic() + LOCK_SECONDS
+        while not try_lock(file):
+            if time.monotonic() >= end:
+                raise TimeoutError(f"outro `mandate rehearse --record` está gravando há mais de {LOCK_SECONDS} s; tente de novo")
+            time.sleep(0.05)
+        yield
+
+
+def try_lock(file) -> bool:
+    """Trava o arquivo sem esperar; falso se outro processo está com a trava. Fechar o arquivo a solta."""
+    try:
+        import fcntl
+    except ImportError:
+        try:
+            import msvcrt
+        except ImportError:  # sistema sem nenhuma das duas: grava sem a trava
+            return True
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    try:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except OSError as error:
+        if error.errno in (errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS):  # o sistema de arquivos não aceita trava
+            return True
+        raise
+    return True
+
+
+def lock_problem(path: Path) -> str:
+    """Por que a trava que já existe não abre; "" = abre, ou ainda não existe. Não trava nem cria nada."""
+    try:
+        if os.path.lexists(path):
+            path.open("rb+").close()
+    except OSError as error:
+        return f"{path.name}: {error.strerror or error}"
+    return ""
+
+
+def record_rehearsal(project: Project, command: str, result: str, items: list, clock: dt.datetime) -> int:
+    if command not in [item["command"] for item in items]:
+        die(f"{quoted(command)} não está na lista de `mandate rehearse`: use o texto exato de um comando dela")
+    path = shared_file(project, "rehearsal.json")
+    try:
+        with file_lock(path.with_suffix(".lock")) if path else nullcontext():  # ler e gravar sem outro no meio
+            notes = {**read_rehearsal(project), command: (result, clock)}
+            note = json.dumps({name: {"result": value, "at": at.isoformat()} for name, (value, at) in notes.items()}, indent=2)
+            problem = save_note(path, note, keep=True) if len(note) <= MACHINE_LOG_LIMIT else f"passaria de 1 MB; apague {path}"
+    except OSError as error:
+        problem = error.strerror or str(error)
+    if problem:
+        die(f"o resultado não foi anotado: {printable(problem)}", 1)
+    print(f"Anotado: {shown_command(command)} — {REHEARSAL_RESULTS[result]} em {instant_text(clock)}")
+    if result == "refused":
+        print("Quem libera é a pessoa, na própria ferramenta. Não tente outro caminho; se ela liberar, rode de novo e anote.")
+    return 0
+
+
+def warn_rehearsal(project: Project, clock: dt.datetime):
+    """Diz no stderr o que ficou recusado e o que falta ensaiar. Nunca impede o mandato."""
+    items = rehearsal_items(project, clock)
+    refused = [item for item in items if item["last"] and item["last"]["result"] == "refused"]
+    missing = [item for item in items if item["group"] == "rehearse" and item not in refused
+               and not (item["last"] and clock - parse_instant(item["last"]["at"]) <= REHEARSAL_VALID)]
+    for title, found in (("recusados no último ensaio; o trabalho para neles se a pessoa não liberar", refused),
+                         ("sem ensaio nas últimas 24 h; com a pessoa ainda presente, use `mandate rehearse`", missing)):
+        if found:
+            print(f"aviso: comandos {title}:", file=sys.stderr)
+        for item in found:
+            print(f"  - {shown_command(item['command'])}", file=sys.stderr)
+
+
+def refused_lines(project: Project, clock: dt.datetime) -> list:
+    """O que a pessoa precisa liberar: os recusados que ainda estão na configuração, sem prazo, até um resultado novo."""
+    return [f"- Permissão: {result_text(item['last'])}; libere na sua ferramenta e peça outro ensaio: {no_tags(shown_command(item['command']))}"
+            for item in rehearsal_items(project, clock) if item["last"] and item["last"]["result"] == "refused"]
+
+
+# ---------------------------------------------------------------- decisões do agente e relatório de volta (SPEC-0129)
+
+DECISIONS_TITLE = "## Decisões"
+DECISIONS_NOTE = ("Tomadas pelo agente na ausência da pessoa. Só `mandate decide`, `mandate confirm` e `mandate revert` escrevem aqui. "
+                  "Não edite: uma linha fora do formato torna o mandato ilegível.")
+DECISION_CONTENT = ("ID", "Spec", "Pergunta", "Escolha", "Por quê", "Base", "Fonte", "Opções", "Como desfazer", "Decidida em")
+DECISION_CLOSING = ("Fechada por", "Fechada em", "Origem ou motivo")
+DECISION_COLUMNS = (*DECISION_CONTENT, "Estado", *DECISION_CLOSING)
+DECISION_BASES = (*DOUBT_SOURCES, "recomendada")
+PENDING, CONFIRMED, REVERTED = "pendente", "confirmada", "revertida"
+NO_VALUE = "—"
+REVERTED_BY = "%s revertida por "  # o começo da descrição do impedimento que o `revert` abre
+DEC_ID_RE = re.compile(r"DEC-(0[1-9]|[1-9][0-9]+)")  # sem DEC-001: cada número tem uma escrita só
+# `--undo` que diz que não há jeito, do começo ao fim da frase, já sem acento, maiúscula, invisível nem pontuação.
+NO_WAY_RE = re.compile(
+    r"(?:(?:e|pois|porque) )?(?:n ?a|nenhuma?|nada|nao|none|null|tbd|sem|a definir|indefinido|pendente|(?:e )?(?:irreversivel|impossivel)"
+    r"|nao (?:da|ha|tem|existe|sei|definido|(?:se |e )?(?:aplica|aplicavel|possivel|reversivel|desfaz|reverte)))"
+    r"(?: (?:como|jeito|forma|maneira|volta|retorno))?(?:(?: \w+){0,3} (?:desfazer|reverter|voltar)(?: atras)?)?")
+NO_WAY_WORDS = 10  # o maior trecho que a expressão acima aceita
+UNDO_LIMIT = 500
+OPTION_EDGES = " .,;:!?…\"'`´“”‘’«»()[]{}*_-–—"  # não separa opções; `#` e `+` ficam: C, C# e C++ são diferentes
+# Onde o Deploy diz qual foi o PR: "PR #12", "PRs #12 e #13", "pull request 12" ou o endereço dele.
+PR_REF_RE = re.compile(r"\b(?:[PM]R|(?:pull|merge) request)s? ?[#!]?\d+\b(?!\.\d)(?:(?:,| e| and) [#!]\d+)*"
+                       r"|https?://[^\s|)>\]]+/(?:pull|merge_requests|pull-requests|pullrequest)/\d+", re.IGNORECASE)
+
+
+def one_line(text: str) -> str:
+    """Texto livre numa linha só, visível, sem abrir comentário nem tag: assim ele não some, nem esconde o que vem depois, no mandato,
+    na spec, no relatório e no PR."""
+    return no_tags(printable(" ".join(text.split())))
+
+
+def no_tags(text: str) -> str:
+    return re.sub(r"<(?=[a-zA-Z/!?])", "&lt;", text)
+
+
+def seen_text(text: str) -> str:
+    """O que a pessoa vê: sem caractere invisível ou de controle, e com `&nbsp;` e parecidos como aparecem no Markdown."""
+    text = INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", html.unescape(text)))
+    return " ".join("".join(c for c in text if c.isprintable() or c.isspace()).split())
+
+
+def is_blank(text: str) -> bool:
+    """Nada que se veja, ou só o traço que marca a célula sem valor."""
+    return seen_text(text) in ("", NO_VALUE)
+
+
+def no_undo(text: str) -> bool:
+    """Não diz como desfazer: não sobra letra, ou a frase inteira é uma forma de "não há"."""
+    words = re.sub(r"[\W_]", " ", norm(seen_text(text))).split()
+    if all(word.isdigit() for word in words):
+        return True
+    # Um "não há" depois do outro, até o fim. Trecho a trecho: uma expressão só, com a repetição dentro, levaria anos num texto longo.
+    ends = {0}
+    for start in range(len(words)):
+        if start in ends:
+            ends |= {end for end in range(start + 1, min(start + NO_WAY_WORDS, len(words)) + 1)
+                     if NO_WAY_RE.fullmatch(" ".join(words[start:end]))}
+    return len(words) in ends
+
+
+def option_key(option: str) -> str:
+    """Duas opções com a mesma chave são a mesma para quem lê."""
+    text = seen_text(option).casefold()
+    return text.strip(OPTION_EDGES) or text
+
+
+def decision_row(decision: dict) -> str:
+    return "| " + " | ".join(md_cell(decision[name]) for name in DECISION_COLUMNS) + " |"
+
+
+def read_decisions(body: str) -> list:
+    """As linhas da tabela "Decisões" do mandato, que nasce com a primeira. ValueError diz o que está fora do formato: nenhuma decisão
+    some calada."""
+    lines = [line.strip() for line in body.split("\n") if line.strip()]
+    title = lines.index(DECISIONS_TITLE) if DECISIONS_TITLE in lines else len(lines)
+    table = next((i for i in range(title, len(lines)) if lines[i].startswith("|")), len(lines))
+    stray = next((line for line in lines[:table] if CELL_SPLIT_RE.search(line) or "DEC-" in line), None)
+    if stray is not None:
+        raise ValueError(f"decisão fora da tabela: {quoted(stray[:60])}")
+    if title == len(lines):
+        return []
+    rows = [[cell_text(cell) for cell in line_cells(line)] for line in lines[table:]]
+    if len(rows) < 3 or rows[0] != ["", *DECISION_COLUMNS, ""] or not all(re.fullmatch(r":?-{2,}:?", c) for c in rows[1][1:-1]):
+        raise ValueError("tabela de decisões sem linhas, ou com o cabeçalho fora do formato")
+    decisions = []
+    for line, cells in zip(lines[table + 2:], rows[2:]):
+        if len(cells) != len(DECISION_COLUMNS) + 2 or cells[0] or cells[-1]:
+            raise ValueError(f"decisão com colunas a mais ou a menos: {quoted(line[:60])}")
+        decision = dict(zip(DECISION_COLUMNS, cells[1:-1]))
+        problem = decision_problem(decision) or ("número repetido" if decision["ID"] in (d["ID"] for d in decisions) else "")
+        if problem:
+            raise ValueError(f"decisão {quoted(decision['ID'][:20])}: {problem}")
+        decisions.append(decision)
+    return decisions
+
+
+def decision_problem(decision: dict) -> str:
+    """O que está fora do formato numa linha com todas as colunas; "" = nada."""
+    if not DEC_ID_RE.fullmatch(decision["ID"]) or not SPEC_ID_RE.match(decision["Spec"]):
+        return "ID ou Spec fora do formato"
+    if any(one_line(cell) != cell for cell in decision.values()):
+        return "texto que o comando não gravaria assim"
+    base = decision["Base"]
+    if base not in DECISION_BASES:
+        return f"base {quoted(base)} desconhecida"
+    needed = ["Pergunta", "Escolha", "Por quê"] + ["Fonte"] * (base != "recomendada") + ["Opções"] * (base == "pesquisa")
+    empty = [name for name in needed if is_blank(decision[name])] + ["Como desfazer"] * no_undo(decision["Como desfazer"])
+    if empty:
+        return f"sem {', '.join(empty)}"
+    if parse_instant(decision["Decidida em"]) is None:
+        return "Decidida em não é data e hora com fuso"
+    by, at, origin = (decision[name] for name in DECISION_CLOSING)
+    if decision["Estado"] == PENDING:
+        return "" if by == at == origin == NO_VALUE else "pendente, mas com quem, quando ou onde preenchido"
+    if decision["Estado"] not in (CONFIRMED, REVERTED):
+        return f"estado {quoted(decision['Estado'])} desconhecido"
+    return "" if not is_blank(by) and not is_blank(origin) and parse_instant(at) else "fechada sem quem, quando ou onde"
+
+
+def with_decision(text: str, decision: dict) -> str:
+    """O texto do mandato com mais uma decisão, no fim da tabela, que é a última coisa do arquivo."""
+    row = decision_row(decision)
+    if read_decisions(split_frontmatter(text)[1]):
+        return f"{text.rstrip()}\n{row}\n"
+    header = f"| {' | '.join(DECISION_COLUMNS)} |\n|{'---|' * len(DECISION_COLUMNS)}"
+    return f"{text.rstrip()}\n\n{DECISIONS_TITLE}\n\n{DECISIONS_NOTE}\n\n{header}\n{row}\n"
+
+
+def check_decision(text: str, decision: dict):
+    """Sai com 2 se o mandato, relido, não tiver a decisão como ela foi pedida."""
+    try:
+        written = decision_row(decision) in map(decision_row, read_decisions(split_frontmatter(text)[1]))
+    except ValueError as error:
+        die(f"{decision['ID']} não caberia no mandato, e nada foi gravado: {error}")
+    if not written:
+        die(f"{decision['ID']} não caberia no mandato como foi escrita, e nada foi gravado")
+
+
+def known_decisions(found: dict) -> list:
+    """As decisões de todos os mandatos lidos, uma vez cada, na ordem do número. Fechada em uma cópia, está fechada em todas.
+    `path`: a cópia onde ela está assim. `clash`: os arquivos que não dizem o mesmo sobre o número; com ele, nada a fecha."""
+    versions, numbers = {}, defaultdict(list)
+    for mandate in found["mandates"]:
+        for row in mandate["decisions"]:
+            key = (mandate["id"], *(row[name] for name in DECISION_CONTENT))
+            versions.setdefault(key, []).append({**row, "mandate": mandate["id"], "path": mandate["path"]})
+    for copies in versions.values():
+        closed = [copy for copy in copies if copy["Estado"] != PENDING]
+        both = len({copy["Estado"] for copy in closed}) > 1
+        numbers[copies[0]["ID"]].append((dict((closed or copies)[0]), [copy["path"] for copy in copies], both))
+    decisions = []
+    for same in numbers.values():
+        clash = [path for _, paths, _ in same for path in paths] if len(same) > 1 or same[0][2] else []
+        decisions += [{**decision, "clash": clash} for decision, _, _ in same]
+    return sorted(decisions, key=lambda d: int(d["ID"][len("DEC-"):]))
+
+
+def is_pending(decision: dict) -> bool:
+    return bool(decision["clash"]) or decision["Estado"] == PENDING
+
+
+def decisions_of(decisions: list, docs) -> list:
+    """As decisões destas specs e as do épico delas: o épico não tem PR próprio."""
+    ids = {d.id for d in docs} | {d.scalar("parent") for d in docs}
+    return [decision for decision in decisions if decision["Spec"] in ids]
+
+
+def is_impeded(project: Project, decision: dict) -> bool:
+    """A spec, nesta worktree, tem o impedimento que o `revert` desta decisão abriu, ainda aberto ou já resolvido? Outro que só cita
+    o número não conta."""
+    doc = project.specs.get(decision["Spec"])
+    return doc is not None and any(normalize_imp_type(item["Tipo"]) == "spec" and item["Descrição"].startswith(
+        REVERTED_BY % decision["ID"]) for item in impediments(doc))
+
+
+def warn_unread(found: dict):
+    for problem in found["problems"]:
+        print(f"aviso: pode faltar decisão do agente aqui: {problem}", file=sys.stderr)
+
+
+def unconfirmed_decisions(project: Project, docs) -> list:
+    """As decisões que o PR destas specs precisa mostrar; o que não deu para ler sai no stderr."""
+    found = load_everywhere(project, now())
+    warn_unread(found)
+    return [decision for decision in decisions_of(known_decisions(found), docs) if is_pending(decision)]
+
+
+def decision_lines(decision: dict) -> list:
+    """A decisão em Markdown, igual no relatório e no PR. Nenhuma linha começa com o texto do agente."""
+    lines = [f"- **{decision['ID']}** ({decision['Spec']}): {decision['Pergunta']}"]
+    if decision["clash"]:
+        lines.append("  - ⚠ As cópias do mandato não dizem o mesmo sobre esta decisão: acerte os arquivos antes de fechá-la")
+    source = "" if decision["Fonte"] == NO_VALUE else f" — {decision['Fonte']}"
+    consulted = f" (consulta em {decision['Decidida em'][:10]})" if decision["Base"] == "pesquisa" else ""
+    lines += [f"  - Escolha: {decision['Escolha']}", f"  - Por quê: {decision['Por quê']}",
+              f"  - Base: {decision['Base']}{source}{consulted}"]
+    if decision["Opções"] != NO_VALUE:
+        lines.append(f"  - Opções: {decision['Opções']}")
+    return [*lines, f"  - Como desfazer: {decision['Como desfazer']}"]
+
+
+def readable_mandates(project: Project, clock: dt.datetime) -> dict:
+    """Os mandatos de todas as worktrees. Sai com 2 se algum não dá para ler: o número ou a resposta da pessoa pode estar nele."""
+    found = load_everywhere(project, clock)
+    if found["problems"]:
+        die("; ".join(found["problems"]) + " — corrija antes; nada foi gravado")
+    return found
+
+
+def mandate_key(mandate: dict) -> tuple:
+    """O que faz de duas cópias o mesmo mandato: o número pode ser reusado, o horário não."""
+    return mandate["id"], mandate["granted_at"]
+
+
+def ended_mandates(found: dict) -> set:
+    """Encerrado em uma cópia, o mandato está encerrado, mesmo que outra worktree ainda o traga ativo."""
+    return {mandate_key(m) for m in found["mandates"] if m["status"] == "stopped"}
+
+
+def deciding_mandate(project: Project, found: dict, clock: dt.datetime) -> dict:
+    """O mandato ativo que recebe a decisão: o desta worktree ou, sem ele, o de outra."""
+    active, ended = {}, ended_mandates(found)
+    for mandate in found["active"]:
+        if mandate_key(mandate) not in ended:
+            active.setdefault(mandate_key(mandate), mandate)  # a worktree atual vem primeiro
+    if not active:
+        die("só há decisão do agente com um mandato ativo: "
+            + (current_mandate(project, clock)[2] or "ele foi encerrado em outra worktree"))
+    if len(active) > 1:
+        die(f"mais de um mandato ativo: {', '.join(printable(str(m['path'])) for m in active.values())}")
+    return next(iter(active.values()))
+
+
+def approved_source_problem(project: Project, source: str) -> str:
+    adr, spec = project.adrs.get(source), project.specs.get(source)
+    if adr is not None:
+        return damaged_approval(adr) or ("" if adr.status == "accepted" else f"ADR não aceito (status: {adr.status or 'vazio'})")
+    if spec is not None:
+        return damaged_approval(spec) or ("" if has_h1(spec) else NO_H1) or contract_problem(project, spec)
+    return "não é um ADR nem uma spec deste projeto"
+
+
+def pattern_source_problem(project: Project, source: str) -> str:
+    if source.startswith("atlas:"):
+        return "falta o nome da convenção" if is_blank(source[len("atlas:"):]) else ""
+    path = Path(source)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        return "o caminho precisa ser relativo à raiz do projeto, sem `..`"
+    try:
+        real = (project.root / path).resolve(strict=True)
+        inside = real.relative_to(project.root.resolve())
+    except (OSError, RuntimeError):  # RuntimeError: laço de links, até o Python 3.12
+        return "o caminho não existe no projeto (ou use atlas:<convenção>)"
+    except ValueError:
+        return "o caminho sai do projeto"
+    mandates = project.mandates_dir.resolve()
+    if ".git" in map(str.casefold, (*path.parts, *inside.parts)) or mandates in (real, *real.parents):
+        return "a pasta do git e os mandatos são registros, e não um padrão do projeto"
+    return ""
+
+
+def is_link(source: str) -> bool:
+    return source.isprintable() and bool(APPROVAL_LINK_RE.fullmatch(re.sub(r"^http:", "https:", source)))
+
+
+def proof_problems(project: Project, base: str, sources: list, options: list, allowed: list) -> list:
+    """Por que as fontes não provam a base da decisão; [] = provam."""
+    if base not in DECISION_BASES:
+        return [f"--based-on {quoted(base)} desconhecida (use {', '.join(DECISION_BASES)})"]
+    if base not in ("adr", "recomendada", *allowed):
+        return [f"--based-on {base} está fora das doubt_sources do mandato ({', '.join(allowed)})"]
+    problems = ["--option vazia"] if any(map(is_blank, options)) else []
+    if base == "recomendada":
+        return problems + (["recomendada não leva --source: se uma fonte respondeu, a base é a dela"] if sources else [])
+    if not sources or any(map(is_blank, sources)):
+        return [*problems, f"--based-on {base} precisa de --source, sem nenhuma vazia"]
+    if base == "pesquisa":
+        problems += [] if any(map(is_link, sources)) else ["pesquisa precisa de ao menos um --source com link http(s)"]
+        different = {option_key(option) for option in options if not is_blank(option)}
+        return problems + (["pesquisa precisa de ao menos dois --option diferentes"] if len(different) < 2 else [])
+    check = approved_source_problem if base == "adr" else pattern_source_problem
+    return problems + [f"--source {printable(source)}: {problem}" for source in sources for problem in [check(project, source)] if problem]
+
+
+def cmd_mandate_decide(project: Project, args) -> int:
+    """Grava a decisão que o agente tomou, por confirmar. Sem prova ou sem jeito de desfazer, recusa."""
+    clock = now()
+    if len(args.undo.strip()) > UNDO_LIMIT:
+        die(f"--undo tem {len(args.undo.strip())} caracteres, e o limite é {UNDO_LIMIT}: resuma os passos")
+    if no_undo(args.undo):
+        die(f"--undo {quoted(args.undo)} não diz como desfazer. Sem um jeito, a decisão é da pessoa: registre com `impede <SPEC> --type "
+            "decisão --reason \"...\" --owner \"...\"` e siga com `mandate next`. Se há um jeito, descreva os passos")
+    found = readable_mandates(project, clock)
+    mandate = deciding_mandate(project, found, clock)
+    problems = [f"--{name} vazio" for name, value in (("question", args.question), ("choice", args.choice)) if is_blank(value)]
+    problems += [] if written_reason(args.why) else ["--why precisa dizer o porquê"]
+    if args.id not in project.specs or args.id not in mandate["scope"]:
+        problems.append(f"--spec {quoted(args.id)} não é uma spec do escopo do {mandate['id']} ({', '.join(mandate['scope'])})")
+    sources = [source.strip() for source in args.source]
+    problems += proof_problems(project, args.based_on, sources, args.option, mandate["doubt_sources"])
+    if problems:
+        die("nada foi gravado. " + "; ".join(problems))
+    last = max((int(d["ID"][len("DEC-"):]) for d in known_decisions(found)), default=0)
+    decision = {"ID": f"DEC-{last + 1:02d}", "Spec": args.id, "Pergunta": args.question, "Escolha": args.choice, "Por quê": args.why,
+                "Base": args.based_on, "Fonte": "; ".join(sources) or NO_VALUE, "Opções": "; ".join(args.option) or NO_VALUE,
+                "Como desfazer": args.undo, "Decidida em": instant_text(clock), "Estado": PENDING,
+                **dict.fromkeys(DECISION_CLOSING, NO_VALUE)}
+    decision = {name: one_line(value) for name, value in decision.items()}
+    text = with_decision(mandate["path"].read_text(encoding="utf-8"), decision)
+    check_decision(text, decision)
+    write_all(project, {mandate["path"]: text}, "a decisão não foi registrada")
+    print(f"{decision['ID']} registrada para {args.id}, à espera da pessoa — {printable(project.rel(mandate['path']))}")
+    return 0
+
+
+def closing_person(project: Project, by: str) -> str:
+    """Quem fecha a decisão é uma pessoa: sem `approvers` para conferir, ao menos não é um agente nem uma palavra solta."""
+    name = approver_name(project, by)
+    if not approver_settings(project)[0] and (NOT_A_NAME_RE.search(norm(name)) or is_blank(name)):
+        die(f"--by {quoted(name)} não é o nome de uma pessoa: só ela confirma ou reverte")
+    return one_line(name)
+
+
+def pending_by_id(project: Project, ids, clock: dt.datetime) -> list:
+    """As decisões pedidas, todas ainda pendentes; sai com 2 se uma delas não pode ser fechada."""
+    known = known_decisions(readable_mandates(project, clock))
+    refused, chosen = [f"{dec}: repetida no lote" for dec, count in Counter(ids).items() if count > 1], []
+    for dec in dict.fromkeys(ids):
+        decision = next((d for d in known if d["ID"] == dec), None)
+        if decision is None:
+            refused.append(f"{dec or '(vazio)'}: decisão não encontrada (use DEC-NN, como no `mandate report`)")
+        elif decision["clash"]:
+            refused.append(f"{dec}: as cópias não dizem o mesmo, acerte antes: {', '.join(map(str, decision['clash']))}")
+        elif decision["Estado"] != PENDING:
+            refused.append(f"{dec}: já {decision['Estado']} por {decision['Fechada por']} em {decision['Fechada em']}")
+        else:
+            chosen.append(decision)
+    if refused:
+        die("nenhuma decisão mudou. " + "; ".join(map(printable, refused)))
+    return chosen
+
+
+def closed_texts(decisions: list, state: str, name: str, clock: dt.datetime, origin: str) -> dict:
+    """{mandato: o texto dele com as decisões fechadas}, ainda só em memória."""
+    texts = {}
+    for decision in decisions:
+        path = decision["path"]
+        closed = {**decision, "Estado": state, **dict(zip(DECISION_CLOSING, (name, instant_text(clock), origin)))}
+        text = texts.get(path) or path.read_text(encoding="utf-8")
+        row = re.search(rf"(?m)^[ \t]*\|[ \t]*{decision['ID']}[ \t]*\|.*$", text)
+        texts[path] = text[:row.start()] + decision_row(closed) + text[row.end():]
+        check_decision(texts[path], closed)
+    return texts
+
+
+def cmd_mandate_confirm(project: Project, ids, by: str, via) -> int:
+    """Grava a confirmação que a pessoa já deu: de todas as decisões do lote, ou de nenhuma."""
+    clock, name = now(), closing_person(project, by)
+    if via is not None:
+        check_via(via)
+    decisions = pending_by_id(project, ids, clock)
+    write_all(project, closed_texts(decisions, CONFIRMED, name, clock, one_line(via or "não informado")), "nenhuma decisão mudou")
+    for decision in decisions:
+        print(f"{decision['ID']} confirmada por {name} em {instant_text(clock)}, via {via or 'não informado'} — "
+              f"{printable(project.rel(decision['path']))}")
+    return 0
+
+
+def cmd_mandate_revert(project: Project, dec: str, by: str, reason: str) -> int:
+    """Grava que a pessoa recusou a decisão. Spec aberta ganha, na mesma gravação, o impedimento que a segura até a emenda."""
+    clock, name = now(), closing_person(project, by)
+    if is_blank(reason):
+        die("--reason precisa do motivo da pessoa")
+    decision, reason = pending_by_id(project, [dec], clock)[0], one_line(reason)
+    sid = decision["Spec"]
+    doc = project.specs.get(sid)
+    if doc is None or damaged_approval(doc):
+        die(f"nada foi gravado: {damaged_approval(doc) if doc else f'{sid} não está nesta worktree; rode o `revert` onde ela está'}")
+    texts, iid = {}, ""
+    if doc.status not in DONE:
+        iid, text = with_impediment(doc, "spec", f"{REVERTED_BY % dec}{name}: {reason}. A decisão era: {decision['Escolha']} "
+                                    f"({decision['Pergunta']}). Como desfazer: {decision['Como desfazer']}", "Architect")
+        item = next((i for i in open_impediments(Doc(doc.path, text)) if i["ID"] == iid), None)
+        if item is None or item["Tipo"] != "spec" or not item["Descrição"].startswith(REVERTED_BY % dec):
+            die(f"nada foi gravado: a tabela do Registro de Impedimentos de {sid} está fora do formato e perderia o {iid}")
+        texts[doc.path] = text  # antes do mandato: parada no meio, a spec já está segura
+    texts.update(closed_texts([decision], REVERTED, name, clock, reason))
+    write_all(project, texts, f"{dec} segue pendente")
+    print(f"{dec} revertida por {name} em {instant_text(clock)}: {reason} — {printable(project.rel(decision['path']))}")
+    if iid:
+        print(f"{sid}/{iid} aberto: spec → Architect. A spec para até a emenda que desfaz a decisão")
+        return 0
+    title = f"Desfazer {dec} da {sid}: {short(decision['Escolha'], 80)}"
+    print(f"{sid} já foi fechada e não muda. Crie a spec que desfaz a decisão ({decision['Como desfazer']}):")
+    print(f"  spec_graph.py new --tier lite --title {shlex.quote(title)}")
+    return 0
+
+
+def cmd_mandate_report(project: Project, mid) -> int:
+    """O relatório de volta, montado só dos arquivos. Só lê: nem a anotação das aprovações muda."""
+    clock = now()
+    if mid is not None and not MANDATE_ID_RE.fullmatch(mid):
+        die(f"{quoted(mid)} não é um mandato (use MAND-NNNN)")
+    problems = load_mandates(project.mandates_dir, clock)["problems"]
+    if problems:
+        die("; ".join(problems) + " — sem relatório: ele sairia pela metade", 1)
+    found = load_everywhere(project, clock)
+    ended = ended_mandates(found)
+    mandates = [m for m in found["mandates"] if mid in (None, m["id"])]
+    if not mandates:
+        if mid is not None or found["problems"]:
+            die("; ".join([f"{mid} não encontrado" if mid else "nenhum mandato que dê para ler", *found["problems"]]), 1)
+        print("Nenhum mandato: nada a relatar.")
+        return 0
+    warn_unread(found)
+    # O ativo ou, sem ele, o mais recente. Entre cópias, a encerrada; depois, a desta worktree.
+    mandate = max(mandates, key=lambda m: (m["status"] == "active" and clock < m["until"] and mandate_key(m) not in ended,
+                                           m["granted_at"], mandate_number(m["id"]), m["status"] == "stopped"))
+    if mandate["status"] == "stopped":
+        by = mandate.get("stopped_by")
+        state = "encerrado" + (f" por {by}" if by else "")
+    else:
+        until = instant_text(mandate["until"])
+        state = f"ativo até {until} ({time_left(mandate, clock)})" if clock < mandate["until"] else f"vencido em {until}"
+    print(f"# Relatório do {mandate['id']}: {one_line(state)}\n")
+    print(f"Pedido de {one_line(mandate['granted_by'])}: {one_line(quoted(mandate['objective']))}")
+    print(f"Escopo: {', '.join(mandate['scope'])}")
+    for number, (title, lines) in enumerate(report_blocks(project, mandate, found, clock), start=1):
+        print("\n".join(["", f"## {number}. {title}", "", *(lines or ["- nada"])]))
+    return 0
+
+
+def report_blocks(project: Project, mandate: dict, found: dict, clock: dt.datetime) -> list:
+    """[(título, linhas)], primeiro o que a pessoa precisa fazer."""
+    scope = list(dict.fromkeys(mandate["scope"]))
+    docs = [project.specs[sid] for sid in scope if sid in project.specs]
+    merge, decisions = merge_allowed(mandate, found, clock), known_decisions(found)
+    skipped = scope_work(project, mandate, compute_waves(project), found if merge else None)[1]
+    why = {item["spec"]: item["why"] for item in skipped}
+    merges = [doc.id for doc in docs if why.get(doc.id) == NO_MERGE_GATES]
+    for doc in () if merge else docs:  # o merge que falta é da pessoa, salvo se ela desfez uma decisão e a spec não sabe
+        if doc.id not in why and doc.status not in DONE and at_merge(project, doc):
+            lost = lost_reverts(project, decisions_of(decisions, [doc]))
+            merges += [] if lost else [doc.id]
+            why[doc.id] = lost or "espera o merge do PR, que é da pessoa; depois dele, falta registrar o G6"
+    drafts = {doc.id: h1_problem(project, doc) for doc in docs if doc.status == "proposed"}
+    waiting = [doc for doc in docs if drafts.get(doc.id) == ""]
+    why.update({sid: f"rascunho: {problem}" for sid, problem in drafts.items() if problem and why.get(sid) == NO_H1})
+    return [("Precisa de você", needs_person(project, docs, waiting, why, merges, decisions) + refused_lines(project, clock)),
+            ("Pronto", ready_lines(docs, mandate["granted_at"].astimezone().date())),
+            ("Andamento e o que foi pulado", progress_lines(project, scope, why, merge)),
+            ("Tempo parado por falta de H1 (a espera inteira das specs do escopo, inclusive antes do mandato)",
+             waiting_lines(docs, waiting, clock.astimezone().date())),
+            ("Paradas da máquina ou do agente", machine_lines(project, mandate))]
+
+
+def needs_person(project: Project, docs: list, waiting: list, why: dict, merges: list, decisions: list) -> list:
+    """H1, H2, perguntas e merges do escopo, as decisões por confirmar de todos os mandatos e os impedimentos abertos."""
+    lines = [f"- {doc.id} espera o H1: {one_line(doc.title)} (resumo: `brief {doc.id}`)" for doc in waiting]
+    for doc in docs:
+        if doc.status not in DONE and doc not in waiting and (open_questions(doc) or why.get(doc.id) == NO_H2):
+            lines.append(f"- {doc.id}: {one_line(why.get(doc.id) or 'questão em aberto')}")
+    lines += [f"- {sid}: faça o merge do PR, se ele ainda não entrou; os arquivos não dizem. Depois, falta registrar o G6" for sid in merges]
+    pending = [decision for decision in decisions if is_pending(decision)]
+    for decision in pending:
+        lines += decision_lines(decision)
+        lines += [f"  - Arquivos: {printable(', '.join(map(str, decision['clash'])))}"] if decision["clash"] else []
+    if pending:
+        lines.append("- Para fechar as decisões: `mandate confirm DEC-NN [DEC-MM ...] --by <nome>`, ou "
+                     "`mandate revert DEC-NN --by <nome> --reason \"...\"`")
+    epics = [project.specs[sid] for sid in dict.fromkeys(doc.scalar("parent") for doc in docs) if sid in project.specs]
+    for doc in {doc.id: doc for doc in [*docs, *epics] if doc.status not in DONE}.values():
+        lines += [one_line(f"- {doc.id}, {item['ID']} aberto em {item['Aberto em']} ({item['Tipo']} → {item['Responsável'] or '?'}): "
+                           f"{item['Descrição']}") for item in open_impediments(doc)]
+    return lines
+
+
+def ready_lines(docs: list, since: dt.date) -> list:
+    """As specs com G5 PASS e as entregues desde o dia do mandato. Entrega sem data não vira entrega deste mandato."""
+    ready, undated = [], []
+    for doc in docs:
+        gates = gate_table(doc) or {}
+        g5, g7 = gates.get("G5", {}), gates.get("G7", {})
+        if doc.status == "implemented" and not (gate_ok(gates, "G7") and valid_date(g7["date"])):
+            undated.append(f"- {doc.id} consta como entregue, sem a data no G7: nada diz se foi neste mandato")
+        elif doc.status == "implemented" and dt.date.fromisoformat(g7["date"]) >= since:
+            ready.append(f"- {doc.id}, {one_line(doc.title)}: entregue em {g7['date']}; {pr_of(doc)}")
+        elif doc.status in ("approved", "in-progress") and g5.get("status") == "PASS":
+            at, pending = f" em {g5['date']}" if valid_date(g5["date"]) else "", pending_gate(doc)
+            ready.append(f"- {doc.id}, {one_line(doc.title)}: G5 PASS{at}, {'falta o ' + pending if pending else 'falta fechar'}; "
+                         f"{pr_of(doc)}")
+    return (ready or ["- nada"]) + undated
+
+
+def pr_of(doc: Doc) -> str:
+    """O PR que o Deploy do Relatório de Entrega registra. Com mais de um, não dá para saber qual é o da spec, e a linha diz isso."""
+    found = list(dict.fromkeys(PR_REF_RE.findall(sub_text(doc, "Relatório de Entrega", "Deploy"))))
+    numbers = {number for ref in found for number in re.findall(r"\d+", ref.rpartition("/")[2])}
+    if len(numbers) > 1:
+        return f"PRs citados no Deploy: {one_line(', '.join(found))}"
+    return one_line(found[0]) if found else "PR não registrado"
+
+
+def progress_lines(project: Project, scope: list, why: dict, merge: bool) -> list:
+    lines = []
+    for sid in scope:
+        doc = project.specs.get(sid)
+        if sid in why:
+            lines.append(f"- {sid} pulada: {one_line(why[sid])}")
+        elif doc.status == "deprecated":
+            lines.append(f"- {sid} cancelada")
+        elif doc.status != "implemented":
+            lines.append(f"- {sid} ({doc.status}): {one_line(work_step(project, doc, merge).splitlines()[0])}")
+    return lines
+
+
+def waiting_lines(docs: list, waiting: list, day: dt.date) -> list:
+    """Dias entre o G0 PASS e o H1, ou até hoje. Os arquivos só guardam o dia: sem data, sem número."""
+    lines = []
+    for doc in docs:
+        if doc not in waiting and not has_h1(doc):
+            continue
+        g0 = (gate_table(doc) or {}).get("G0", {})
+        start = dt.date.fromisoformat(g0["date"]) if g0.get("status") == "PASS" and valid_date(g0["date"]) else None
+        end = day if doc in waiting else dt.date.fromisoformat(doc.scalar("approved_at"))
+        if start is None and doc in waiting:
+            lines.append(f"- {doc.id}: ainda espera, e a spec não tem a data do G0")
+        elif start and end > start:
+            days = (end - start).days
+            lines.append(f"- {doc.id}: {days} dia{'s' if days > 1 else ''} (G0 em {start}, "
+                         f"{'ainda espera' if doc in waiting else f'H1 em {end}'})")
+    return lines
+
+
+def cmd_mandate(project: Project, args) -> int:
+    if args.action == "start":
+        return cmd_mandate_start(project, args.by, args.until, args.objective, args.scope, args.rule, args.allow)
+    if args.action == "next":
+        return cmd_mandate_next(project, args.json, args.approvals_checked)
+    if args.action == "decide":
+        return cmd_mandate_decide(project, args)
+    if args.action == "confirm":
+        return cmd_mandate_confirm(project, args.ids, args.by, args.via)
+    if args.action == "revert":
+        return cmd_mandate_revert(project, args.id, args.by, args.reason)
+    if args.action == "report":
+        return cmd_mandate_report(project, args.id)
+    if args.action == "rehearse":
+        return cmd_mandate_rehearse(project, args)
+    return cmd_mandate_status(project) if args.action == "status" else cmd_mandate_stop(project, args.by)
 
 
 # ---------------------------------------------------------------- novidades da skill (whats-new)
@@ -3699,6 +7160,251 @@ def cmd_whats_new(project: Project, ack: bool):
     else:
         print(f"Projeto em dia com a skill ({SDD_TOOL_VERSION}).")
     return 0
+
+
+# ---------------------------------------------------------------- release (PR de versão, SPEC-0125)
+
+UNRELEASED_RE = re.compile(r"^## \[?unreleased\b", re.IGNORECASE)
+CHANGELOG_END_RE = re.compile(r"^## |^\[[^\]]+\]: ")  # próxima versão, ou os links do fim do arquivo
+
+
+CHANGELOG_ITEM_RE = re.compile(r"^[ \t]*[-*+] .*(?:\n[ \t]+\S.*)*", re.MULTILINE)
+CITED_RE = re.compile(r"\(\s*SPEC-\d{4,}(?:\s*(?:[,;]|\be\b)\s*SPEC-\d{4,})*\s*\)")
+
+
+def cited_specs(text: str) -> set:
+    """Specs que já têm entrada no CHANGELOG: as de parênteses só com IDs, num item da lista. Citação de passagem não conta."""
+    return {sid for item in CHANGELOG_ITEM_RE.findall(text) for group in CITED_RE.findall(item)
+            for sid in SPEC_REF_RE.findall(group)}
+
+
+def add_unreleased(text: str, entries: dict) -> str:
+    """O CHANGELOG com `entries` no fim de cada categoria do `[Unreleased]`, criado se faltar; o resto fica igual."""
+    eol = "\r" if "\r\n" in text else ""
+    lines = text.split("\n")
+
+    def find(start: int, end: int, pattern) -> int:
+        return next((i for i in range(start, end) if re.match(pattern, lines[i])), end)
+
+    start = find(0, len(lines), UNRELEASED_RE)
+    if start == len(lines):
+        start = find(0, len(lines), CHANGELOG_END_RE)
+        lines[start:start] = ["## [Unreleased]" + eol, eol]
+    for category, new in entries.items():
+        new = [line + eol for line in new]
+        end = find(start + 1, len(lines), CHANGELOG_END_RE)
+        title = find(start + 1, end, rf"### {category}\s*$")
+        if title < end:
+            at = find(title + 1, end, "### ")
+            while not lines[at - 1].strip():
+                at -= 1
+        else:
+            later = CHANGELOG_CATEGORIES[CHANGELOG_CATEGORIES.index(category) + 1:]
+            at = find(start + 1, end, rf"### (?:{'|'.join(later)})\s*$") if later else end
+            new = [*([eol] if lines[at - 1].strip() else []), f"### {category}" + eol, *new, eol]
+        lines[at:at] = new
+    return "\n".join(lines)
+
+
+def release_marker_commit(project: Project, marker: str) -> str:
+    """O último commit que mudou o arquivo de `release_marker`: é ele que marca a última versão."""
+    if not marker:
+        die("release_marker ausente no sdd-config: diga o arquivo que muda a cada versão (ex: o que guarda o número dela)")
+    if Path(marker).is_absolute() or ".." in Path(marker).parts:
+        die(f"release_marker '{marker}' precisa ser um caminho dentro do projeto, relativo à raiz dele")
+    if run_git(project.root, "cat-file", "-t", f"HEAD:./{marker}")[1].strip() != "blob":
+        die(f"release_marker '{marker}' não é um arquivo commitado no git")
+    if run_git(project.root, "rev-parse", "--is-shallow-repository")[1].strip() == "true":
+        die("clone raso: sem o histórico completo não dá para achar a última versão; rode `git fetch --unshallow` antes")
+    return run_git(project.root, "rev-list", "-1", "HEAD", "--", marker, env={"GIT_LITERAL_PATHSPECS": "1"})[1].strip()
+
+
+def implemented_at(project: Project, commit: str) -> set:
+    """IDs das specs que já estavam `implemented` em `commit`, pelo ID do frontmatter: o arquivo pode mudar de nome."""
+    folder = project.specs_dir.relative_to(project.root).as_posix()
+    out = run_git(project.root, "ls-tree", "-z", "--full-tree", f"{commit}:./{folder}", encoding="utf-8", errors="replace")[1]
+    found = set()
+    for item in out.split("\0"):
+        info, _, name = item.partition("\t")
+        if name.endswith(".md") and name not in ("INDEX.md", "README.md"):
+            text = run_git(project.root, "cat-file", "blob", info.split()[2], encoding="utf-8", errors="replace")[1]
+            doc = Doc(Path(name), text)
+            if doc.status == "implemented":
+                found.add(doc.id or doc.path.stem)
+    return found
+
+
+def index_implemented(project: Project):
+    """IDs que o INDEX.md da HEAD mostra como `implemented`; None se ele não está no git."""
+    index = (project.specs_dir / "INDEX.md").relative_to(project.root).as_posix()
+    code, text, _ = run_git(project.root, "cat-file", "blob", f"HEAD:./{index}", encoding="utf-8", errors="replace")
+    if code != 0:
+        return None
+    rows = [dict(zip(header, row)) for header, table in parse_tables(text) if "ID" in header for row in table]
+    return {sid for row in rows if row.get("Status") == "implemented" for sid in SPEC_REF_RE.findall(row["ID"])[:1]}
+
+
+def release_specs(project: Project, marker: str, policy: str) -> list:
+    """Specs fechadas que ainda não saíram numa versão. Com a política `release`, o INDEX.md só muda na versão: a spec que ele
+    não mostra fechada também entra, mesmo que o commit do marcador já a tenha (squash, rebase, marcador mudado à toa)."""
+    before = implemented_at(project, marker)
+    shown = index_implemented(project) if policy == "release" else None
+    if shown is not None:
+        before &= shown
+    return sorted((d for sid, d in project.specs.items() if d.status == "implemented" and d.tier != "epic" and sid not in before),
+                  key=lambda d: (len(d.id), d.id))
+
+
+def cmd_release(project: Project, dry_run: bool):
+    """Monta o PR de versão com as specs fechadas desde a última: índice, CHANGELOG e `release_prepare`. Não commita."""
+    settings, problems = release_settings(project)
+    if problems:
+        die(f"sdd-config: {problems[0]}")
+    marker = release_marker_commit(project, settings["release_marker"])
+    code, dirty, err = run_git(project.root, "status", "--porcelain", "--untracked-files=all", "--", ".")
+    if code != 0:
+        die(f"o `git status` falhou, e sem ele não dá para saber se há mudança sem commit: {err.strip()}")
+    if dirty.strip():
+        die("árvore suja: há mudança sem commit no projeto; faça commit ou guarde antes do `release`")
+    docs = release_specs(project, marker, settings["index_policy"])
+    if not docs:
+        print(f"nenhuma spec fechada desde a última versão ({marker[:7]})")
+        return 3
+    changelog = project.root / project.cfg("changelog", "CHANGELOG.md")
+    name = project.rel(changelog)
+    if changelog.is_symlink() and not changelog.exists():
+        die(f"{name} é um link simbólico para arquivo que não existe")
+    try:
+        old = changelog.read_bytes().decode("utf-8") if changelog.is_file() else None
+    except (OSError, UnicodeDecodeError) as error:
+        die(f"não dá para ler {name} em UTF-8: {error}")
+
+    ids = " ".join(d.id for d in docs)
+    print(f"Specs da versão (desde {marker[:7]}): {ids}\n")
+    cited = cited_specs(old or "")
+    entries = changelog_entries(d for d in docs if d.id not in cited)
+    if dry_run or old is None:
+        print_changelog(entries)
+    if old is None:
+        print(f"{name} não existe: as entradas só são impressas")
+    elif not cited.isdisjoint(ids.split()):
+        print(f"Sem entrada nova, já citadas em {name}: {' '.join(sid for sid in ids.split() if sid in cited)}")
+    command = settings["release_prepare"]
+    if dry_run:
+        print(f"release_prepare: {command or '(vazio)'}\n--dry-run: nada foi gravado")
+        return 0
+    changes = {project.specs_dir / "INDEX.md": build_index(project).encode("utf-8")}
+    if old is not None and entries:
+        changes[changelog] = add_unreleased(old, entries).encode("utf-8")
+    return run_release(project, changes, command, ids)
+
+
+def run_release(project: Project, changes: dict, command: str, ids: str) -> int:
+    """Grava `changes` ({arquivo: bytes}) e roda o `release_prepare`. Se ele falha, estoura o tempo ou é interrompido, desfaz só
+    essa gravação; se mexe no HEAD, só avisa."""
+    for path in changes:
+        check_writable(project, path)
+    before = {path: (os.path.realpath(path), file_bytes(path)) for path in changes}
+    head, code, moved = head_state(project.root), None, False
+    try:
+        with exit_on_signals():
+            for path, content in changes.items():
+                path.write_bytes(content)
+            code, summary = (run_shell(command, project.root, own_group=True, env={"SDD_RELEASE_SPECS": ids}, show=True) if command
+                             else (0, ""))
+    finally:
+        with hold_signals():
+            moved = head_state(project.root) != head
+            if code is None:
+                print("erro: o `release` foi interrompido", file=sys.stderr)
+            elif code != 0:
+                print(f"erro: release_prepare falhou: exit {code}{f', {summary}' if code == 124 else ''}", file=sys.stderr)
+            if moved:
+                warn_moved_head(project.root, head)
+            elif code != 0:
+                undo_release(project, before, changes)
+    if code != 0 or moved:
+        return 1
+    for path, (_, content) in before.items():
+        if file_bytes(path) != content:  # o release_prepare pode ter mudado o que o `release` gravou
+            print(f"escrito: {project.rel(path)}")
+    print("Nada foi commitado: confira o diff e abra o PR de versão.")
+    return 0
+
+
+def check_writable(project: Project, path: Path):
+    """Sai com 2 se não vai dar para gravar em `path`; abrir com r+b não muda o arquivo."""
+    try:
+        with path.open("r+b"):
+            return
+    except FileNotFoundError:
+        if path.is_symlink():
+            die(f"{project.rel(path)} é um link simbólico para arquivo que não existe")
+        if not os.access(path.parent, os.W_OK):
+            die(f"não dá para criar {project.rel(path)}: a pasta está sem permissão de escrita")
+    except OSError as error:
+        die(f"não dá para gravar em {project.rel(path)}: {error.strerror}")
+
+
+def file_bytes(path: Path):
+    return path.read_bytes() if path.is_file() else None
+
+
+def head_state(root: Path) -> tuple:
+    """(SHA do HEAD, ref da branch); a ref é "" com o HEAD solto."""
+    return tuple(run_git(root, *args)[1].strip() for args in (("rev-parse", "HEAD"), ("symbolic-ref", "-q", "HEAD")))
+
+
+def warn_moved_head(root: Path, before: tuple):
+    """O conselho muda só o HEAD, a branch e o stage: nenhum arquivo no disco."""
+    (old, old_ref), (new, new_ref) = before, head_state(root)
+    back = f"git symbolic-ref HEAD {shlex.quote(old_ref)}" if old_ref else "git checkout --detach"
+    print(f"erro: o commit ou a branch mudou durante o release_prepare: era {old[:12]} ({old_ref or 'HEAD solto'}), agora é "
+          f"{new[:12]} ({new_ref or 'HEAD solto'}). Os arquivos ficam como estão.\n"
+          f"Para desfazer sem mexer nos arquivos: `{back} && git reset {old}`", file=sys.stderr)
+
+
+def undo_release(project: Project, before: dict, changes: dict):
+    """Volta os arquivos de `changes` que ainda estão como o `release` deixou e lista o resto: pode ser trabalho da pessoa."""
+    names = {path: project.rel(path) for path in before}
+    back, touched = [], []
+    for path, (place, content) in before.items():
+        try:
+            same_place = os.path.realpath(path) == place  # trocado por link, a escrita iria para o destino dele
+            now = file_bytes(path)
+            if same_place and now == content:
+                continue
+            if not same_place or now != changes[path]:
+                touched.append(names[path])
+                continue
+            if content is None:
+                path.unlink()
+            else:
+                path.write_bytes(content)
+            back.append(names[path])
+        except OSError:  # o comando tirou a permissão do arquivo ou da pasta
+            touched.append(names[path])
+    code, out, err = run_git(project.root, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all",
+                             "--ignore-submodules=none", "--", ".", encoding="utf-8", errors="replace")
+    prefix = run_git(project.root, "rev-parse", "--show-prefix")[1].rstrip("\n")
+    status = {item[3 + len(prefix):]: item[:2] for item in out.split("\0") if item}
+    touched += [name for name in names.values() if name in status and name not in touched]  # o comando pôs no stage
+    back = [name for name in back if name not in touched]
+    left = {name: state for name, state in status.items() if name not in touched}
+    new = [name for name, state in left.items() if "?" in state or "A" in state]
+    edited = [name for name in left if name not in new]
+    for title, found in (("voltaram ao que eram", back),
+                         ("mexidos depois do `release` ou no stage, ficam como estão", touched),
+                         ("mudados no projeto, ficam como estão", edited), ("novos no projeto, ficam como estão", new)):
+        if found:
+            print(f"{title}: {', '.join(found)}", file=sys.stderr)
+    if code != 0:
+        print(f"o `git status` falhou, e a lista do que mudou pode estar incompleta: {err.strip()}", file=sys.stderr)
+    if touched or edited:
+        print("Para desfazer a mudança num arquivo que já existia: "
+              "`git restore --no-recurse-submodules --source=HEAD --staged --worktree -- <arquivo>`\n"
+              "Antes, confira com `git status` e `git diff HEAD`: a lista pode ter mudança sua, e o comando descarta o que "
+              "estiver no lugar do arquivo, até uma pasta com arquivos novos.", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- retro (retrospectiva entre projetos, SPEC-0074)
@@ -4479,7 +8185,7 @@ def pr_title(project: Project, docs) -> str:
     return re.sub(r"\(\)", "", fmt.format_map(_Blank(values))).strip()
 
 
-def pr_body(project: Project, docs) -> str:
+def pr_body(project: Project, docs, decisions=()) -> str:
     many = len(docs) > 1
     out = [f"<!-- sdd: {' '.join(d.id for d in docs)} — gerado por spec_graph.py pr -->", "", "## Resumo", ""]
     for d in docs:
@@ -4515,6 +8221,10 @@ def pr_body(project: Project, docs) -> str:
                 content = COMMENT_RE.sub("", d.section(name) or "").strip()
                 if any(rows for _, rows in parse_tables(content)):
                     out += [f"**{name}**", "", content, ""]
+    if decisions:
+        out += ["## Decisões a confirmar", "",
+                ("O agente decidiu na ausência da pessoa. O merge feito por ela confirma as decisões abaixo; para recusar uma, "
+                 "responda antes do merge."), "", *(line for d in decisions for line in decision_lines(d)), ""]
     out += ["## Checklist", "",
             "- [ ] Spec(s) aprovada(s) (H1) e gates G0–G4 com evidência",
             "- [ ] Testes do plano (unitários, integração, contrato, E2E) passando no CI",
@@ -4584,7 +8294,11 @@ def cmd_pr(project: Project, ids, title_only: bool, out):
         docs += [k for k in project.children(sid) if k.status in APPROVED_PLUS] if d.tier == "epic" else [d]
     if not docs:
         die("nenhuma spec executável aprovada para o PR")
+    decisions = [] if title_only else unconfirmed_decisions(project, docs)
     if project.private:
+        if decisions:
+            print("Decisões a confirmar com a pessoa, fora do corpo do PR, que é do time:", file=sys.stderr)
+            print("\n".join(line for d in decisions for line in decision_lines(d)), file=sys.stderr)
         title, body = private_pr(project, docs)
         patterns, allow = leak_rules(project)
         found = leak_findings(title, "título", patterns, allow)
@@ -4606,7 +8320,7 @@ def cmd_pr(project: Project, ids, title_only: bool, out):
     if title_only:
         print(title)
         return 0
-    body = pr_body(project, docs)
+    body = pr_body(project, docs, decisions)
     if out:
         Path(out).write_text(body, encoding="utf-8")
         print(title)
@@ -4645,9 +8359,10 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
         if "[no-spec]" in title.lower():
             results.append(("WARN", "PR", "PR marcado [no-spec] — reviewer confirma que não há mudança de comportamento"))
             base_ref = base or project.cfg("base_branch", "main")
-            code, mb, _ = run_git(project.root, "merge-base", base_ref, "HEAD")
-            if code == 0:
-                changed = [f for f in run_git(project.root, "diff", "--name-only", mb.strip(), "HEAD")[1].splitlines() if f]
+            changed = changed_files(project.root, base_ref)
+            if changed is None:
+                results.append(("WARN", "PR", f"[no-spec] sem a lista de arquivos: o git não comparou a branch com '{base_ref}'"))
+            else:
                 code_files = [f for f in changed if not (f.endswith(".md") or f.startswith("docs/"))]
                 if code_files:
                     results.append(("WARN", "PR", "[no-spec] altera arquivos que não são documentação: " + ", ".join(code_files[:8])
@@ -4667,6 +8382,9 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
             docs.append(d)
     if docs:
         ids = {d.id for d in docs}
+        guardrails, problems = guardrail_settings(project)
+        results += [("FAIL", "ACH", problem) for problem in problems]
+        results += [("FAIL", "G0", problem) for problem in property_settings(project)[1]]
         for level, subject, msg in validate(project, ids):
             if level == "ERROR" and subject in ids:
                 results.append(("FAIL", "G0", f"{subject}: {msg}"))
@@ -4677,12 +8395,16 @@ def cmd_pr_check(project: Project, title, body, body_file, base):
                 results.append(("FAIL", "gates", f"{d.id}: sem PASS/N/A com evidência em {', '.join(missing)} antes do merge"))
             for item in open_impediments(d):
                 results.append(("FAIL", "IMP", f"{d.id}: impedimento aberto {impediment_label(item)} — {item['Descrição']}"))
+            pending = pending_findings(project, d.id)
+            if pending:
+                results.append(("FAIL" if guardrails["policy"] == "fail" else "WARN", "ACH", f"{d.id}: {pending_text(pending)}"))
             _, spec_results = verify_spec(project, d.id, base)
             results += [(lvl, gate, f"{d.id}: {msg}") for lvl, gate, msg in spec_results if lvl in ("FAIL", "WARN")]
         base_ref = base or project.cfg("base_branch", "main")
-        code, merge_base, _ = run_git(project.root, "merge-base", base_ref, "HEAD")
-        if code == 0:
-            changed = [f for f in run_git(project.root, "diff", "--name-only", merge_base.strip(), "HEAD")[1].splitlines() if f]
+        changed = changed_files(project.root, base_ref)
+        if changed is None:
+            results.append(("FAIL", "G4", f"escopo não verificado: o git não comparou a branch com '{base_ref}'"))
+        else:
             allowed = [p for d in docs for p in d.list("touches")] + project.scope_exempt()
             outside = [f for f in changed if not matches_any(f, allowed)]
             if outside:
@@ -4837,6 +8559,8 @@ def cmd_set(project: Project, args):
     pairs = [a.split("=", 1) for a in args if "=" in a]
     if not ids or not pairs:
         die("uso: set ID [ID ...] chave=valor [chave=valor ...]")
+    if any("approved_contract" in key for key, _ in pairs):
+        die("approved_contract é a prova do que a pessoa aprovou: só o `approve` a grava")
     docs = []
     for i in ids:
         doc = project.specs.get(i) or project.adrs.get(i)
@@ -5082,8 +8806,58 @@ def main(argv=None):
     p.add_argument("--overwrite", action="store_true", help="substitui também arquivos customizados (workflow, template, hooks)")
     sub.add_parser("waves", help="plano de execução em ondas + próximo lote")
     sub.add_parser("next", help="próximo lote pronto para despachar")
+    p = sub.add_parser("brief", help="resumo curto das specs que esperam o H1 (todas ou os IDs); só leitura")
+    p.add_argument("ids", nargs="*")
+    p = sub.add_parser("approve", help="registra o H1, ou a emenda, que uma pessoa já aprovou; uma spec inválida impede todas")
+    p.add_argument("ids", nargs="+")
+    p.add_argument("--by", required=True, help="quem aprovou; com `approvers` no sdd-config, um dos nomes de lá")
+    p.add_argument("--via", required=True, help="onde a pessoa aprovou: chat, ou o link https:// do comentário")
+    p = sub.add_parser("mandate", help="autorização de uma pessoa para o agente trabalhar sozinho, com prazo e escopo")
+    actions = p.add_subparsers(dest="action", required=True)
+    p = actions.add_parser("start", help="grava o mandato com as palavras da pessoa; só quando ela pedir")
+    p.add_argument("--by", required=True, help="quem autoriza")
+    p.add_argument("--until", required=True, help="prazo ISO 8601 com fuso, até 24 h à frente (ex: 2026-01-31T18:00:00-03:00)")
+    p.add_argument("--objective", required=True, help="o que a pessoa pediu, palavra por palavra")
+    p.add_argument("--scope", nargs="+", action="extend", required=True, metavar="SPEC-X", help="specs; um épico inclui as filhas de agora")
+    p.add_argument("--rule", default="", help="regra da pessoa para dúvidas; completa a ordem de autonomy.doubt_sources")
+    p.add_argument("--allow", action="append", choices=MANDATE_ALLOW, default=[], help="limite que a pessoa liberou")
+    p = actions.add_parser("rehearse", help="os comandos que o mandato vai pedir, para ensaiar com a pessoa presente; não roda nenhum")
+    p.add_argument("--scope", nargs="+", action="extend", metavar="SPEC-X", help="as specs do mandato; obrigatório para listar")
+    p.add_argument("--allow", action="append", choices=MANDATE_ALLOW, default=[], help="limite que a pessoa vai liberar no mandato")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--record", metavar="COMANDO", help="anota o resultado de um comando da lista, com o texto exato; só com --result")
+    p.add_argument("--result", choices=tuple(REHEARSAL_RESULTS), help="ok (rodou), refused (sem permissão) ou failed (rodou e falhou)")
+    p = actions.add_parser("next", help="o que fazer agora (exit 0) ou por que parar (exit 3); só leitura")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--approvals-checked", action="store_true",
+                   help="já conferi, e não há aprovação nova: anota na pasta do git e segue para o próximo passo")
+    actions.add_parser("status", help="mandato ativo, tempo restante, limites e regra para dúvidas")
+    p = actions.add_parser("stop", help="encerra os mandatos ativos de todas as worktrees; exit 1 se algum ficar ativo")
+    p.add_argument("--by", required=True, help="quem encerra")
+    p = actions.add_parser("decide", help="registra uma decisão que o agente tomou pela pessoa, com a prova e o jeito de desfazer")
+    p.add_argument("--spec", dest="id", required=True, metavar="SPEC-X", help="spec do escopo do mandato")
+    p.add_argument("--question", required=True, help="a dúvida")
+    p.add_argument("--choice", required=True, help="o que foi decidido")
+    p.add_argument("--why", required=True, help="por quê; em `recomendada`, por que as outras fontes não responderam")
+    p.add_argument("--undo", default="", help="como desfazer; sem um jeito, a decisão é da pessoa: `impede --type decisão`")
+    p.add_argument("--based-on", required=True, metavar="|".join(DECISION_BASES), help="de onde veio a resposta")
+    p.add_argument("--source", action="append", default=[], help="a prova: ADR ou spec aprovada (adr), caminho do projeto ou "
+                                                                 "atlas:<convenção> (padrao), link (pesquisa); repita para mais de uma")
+    p.add_argument("--option", action="append", default=[], help="uma opção considerada; `pesquisa` pede ao menos duas")
+    p = actions.add_parser("confirm", help="grava que a pessoa confirmou as decisões; uma inválida impede todas")
+    p.add_argument("ids", nargs="+", metavar="DEC-NN")
+    p.add_argument("--by", required=True, help="quem confirmou; com `approvers` no sdd-config, um dos nomes de lá")
+    p.add_argument("--via", help="onde a pessoa respondeu: chat, ou o link https:// (o do PR, se foi o merge dela)")
+    p = actions.add_parser("revert", help="grava que a pessoa recusou a decisão e abre o trabalho de desfazer")
+    p.add_argument("id", metavar="DEC-NN")
+    p.add_argument("--by", required=True, help="quem recusou; com `approvers` no sdd-config, um dos nomes de lá")
+    p.add_argument("--reason", required=True, help="o motivo, nas palavras da pessoa")
+    p = actions.add_parser("report", help="relatório de volta: o que precisa da pessoa, o que ficou pronto e o que parou; só leitura")
+    p.add_argument("id", nargs="?", metavar="MAND-NNNN", help="padrão: o mandato ativo ou, sem ele, o mais recente")
     p = sub.add_parser("index", help="gera docs/specs/INDEX.md")
     p.add_argument("--stdout", action="store_true")
+    p = sub.add_parser("release", help="PR de versão: índice, CHANGELOG e release_prepare com as specs fechadas desde a última")
+    p.add_argument("--dry-run", action="store_true", help="só mostra as specs, as entradas e o comando")
     p = sub.add_parser("verify", help="G1/G4 via git: red antes do green, tags de teste, escopo")
     p.add_argument("id")
     p.add_argument("--base", help="branch base (padrão: base_branch do sdd-config.yml ou main)")
@@ -5105,6 +8879,9 @@ def main(argv=None):
     p.add_argument("--allow-dirty", action="store_true")
     p.add_argument("--expect-green", action="store_true", help="G1: todos os testes novos são de guarda/caracterização")
     p.add_argument("--at", help="G1: roda no commit red indicado, numa worktree temporária")
+    p.add_argument("--full", action="store_true",
+                   help="G1/G2: roda a suíte completa, sem escolher pelas suítes afetadas (test_suites)")
+    p.add_argument("--env", help="G6 com --run: ambiente do deploy; em production a camada dynamic de security.scans não roda")
     p = sub.add_parser("impede", help="registra impedimento (spec | decisão | trabalho | externo | falha)")
     p.add_argument("id")
     p.add_argument("--type", required=True)
@@ -5116,6 +8893,27 @@ def main(argv=None):
     p.add_argument("id")
     p.add_argument("imp_id")
     p.add_argument("--resolution", required=True)
+    p = sub.add_parser("finding", help="registra um achado de revisão, CI ou produção na spec")
+    p.add_argument("id")
+    p.add_argument("--from", dest="origin", choices=FINDING_ORIGINS, required=True, help="de onde veio o achado")
+    p.add_argument("--severity", choices=FINDING_SEVERITIES, required=True)
+    p.add_argument("--class", dest="name", required=True, help="tipo do erro, igual em todas as specs (ex: preco-negativo)")
+    p.add_argument("--what", required=True, help="o que está errado, sem segredo nem dado pessoal")
+    p = sub.add_parser("guard", help="dá o destino do achado: proteção com prova, spec nova ou motivo aceito por uma pessoa")
+    p.add_argument("id")
+    p.add_argument("ach_id")
+    target = p.add_mutually_exclusive_group(required=True)
+    target.add_argument("--with", dest="target", metavar="TIPO:REFERÊNCIA", help=" | ".join(GUARD_TYPES))
+    target.add_argument("--none", dest="none_reason", metavar="MOTIVO", help="sem proteção; exige --accepted-by")
+    p.add_argument("--accepted-by", help="pessoa que aceitou ficar sem proteção")
+    p.add_argument("--run", metavar="CHAVE", help=f"gera a prova com um comando do sdd-config: {', '.join(GUARD_COMMANDS)}")
+    p.add_argument("--red", metavar="COMMIT", help="commit, ancestral do HEAD, que tem a regra e ainda não tem a correção (o comando precisa falhar)")
+    p.add_argument("--rule", metavar="ARQUIVO", help="arquivo da regra, igual no --red e no HEAD")
+    p.add_argument("--cwd", help="worktree de onde sai o HEAD da prova (padrão: a atual); o registro vai para a spec daqui")
+    p.add_argument("--proof", help="prova em texto livre, gravada com a marca (manual)")
+    p = sub.add_parser("guardrails", help="classes de achados, repetições, destinos e revisões vencidas (só leitura)")
+    p.add_argument("--due", action="store_true", help="só as proteções com a revisão vencida")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("new", help="cria spec a partir do template com o próximo ID")
     p.add_argument("--tier", choices=TIERS, required=True)
     p.add_argument("--title", required=True)
@@ -5182,7 +8980,7 @@ def main(argv=None):
     project = Project(root)
     if project.private:
         print(f"{PRIVATE_BANNER} — nada de SDD no repositório (specs em {project.spec_root})", file=sys.stderr)
-        if args.command in ("vendor", "pr-check"):
+        if args.command in ("vendor", "pr-check", "release"):
             die(f"{args.command} não se aplica em modo privado: o repositório é do time e o SDD fica no spec_root")
     try:
         return dispatch(args, project)
@@ -5193,11 +8991,14 @@ def main(argv=None):
 
 
 def writes_records(args) -> bool:
-    """Comando que grava registros: `living-docs` só com --init e `whats-new` só com --ack (sem eles, só leem)."""
+    """Comando que grava registros: `living-docs` só com --init e `whats-new` só com --ack (sem eles, só leem).
+    `mandate next`, `mandate status`, `mandate report` e `mandate rehearse` não mudam registros."""
     if args.command == "living-docs":
         return args.init
     if args.command == "whats-new":
         return args.ack
+    if args.command == "mandate":
+        return args.action in ("start", "stop", "decide", "confirm", "revert")
     return args.command in RECORD_COMMANDS
 
 
@@ -5221,8 +9022,16 @@ def dispatch(args, project: Project):
         return cmd_waves(project)
     if args.command == "next":
         return cmd_next(project)
+    if args.command == "brief":
+        return cmd_brief(project, args.ids)
+    if args.command == "approve":
+        return cmd_approve(project, args.ids, args.by, args.via)
+    if args.command == "mandate":
+        return cmd_mandate(project, args)
     if args.command == "index":
         return cmd_index(project, args.stdout)
+    if args.command == "release":
+        return cmd_release(project, args.dry_run)
     if args.command == "verify":
         return cmd_verify(project, args.id, args.base)
     if args.command == "impacted":
@@ -5231,11 +9040,18 @@ def dispatch(args, project: Project):
         return cmd_report(project, args.id, args.changelog)
     if args.command == "gate":
         return cmd_gate(project, args.id, args.gate, args.run, args.cwd, args.na, args.fail, args.by, args.evidence,
-                        args.manual, args.allow_dirty, args.expect_green, args.at)
+                        args.manual, args.allow_dirty, args.expect_green, args.at, args.full, args.env)
     if args.command == "impede":
         return cmd_impede(project, args.id, args.type, args.reason, args.owner, args.phase, args.tried)
     if args.command == "resolve":
         return cmd_resolve(project, args.id, args.imp_id, args.resolution)
+    if args.command == "finding":
+        return cmd_finding(project, args.id, args.origin, args.severity, args.name, args.what)
+    if args.command == "guard":
+        return cmd_guard(project, args.id, args.ach_id, args.target, args.run, args.red, args.rule, args.cwd, args.proof,
+                         args.none_reason, args.accepted_by)
+    if args.command == "guardrails":
+        return cmd_guardrails(project, args.due, args.json)
     if args.command == "new":
         return cmd_new(project, args.tier, args.title, args.slug, args.parent)
     if args.command == "new-adr":

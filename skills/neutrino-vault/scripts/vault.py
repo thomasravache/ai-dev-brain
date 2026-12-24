@@ -33,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VAULT_VERSION = "2026.12.3"
+VAULT_VERSION = "2026.12.4"
 
 CONFIG_DIR = "neutrino-vault"
 CONFIG_FILE = "config.yml"
