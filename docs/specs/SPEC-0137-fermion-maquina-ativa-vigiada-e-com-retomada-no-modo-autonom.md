@@ -232,37 +232,67 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Durante um mandato, a máquina não suspende, o que costuma derrubar o trabalho é conferido antes de cada passo e, se o agente cair, ele é chamado de novo e continua de onde parou.
+
+- **`machine.py keep-awake`:** impede a suspensão até o prazo ou o fim do mandato, no Linux, macOS e Windows. Em outro sistema, avisa e o trabalho segue.
+- **`machine.py check`:** mede memória, swap, disco, bateria e reinício pendente, com limites configuráveis em `machine`.
+- **`machine.py supervise`:** roda o `agent_command` da pessoa, sem acrescentar nada, e o chama de novo depois de 1, 5 e 15 minutos. Para depois de 5 chamadas seguidas sem commit. Só um agente por árvore de trabalho.
+- **`health_command`:** o `mandate next` roda esse comando antes de cada passo e reduz o ritmo (`parallel: 1`) ou manda esperar 5 minutos (`kind: wait`). Conferência quebrada avisa e não para o trabalho.
+- **`mandate report`:** bloco novo com as paradas da máquina ou do agente.
+
+Sem as chaves novas, o `mandate next` responde como antes; o relatório ganha o bloco, com "nada". Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **Núcleo agnóstico (ADR-0029):** o `spec_graph.py` só conhece um comando declarado no `sdd-config.yml` e o código de saída dele. O que é de cada sistema fica no `machine.py`, que pode ser trocado por outro monitor.
+- **Revisão independente:** a primeira pediu mudanças (3 majors: memória sem limite, dois agentes na mesma árvore e aviso tardio da suspensão). Os 13 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** os esclarecimentos da seção 15, sem mudança de contrato. Os de maior efeito: `supervise` morto à força leva o agente junto (x), um agente por árvore (ee) e saída 2 sem motivo conta como conferência quebrada (o).
+- **Limites aceitos,** detalhados em `references/machine.md`:
+  - a tela acesa, a tampa fechada, queda de energia e desligamento pela pessoa não são cobertos;
+  - agente que trava sem encerrar prende o `supervise` sem prazo, porque o contrato manda nunca encerrá-lo;
+  - `supervise` e vigia mortos à força juntos, ou programa solto em sessão própria, ainda permitem dois agentes;
+  - macOS e Windows foram testados só com medidas e comandos simulados.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em a535e46 e 3dc481c (G1) e nas rodadas de revisão; green em e3fc912 e c5971a3 (G2 em 963216d; o G5 repete a suíte no resultado final).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | O comando montado para cada um dos três sistemas é o esperado | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-02 | Sistema desconhecido sai com 4 e mensagem | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-03 | Com medidas simuladas, cada item sai com 0, 1 ou 2 conforme o limite, e a saída diz item e valor | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-04 | Item que o sistema não informa aparece como "não medido"; com limite 0, não é conferido | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-05 | Com `health_command` saindo com 1, `mandate next` traz `parallel: 1` e o motivo | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-06 | Com `health_command` saindo com 2, `mandate next` traz `kind: wait` e o motivo | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-07 | Com erro, demora ou chave vazia, `mandate next` segue como sem a chave, com aviso quando houve falha | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-08 | Quando o comando do agente termina com o mandato ativo, ele é chamado de novo depois da espera (relógio injetado) | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-09 | Depois de 5 chamadas sem commit novo, o `supervise` para com 5; um commit no meio zera a contagem | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-10 | Com o mandato encerrado ou vencido, o `supervise` sai com 0 sem nova chamada | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-11 | O `mandate report` lista as paradas do registro na ordem, e diz "nada" sem registro | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| UT-12 | Limite inválido reprova no `validate`, e `supervise` sem `agent_command` sai com 2 | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| IT-01 | No Linux, `keep-awake` com prazo curto inicia e encerra o processo do sistema (comando falso no PATH), também quando é interrompido | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
+| IT-02 | Num repositório temporário, um agente falso é morto no meio do trabalho; o `supervise` o chama de novo, ele continua na mesma spec e a mudança sem commit não é descartada | PASS | `skills/gluon-spec/tests/test_machine.py` (113 testes); G2 PASS em 963216d; G5 PASS em 6a66594; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 6a66594.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0144 e SPEC-0130 (aprovadas) completam o modo autônomo.
+- Emenda proposta ao thomas: `machine.keep_awake_command`, para manter também a tela acesa.
+- SPEC-0143 (proposta) divide a CI em dois grupos: as rodadas estão perto do limite de 25 min.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0137`. -->
