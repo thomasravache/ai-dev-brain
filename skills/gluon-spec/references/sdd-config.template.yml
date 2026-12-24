@@ -194,6 +194,20 @@ h2_policy_approved_at: ""
 autonomy:
   doubt_sources: [adr, padrao, pesquisa]
   # approvals_recheck_minutes: 30
+# Conferência da máquina: o `mandate next` roda este comando na raiz do projeto, por até 5 s. Saída 0 = normal; 1 = uma tarefa
+# pesada por vez; 2 = esperar 5 minutos. O motivo vai no stdout: a saída 2 sem nada no stdout conta como comando com defeito, e o
+# trabalho segue com um aviso, como em qualquer outro código. "" desliga. A conferência pronta está em references/machine.md:
+# health_command: "python3 <pasta da skill>/scripts/machine.py check"
+health_command: ""
+# O comando que chama o agente, usado só pelo `machine.py supervise`, que o roda como está escrito, sem acrescentar opção. Quem o
+# escreve é uma pessoa: as permissões do agente são as que estiverem nele. Não ponha segredo aqui.
+agent_command: ""
+# Os limites do `machine.py check`; 0 desliga o item. Abaixo da metade do mínimo de memória, disco ou bateria, a saída é 2.
+machine:
+  min_free_memory_mb: 1024    # memória disponível
+  max_swap_pct: 90            # swap em uso; acima disso é só atenção
+  min_free_disk_mb: 2048      # disco livre na pasta do projeto
+  min_battery_pct: 30         # só conta fora da tomada
 
 # --- Pull requests ---
 # Título gerado por `spec_graph.py pr` (Conventional Commits). Campos: {conv} {type} {title} {id} {scope}
