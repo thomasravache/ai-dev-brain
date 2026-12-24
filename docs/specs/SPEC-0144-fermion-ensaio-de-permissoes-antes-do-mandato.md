@@ -165,8 +165,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: documentação da skill e modelo do `sdd-config`
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -239,7 +239,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [ ] Todos os testes do plano passando e listados na Verificação
 - [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
+- [x] Review independente sem achados blocker/major (G4)
 - [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
 - [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
