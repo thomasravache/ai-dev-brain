@@ -64,7 +64,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 7. Checklist de Implementação
 - [x] Red: UT-01 e UT-02, com a tag `SPEC-0143:<ID>`, falhando pelo motivo certo
 - [x] Green: `ci.yml` com os grupos em paralelo e o job final `ci`
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [ ] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
@@ -92,7 +92,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
 | ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
 |---|---|---|---|---|---|---|---|---|
-| ACH-01 | 2026-12-24T13:46:56Z | review | minor | regra-sem-teste | 4a148ae: 8 de 21 quebras propositais no ci.yml passam (ref fixo no checkout, texto do PR em run, passo antes das suítes, runner próprio, concurrency fixo, fail-fast, ruff sem versão, env no topo); o ci.yml atual não tem nenhuma |  |  |  |
+| ACH-01 | 2026-12-24T13:46:56Z | review | minor | regra-sem-teste | 4a148ae: 8 de 21 quebras propositais no ci.yml passam (ref fixo no checkout, texto do PR em run, passo antes das suítes, runner próprio, concurrency fixo, fail-fast, ruff sem versão, env no topo); o ci.yml atual não tem nenhuma | teste:tests/plugin/test_ci_suites.py | os exemplos ruins de f8b589a falham com as regras de 4a148ae (16 falhas em 9 testes) e passam com as de f8b589a (9 testes OK) (manual) | 2027-06-22 |
 
 ## 10. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
