@@ -12,6 +12,8 @@ mesmo processo, com estes pontos trocados pelos testes, e só estes:
   próprio processo dele, e não por aqui;
 - `machine.ROOT`: a raiz dos arquivos do sistema; no Linux, `proc/meminfo`, `sys/class/power_supply/*` e
   `run/reboot-required` (ou `var/run/reboot-required`) são lidos a partir dela;
+- `machine.STEP_SECONDS`: de quantos em quantos segundos o `supervise` confere o inibidor e o mandato, também com o agente
+  rodando (segundos de verdade, porque o agente é um processo de verdade); lido na hora do uso;
 - `machine.windows_call(name, *args)`: a chamada do Windows. Devolve um dict com os campos da estrutura
   (`GlobalMemoryStatusEx`, `GetSystemPowerStatus`) ou o número (`SetThreadExecutionState`), e falha com OSError.
 
@@ -30,6 +32,7 @@ import datetime as dt
 import json
 import os
 import re
+import resource
 import shlex
 import shutil
 import signal
@@ -46,6 +49,7 @@ sys.path.insert(0, str(TESTS))
 import test_mandate
 from test_decisions import DecisionTest, unprintable
 from test_mandate import (
+    AS_ROOT,
     HOUR,
     NOW,
     SECOND,
@@ -75,7 +79,9 @@ SOON = NOW + 10 * MINUTE
 NOTICE = 5 * MINUTE  # o tempo máximo até notar que o mandato acabou
 MIB, KIB = 1024 ** 2, 1024
 NOT_MEASURED = "não medido"
-TOOLS = ("git", "sh", "cat", "cp", "env", "head", "kill", "mkdir", "mv", "rm", "sed", "sleep", "tail", "touch", "tr", "wc")
+TOOLS = ("git", "sh", "cat", "cp", "env", "head", "kill", "mkdir", "mv", "rm", "sed", "sleep", "tail", "touch", "tr", "wc", "yes")
+MEMORY_CAP = 512 * 1024 ** 2  # teto dos processos que uma saída sem fim faria crescer; o teste nunca pesa na máquina
+STUBBORN = "trap '' TERM; while :; do sleep 0.2; done"  # só o SIGKILL acaba com ele
 Usage = collections.namedtuple("Usage", "total used free")
 
 ITEMS = {"memória": r"(?i)mem[óo]ria", "swap": r"(?i)swap", "disco": r"(?i)disco", "bateria": r"(?i)bateria|energia",
@@ -286,7 +292,8 @@ class MachineTest(DecisionTest):
         clock.start()
         self.addCleanup(clock.stop)
         self.pauses, self.waited, self.during, self.on_wait = 0, collections.Counter(), {}, None
-        self.disk, self.disk_folders, self.windows = 50000 * MIB, [], {}
+        self.disk, self.disk_total, self.disk_folders, self.windows = 50000 * MIB, 100000 * MIB, [], {}
+        self.step = None
         self.windows_calls = []
         self.linux()
 
@@ -360,6 +367,8 @@ class MachineTest(DecisionTest):
             stack.enter_context(mock.patch.object(machine, "wait", self.pause))
             stack.enter_context(mock.patch.object(machine, "ROOT", self.fs))
             stack.enter_context(mock.patch.object(shutil, "disk_usage", self.disk_usage))
+            if self.step is not None:
+                stack.enter_context(mock.patch.object(machine, "STEP_SECONDS", self.step))
             if self.windows is not None:
                 stack.enter_context(mock.patch.object(machine, "windows_call", self.windows_call))
             out, err = stack.enter_context(capture(self.tmp))
@@ -371,13 +380,16 @@ class MachineTest(DecisionTest):
                 self.fail(f"`machine.py {' '.join(args)}` terminou com traceback, e não com uma mensagem: {error!r}")
         return subprocess.CompletedProcess(args, code or 0, out.read_text(encoding="utf-8"), err.read_text(encoding="utf-8"))
 
-    def spawn(self, *args, root=None):
-        """`machine.py <args>` num processo de verdade, com a hora de verdade; a saída dele vai para `notes/<PID do Popen>`."""
+    def spawn(self, *args, root=None, prepare=None):
+        """`machine.py <args>` num processo de verdade, com a hora de verdade; a saída dele vai para `running.output`. prepare: código
+        que roda nele antes, com o módulo em `machine`."""
         if machine is None:
             self.fail(MISSING)
         path = Path(tempfile.mkdtemp(dir=self.notes)) / "saida.txt"
         with path.open("wb") as file:
-            running = subprocess.Popen([sys.executable, str(SCRIPT), *args], cwd=root or self.p.root, stdout=file, stderr=file,
+            code = f"import os, signal, subprocess, sys; sys.path.insert(0, sys.argv.pop(1))\nimport machine\n{prepare}\nsys.exit(machine.main())"
+            command = [sys.executable, "-c", code, str(SCRIPT.parent)] if prepare else [sys.executable, str(SCRIPT)]
+            running = subprocess.Popen([*command, *args], cwd=root or self.p.root, stdout=file, stderr=file,
                                        stdin=subprocess.DEVNULL, start_new_session=True,
                                        env=dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1"))
         self.addCleanup(running.wait)
@@ -395,6 +407,18 @@ class MachineTest(DecisionTest):
         self.assertNotIn("Traceback", text)
         return text
 
+    def capped(self, *args, seconds=30):
+        """`spec_graph.py <args>` num processo de verdade com um teto de memória e um prazo."""
+        try:
+            out = subprocess.run([sys.executable, str(SCRIPT.with_name("spec_graph.py")), *args], check=False, cwd=self.p.root,
+                                 capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=seconds,
+                                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (MEMORY_CAP, MEMORY_CAP)),
+                                 env=dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1"))
+        except subprocess.TimeoutExpired:
+            self.fail(f"`{' '.join(args)}` não respondeu em {seconds} s")
+        self.assertNotRegex(out.stderr, r"Traceback|MemoryError", "a memória não tem limite")
+        return out
+
     def assert_started(self, name="inhibitor", number=1) -> dict:
         self.assertTrue(until_true(lambda: len(self.starts(name)) >= number), f"`{name}` não começou: {self.starts(name)}")
         return self.starts(name)
@@ -405,7 +429,7 @@ class MachineTest(DecisionTest):
         self.disk_folders.append(Path(folder))
         if isinstance(self.disk, Exception):
             raise self.disk
-        return Usage(100000 * MIB, 100000 * MIB - self.disk, self.disk)
+        return Usage(self.disk_total, max(0, self.disk_total - self.disk), self.disk)
 
     def windows_call(self, name, *args):
         self.windows_calls.append((name, *args))
@@ -463,8 +487,8 @@ class MachineTest(DecisionTest):
         return out
 
     def item(self, out, name: str) -> str:
-        """As linhas da saída que falam de um item."""
-        lines = [line for line in out.stdout.splitlines() if re.search(ITEMS[name], line)]
+        """As linhas da saída que falam de um item; o que está bem pode ir para o stderr."""
+        lines = [line for line in (out.stdout + out.stderr).splitlines() if re.search(ITEMS[name], line)]
         self.assertTrue(lines, f"a saída fala de {name}{seen(out)}")
         return "\n".join(lines)
 
@@ -508,6 +532,16 @@ class MachineTest(DecisionTest):
         command = f"sh {shlex.quote(str(script))}"
         self.setup(*blocks, p=p, agent_command=command, **commands)
         return command
+
+    def until_logged(self, tenths=50) -> str:
+        """Trecho de sh: espera o registro ter alguma coisa, com um limite, e guarda o que a pessoa e o relatório já têm."""
+        log = shlex.quote(str(self.log_path()))
+        return (f"i=0; while [ $i -lt {tenths} ] && ! [ -s {log} ]; do sleep 0.1; i=$((i+1)); done\n"
+                f"cat {log} > {self.notes}/log.$n; cat {self.tmp}/stderr.txt > {self.notes}/tela.$n\n")
+
+    def noted(self, name: str) -> str:
+        path = self.notes / name
+        return path.read_text(encoding="utf-8") if path.exists() else ""
 
     def calls(self) -> int:
         path = self.notes / "calls"
@@ -602,6 +636,7 @@ class KeepAwakeTest(MachineTest):
         (options,) = self.starts("caffeinate").values()
         flags = set("".join(option[1:] for option in options if re.fullmatch(r"-[a-z]+", option)))
         self.assertTrue(flags & {"i", "s"}, options)
+        self.assertEqual(options[options.index("-w") + 1:][:1], [str(os.getpid())], "acaba junto com o `machine.py`, mesmo morto à força")
         self.assertFalse(flags & {"d", "u"}, f"manter a tela acesa não está no contrato: {options}")
         self.assertEqual(self.starts(), {}, "o programa do outro sistema não é chamado")
 
@@ -833,6 +868,25 @@ class CheckTest(MachineTest):
         self.started()
         self.with_health(1, out.stdout)
         self.assertRegex(self.next().get("health", ""), rf"(?:{ITEMS['bateria']}).*\b22\b".replace("(?i)", ""))
+
+    def test_the_reason_has_only_what_is_wrong(self):
+        """SPEC-0137:UT-03 — com saída 1 ou 2, o stdout tem só o que passou do limite, e o resto vai para o stderr; com 0, tudo no stdout."""
+        self.assertEqual(self.assert_level(0).stderr, "")
+        self.linux(memory=900 * KIB, battery=50)
+        for disk, level, wrong in ((5000, 1, ("memória",)), (700, 2, ("memória", "disco"))):
+            with self.subTest(level=level):
+                self.disk = disk * MIB
+                out = self.assert_level(level)
+                self.assertEqual(len(out.stdout.splitlines()), len(wrong), seen(out))
+                for name, words in ITEMS.items():
+                    self.assertRegex(out.stdout if name in wrong else out.stderr, words)
+                    self.assertNotRegex(out.stderr if name in wrong else out.stdout, words)
+        self.assertEqual(len(json.loads(self.check("--json").stdout)["items"]), 5, "o `--json` não muda")
+
+    def test_a_disk_without_size(self):
+        """SPEC-0137:UT-04 — disco com tamanho total 0 (pasta de rede ou virtual) é "não medido", e não crítico."""
+        self.disk = self.disk_total = 0
+        self.assertIn(NOT_MEASURED, self.item(self.assert_level(0), "disco"))
 
     def test_macos(self):
         """SPEC-0137:UT-03 — macOS: memória das páginas livres e inativas, com o tamanho da página; swap e bateria."""
@@ -1120,8 +1174,51 @@ class HealthTest(MachineTest):
         self.assertEqual((out.returncode, out.stdout), (0, before.stdout), seen(out))
         self.assertIn("health_command", out.stderr)
         self.assertTrue(list(self.notes.glob("child.*")), "preparo do teste: o filho começou")
-        self.assertTrue(4.5 < spent < 20, f"levou {spent:.1f} s")
+        self.assertTrue(4.5 < spent < 9.5, f"levou {spent:.1f} s; são 5 s e o encerramento")
         self.assert_nothing_left("o comando demorado")
+
+    def test_an_endless_output_has_a_limit(self):
+        """SPEC-0137:UT-07 — comando que escreve sem parar, no stdout ou no stderr: segue normal com aviso e com a memória limitada."""
+        self.real_mandate()
+        for command in ("yes", "yes >&2"):
+            with self.subTest(command):
+                self.setup(health_command=command)
+                out = self.capped("mandate", "next", "--json")
+                self.assertEqual((out.returncode, json.loads(out.stdout)["kind"]), (0, "spec"), seen(out))
+                self.assertNotIn("health", json.loads(out.stdout))
+                self.assertIn("health_command", out.stderr)
+                self.assert_nothing_left(command)
+
+    def test_the_output_is_read_up_to_64_kb(self):
+        """SPEC-0137:UT-07 — até 64 KB no stdout a saída 2 vale; um byte a mais é conferência quebrada; o stderr não conta."""
+        self.started()
+        for size, kind in ((65536, "wait"), (65537, "spec"), (300000, "spec")):
+            with self.subTest(size=size):
+                self.setup(health_command=f"head -c {size} /dev/zero | tr '\\0' x; exit 2")
+                out = self.command(self.p, "next", "--json")
+                self.assertEqual(json.loads(out.stdout)["kind"], kind, seen(out)[:2000])
+                self.assertEqual("health_command" in out.stderr, kind == "spec")
+        self.setup(health_command="head -c 300000 /dev/zero | tr '\\0' x >&2; echo disco cheio; exit 2")
+        self.assertEqual(self.next().get("health"), "disco cheio")
+
+    def test_a_child_that_holds_the_output(self):
+        """SPEC-0137:UT-06 — a resposta é a do processo principal: um filho com o stdout aberto não a atrasa, não a muda e não sobra."""
+        self.started()
+        for code, kind in ((2, "wait"), (1, "spec")):
+            with self.subTest(code=code):
+                self.setup(health_command=f"sleep 9 & echo motivo; exit {code}")
+                start = time.monotonic()
+                data = self.next()
+                self.assertLess(time.monotonic() - start, 4, "esperou o filho")
+                self.assertEqual((data["kind"], data.get("health")), (kind, "motivo"), data)
+                self.assert_nothing_left()
+
+    def test_a_child_left_in_the_background(self):
+        """SPEC-0137:UT-06 — (guarda) o filho que não segura a saída também não sobra depois da resposta."""
+        self.started()
+        self.setup(health_command="sleep 60 > /dev/null 2>&1 & echo motivo; exit 2")
+        self.assertEqual(self.next()["kind"], "wait")
+        self.assert_nothing_left()
 
     def test_the_log_is_shared_by_the_worktrees(self):
         """SPEC-0137:UT-06 — a espera vista em outra worktree vai para o mesmo registro, fora da árvore, uma linha JSON com hora,
@@ -1202,6 +1299,7 @@ class SuperviseTest(MachineTest):
             "sai com 0": "exit 0",
             "muda sem commit": "echo $n > solto.txt; git add solto.txt",
             "cria tag": "git tag t$n",
+            "cria branch numa ponta que já existe": "git branch b$n",
             "atualiza a branch remota": "git update-ref refs/remotes/origin/x $(git commit-tree -m x$n HEAD^{tree})",
         }
         for label, body in bodies.items():
@@ -1276,6 +1374,151 @@ class SuperviseTest(MachineTest):
                 self.during = {2: end}
                 self.assert_supervised(0, 2, label)
 
+    def test_the_mandate_ended_in_another_worktree(self):
+        """SPEC-0137:UT-10 — (guarda) a cópia daqui ainda diz ativo, a outra diz encerrado: sai com 0 sem nova chamada."""
+        self.started()
+        self.agent("exit 1")
+        self.commit()
+        other, active = self.worktree(self.p, "entrega"), self.text()
+
+        def stop_there():
+            self.stop_mandate()
+            (self.p.root / "docs/mandates/MAND-0001.md").write_text(active, encoding="utf-8")
+
+        self.during = {2: stop_there}
+        self.assert_supervised(0, 2)
+        self.assertIn("status: stopped", self.text(other), "preparo do teste")
+
+    def test_the_mandate_ends_with_the_agent_working(self):
+        """SPEC-0137:UT-10 — o inibidor é solto na hora, com um aviso e uma linha no registro, e o agente continua até acabar."""
+        self.started()
+        self.step = 0.1
+        self.agent(f"{self.until_logged()}sleep 1\n{self.inhibitors('kill -0', f'&& echo x > {self.notes}/still')}"
+                   f"echo x > {self.notes}/finished")
+        self.on_read = lambda: self.calls() and setattr(self, "clock", max(self.clock, UNTIL + SECOND))
+        out = self.assert_supervised(0, 1)
+        self.assertEqual(self.noted("finished"), "x\n", "o agente foi interrompido")
+        first = self.noted("log.1").splitlines()
+        self.assertEqual(len(first), 1, f"uma linha no registro, com o agente ainda rodando{seen(out)}")
+        self.assertTrue(self.noted("tela.1").strip(), "um aviso, com o agente ainda rodando")
+        self.assertEqual(self.noted("still"), "", "o inibidor continuou ligado")
+        event = json.loads(first[0])["event"]
+        self.assertEqual([entry["event"] for entry in self.assert_entries()].count(event), 1, "uma vez só")
+
+    def inhibitors(self, command: str, then="") -> str:
+        """Trecho de sh: espera o inibidor falso começar, com um limite, e roda o comando com o PID de cada um."""
+        return (f"i=0; while [ $i -lt 50 ]; do set -- {self.notes}/inhibitor.*[0-9]; [ -f \"$1\" ] && break; sleep 0.1; i=$((i+1)); done\n"
+                f"for f in \"$@\"; do {command} ${{f##*.}} {then}; done\n")
+
+    def usual_step(self):
+        """Depois da primeira chamada, os passos voltam a ter um minuto: a espera aqui só anda o relógio do teste."""
+        machine.STEP_SECONDS = 60
+
+    def assert_told_once(self, out, words: str):
+        """O aviso e a linha do registro saíram com o agente ainda na primeira chamada, e uma vez só."""
+        self.assertIn(words, self.noted("log.1"), f"o registro, antes de o agente terminar{seen(out)}")
+        self.assertIn(words, self.noted("tela.1"), f"o aviso, antes de o agente terminar{seen(out)}")
+        self.assertEqual("\n".join(self.log()).count(words), 1, self.log())
+        self.assertEqual(out.stderr.count(words), 1, out.stderr)
+
+    def test_a_refused_inhibitor_is_told_at_once(self):
+        """SPEC-0137:UT-08 — o sistema recusa o inibidor: aviso e registro antes de o agente terminar, uma vez em cinco chamadas."""
+        self.started()
+        self.step = 0.1
+        self.program("systemd-inhibit", "echo 'Access denied' >&2\nexit 1\n")
+        self.agent(f"[ $n = 1 ] || exit 1\n{self.until_logged()}exit 1")
+        self.during[1] = self.usual_step
+        self.assert_told_once(self.assert_supervised(5, 5), "Access denied")
+
+    def test_an_inhibitor_that_falls_is_told_at_once(self):
+        """SPEC-0137:UT-08 — o inibidor cai com o agente rodando: aviso e registro antes de ele terminar, uma vez."""
+        self.started()
+        self.step = 0.1
+        self.agent(f"[ $n = 1 ] || exit 1\n{self.inhibitors('kill -9')}{self.until_logged()}exit 1")
+        self.during[1] = self.usual_step
+        self.assert_told_once(self.assert_supervised(5, 5), "systemd-inhibit")
+
+    def test_the_command_is_read_once(self):
+        """SPEC-0137:UT-08 — (guarda) o agente que troca o `agent_command` não muda o que roda na próxima chamada."""
+        self.started()
+        self.agent(f"echo 'agent_command: \"echo x > {self.notes}/trocado\"' > docs/specs/sdd-config.yml; exit 1")
+        self.assert_supervised(5, 5)
+        self.assertEqual(self.noted("trocado"), "")
+
+    def test_the_input_of_the_person_is_not_shared(self):
+        """SPEC-0137:UT-08 — (guarda) nem o agente nem o `health_command` leem a entrada de quem chamou."""
+        self.started()
+        self.agent(f"cat >> {self.notes}/agente.entrada; exit 1", health_command=f"cat >> {self.notes}/health.entrada")
+        typed = self.tmp / "digitado"
+        typed.write_text("SEGREDO\n" * 50, encoding="utf-8")
+        saved = os.dup(0)
+        try:
+            with typed.open("rb") as file:
+                os.dup2(file.fileno(), 0)
+            self.assert_supervised(5, 5)
+        finally:
+            os.dup2(saved, 0)
+            os.close(saved)
+        for name in ("agente.entrada", "health.entrada"):
+            self.assertTrue((self.notes / name).exists(), "preparo do teste")
+            self.assertEqual(self.noted(name), "", name)
+
+    def test_the_children_of_the_agent_end_before_the_next_call(self):
+        """SPEC-0137:UT-08 — (guarda) o que o agente deixou rodando no grupo dele acaba antes da próxima chamada."""
+        self.started()
+        self.agent(f"for pid in $(cat {self.notes}/kids); do kill -0 $pid && echo x > {self.notes}/together; done\n"
+                   f"sleep 60 & echo $! >> {self.notes}/kids; exit 1")
+        (self.notes / "kids").touch()
+        self.assert_supervised(5, 5)
+        self.assertEqual((len(self.noted("kids").split()), self.noted("together")), (5, ""))
+
+    def test_a_git_failure_is_not_progress(self):
+        """SPEC-0137:UT-09 — com o git falhando ao ler as branches, vale a leitura anterior: nem a falha nem a volta contam como commit,
+        e o commit feito nesse meio aparece depois."""
+        real, broken = os.readlink(self.bin / "git"), self.notes / "git.broken"
+        (self.bin / "git").unlink()
+        self.program("git", f'[ -f {broken} ] && case "$*" in *for-each-ref*) echo erro >&2; exit 128;; esac\nexec {real} "$@"\n')
+        body = f"[ $n = 2 ] && touch {broken}{{}}\n[ $n = 3 ] && rm {broken}\nexit 1"
+        for label, extra, calls in (("sem commit", "", 5), ("com commit", " && git commit -q --allow-empty -m passo", 8)):
+            with self.subTest(label):
+                self.p, self.clock = self.project(), NOW
+                (self.notes / "calls").unlink(missing_ok=True)
+                self.started()
+                self.agent(body.format(extra))
+                self.assert_supervised(5, calls, label)
+
+    def test_a_lock_that_cannot_be_created(self):
+        """SPEC-0137:UT-12 — sem conseguir criar a trava, sai com 2 e o motivo, sem chamar o agente nem ligar o inibidor."""
+        def a_file():
+            (self.p.root / ".git/sdd").write_text("x", encoding="utf-8")
+
+        def read_only():
+            folder = self.p.root / ".git/sdd"
+            folder.mkdir()
+            self.deny(folder, 0o500)
+
+        for label, prepare in (("a pasta é um arquivo", a_file), ("a pasta só pode ser lida", read_only)):
+            with self.subTest(label):
+                if prepare is read_only and AS_ROOT:
+                    self.skipTest("o root grava em qualquer pasta")
+                self.p, self.clock = self.project(), NOW
+                self.started()
+                self.agent("exit 1")
+                prepare()
+                out = self.supervise()
+                self.assertEqual((out.returncode, self.calls()), (2, 0), seen(out))
+                self.assertTrue(out.stderr.strip(), "diz o motivo")
+        self.assertEqual(self.starts(), {})
+
+    def test_the_agent_does_not_hold_the_lock(self):
+        """SPEC-0137:UT-10 — (guarda) um programa que o agente soltou numa sessão própria não impede o próximo `supervise`."""
+        self.started()
+        self.agent(f"[ $n = 1 ] || exit 1\npython3 -c 'import os, time; os.setsid(); open(\"{self.notes}/solto\", \"w\").close(); time.sleep(60)' &\n"
+                   f"while [ ! -f {self.notes}/solto ]; do sleep 0.05; done; exit 1")
+        self.assertEqual((self.supervise().returncode, self.calls()), (5, 5))
+        self.assertTrue(self.leftovers(), "preparo do teste: o programa solto continua")
+        self.assertEqual((self.supervise().returncode, self.calls()), (5, 10))
+
     def test_the_deadline_does_not_kill_the_agent(self):
         """SPEC-0137:UT-10 — o prazo passa com o agente trabalhando: ele termina o que faz, e não é chamado de novo."""
         self.started()
@@ -1291,6 +1534,8 @@ class SuperviseTest(MachineTest):
         self.agent("printf '\\377\\376 estragado' > docs/specs/sdd-config.yml; exit 1")
         out = self.assert_supervised(2, 1)
         self.assertTrue(out.stderr.strip(), "diz o motivo")
+        self.assert_entries()
+        self.assertNotRegex("\n".join(self.log()), r"codec|decode|position|0xff", "do erro, só o tipo vai para o registro")
 
     def test_a_mandate_that_does_not_exist(self):
         """SPEC-0137:UT-10 — o `supervise` de um mandato que não existe sai com 2 e não chama o agente, com outro ativo ou sem nenhum."""
@@ -1355,7 +1600,7 @@ class SuperviseTest(MachineTest):
 
     def assert_nothing_for_the_team(self, p):
         self.assertEqual(p.e.repo_status(), "", "nada no repositório do time")
-        self.assertEqual(list((p.e.repo / ".git").rglob("machine.log")), [], "nem na pasta do git dele")
+        self.assertFalse((p.e.repo / ".git/sdd").exists(), "nem o registro nem a trava na pasta do git dele")
 
     def test_in_private_mode_the_log_is_with_the_specs(self):
         """SPEC-0137:UT-06 — no modo privado, a espera do `mandate next` vai para o repositório das specs, e o relatório a mostra."""
@@ -1399,6 +1644,65 @@ class ReportTest(MachineTest):
                          [["disco cheio"], ["memória baixa"], ["disco cheio"]], self.stops())
         self.assertEqual([instants(line) for line in lines],
                          [{NOW}, {NOW + 5 * MINUTE, NOW + 15 * MINUTE}, {NOW + 20 * MINUTE}], self.stops())
+
+    def test_a_reason_that_changes_only_in_the_numbers(self):
+        """SPEC-0137:UT-11 — repetições seguidas que só mudam nos números viram uma, com o primeiro e o último horário e o último motivo."""
+        self.started()
+        for amount in (110, 100, 95, 8):
+            self.paused(f"memória livre em {amount} MB, limite 1024 MB", 5 * MINUTE)
+        self.paused("disco livre em 8 MB, limite 1024 MB", 5 * MINUTE)
+        lines = [line for line in self.stops().splitlines() if "limite" in line]
+        self.assertEqual(len(lines), 2, self.stops())
+        self.assertIn("memória livre em 8 MB", lines[0])
+        self.assertNotRegex(lines[0], r"\b(?:110|100|95) MB")
+        self.assertEqual([instants(line) for line in lines], [{NOW + 5 * MINUTE, NOW + 20 * MINUTE}, {NOW + 25 * MINUTE}])
+
+    def test_a_cut_line_does_not_take_the_next_one(self):
+        """SPEC-0137:UT-11 — (guarda) a última gravação parou no meio: a próxima parada continua legível."""
+        self.started()
+        self.paused("antes")
+        with self.log_path().open("ab") as file:
+            file.write(b'{"at": "2026-03-10T12:0')
+        self.paused("depois", MINUTE)
+        self.assertRegex(self.stops(), r"(?s)antes.*depois")
+        self.assertRegex(self.stops(), r"\b1 linha\b")
+
+    def test_an_old_mandate_with_the_same_number(self):
+        """SPEC-0137:UT-11 — (guarda) o número pode ser reusado: as paradas de antes deste mandato não são dele."""
+        path = self.started()
+        self.paused("motivo antigo")
+        path.unlink()
+        self.clock += HOUR
+        self.assertEqual(self.started(), path, "preparo do teste: o mesmo número")
+        self.assertRegex(self.stops(), r"(?i)^\W*nada\W*$")
+
+    def test_a_log_that_is_not_a_common_file(self):
+        """SPEC-0137:UT-11 — um pipe ou um dispositivo no lugar do registro não trava o relatório nem enche a memória."""
+        self.setup()
+        self.real_mandate()
+        self.log_path().parent.mkdir()
+        for label, prepare in (("pipe", lambda: os.mkfifo(self.log_path())), ("dispositivo", lambda: os.symlink("/dev/zero", self.log_path()))):
+            with self.subTest(label):
+                self.log_path().unlink(missing_ok=True)
+                prepare()
+                out = self.capped("mandate", "report", seconds=10)
+                self.assertEqual(out.returncode, 0, seen(out))
+                self.assertIn("Paradas da máquina ou do agente", out.stdout)
+
+    def test_only_the_end_of_a_big_log_is_read(self):
+        """SPEC-0137:UT-11 — do registro, só o último 1 MB, e o bloco diz que cortou; um pequeno sai inteiro, sem essa frase."""
+        cut = r"(?i)\b1 MB\b|\bcort"
+        self.started()
+        self.paused("a mais antiga")
+        self.paused("a do meio")
+        self.assertNotRegex(self.stops(), cut)
+        old, middle = self.log_path().read_bytes().splitlines(keepends=True)
+        self.log_path().write_bytes(old + middle * (1100 * 1024 // len(middle)))
+        self.paused("a mais nova", MINUTE)
+        block = self.stops()
+        self.assertRegex(block, cut)
+        self.assertRegex(block, r"(?s)a do meio.*a mais nova")
+        self.assertNotIn("a mais antiga", block)
 
     def test_what_the_supervise_wrote(self):
         """SPEC-0137:UT-11 — a queda do agente e a parada sem progresso aparecem, com o horário da primeira e da última."""
@@ -1478,11 +1782,25 @@ class ConfigTest(MachineTest):
                 self.assertTrue(errors, f"nenhum erro cita {key}: {self.errors()}")
                 self.assertEqual(self.p.run("validate").returncode, 1)
 
+    def test_a_command_that_is_not_a_command(self):
+        """SPEC-0137:UT-12 — `true`, `false` ou número no lugar do comando é quem quis ligar ou desligar: o `validate` recusa."""
+        for key in ("health_command", "agent_command"):
+            for value in ("true", "false", "0", "1", "30"):
+                with self.subTest(key, value=value):
+                    self.setup(f"{key}: {value}\n")
+                    self.assertTrue([line for line in self.errors() if key in line], self.errors())
+
+    def test_the_reference_explains_the_quotes(self):
+        """SPEC-0137:UT-12 — `references/machine.md` recomenda aspas em volta do comando e avisa para não usar `2>&1`."""
+        text = (SKILL / "references/machine.md").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?i)\bquot(?:e|es|ed|ing)\b")
+        self.assertIn("2>&1", text)
+
     def test_valid_limits_are_accepted(self):
         """SPEC-0137:UT-12 — (guarda) o bloco inteiro, pela metade, desligado e nas bordas não é erro."""
         for label, block in (("sem o bloco", ""), ("inteiro", LIMITS), ("pela metade", "machine:\n  max_swap_pct: 80\n"), ("desligado", OFF),
                              ("bordas", "machine:\n  max_swap_pct: 100\n  min_battery_pct: 100\n"),
-                             ("com os comandos", 'health_command: "true"\nagent_command: "true"\n' + LIMITS)):
+                             ("com os comandos", 'health_command: "sh confere.sh"\nagent_command: "agente --modo x"\n' + LIMITS)):
             with self.subTest(label):
                 self.setup(block)
                 self.assertEqual(self.errors(), [])
@@ -1578,8 +1896,63 @@ class ProcessTest(MachineTest):
                     self.assertEqual(self.calls(), 1)
         self.assertFalse(ended(other), "encerrou um processo que não iniciou")
 
+    def test_a_signal_while_the_agent_starts(self):
+        """SPEC-0137:IT-02 — (guarda) o sinal que chega com o agente nascendo espera: nenhum processo fica sem dono."""
+        self.real_mandate()
+        self.agent("sleep 120")
+        running = self.spawn("supervise", "--mandate", "MAND-0001", prepare="""
+real = subprocess.Popen
+def popen(command, *args, **options):
+    process = real(command, *args, **options)
+    if "agente.sh" in repr(command):
+        os.kill(os.getpid(), signal.SIGTERM)
+    return process
+subprocess.Popen = popen
+""")
+        self.finish(running)
+        self.assertEqual(running.returncode, 143)
+        self.assert_nothing_left()
+
+    def test_a_second_signal_while_it_cleans(self):
+        """SPEC-0137:IT-02 — (guarda) o agente tem um prazo para salvar, e um segundo sinal nesse meio não corta a limpeza."""
+        self.real_mandate()
+        self.agent(f"trap 'echo x > {self.notes}/saving; sleep 1.5; echo x > {self.notes}/saved; exit 0' TERM\n"
+                   f"echo x > {self.notes}/ready; while :; do sleep 0.1; done")
+        running = self.spawn("supervise", "--mandate", "MAND-0001")
+        self.assertTrue(until_true((self.notes / "ready").exists), "o agente não foi chamado")
+        running.send_signal(signal.SIGTERM)
+        self.assertTrue(until_true((self.notes / "saving").exists), "o agente não foi avisado")
+        running.send_signal(signal.SIGINT)
+        self.finish(running)
+        self.assertEqual((running.returncode, self.noted("saved")), (143, "x\n"))
+        self.assert_nothing_left()
+
+    def test_killed_by_force(self):
+        """SPEC-0137:IT-02 — (guarda) morto com SIGKILL, o `supervise` leva o que estava rodando, mesmo o que ignora o SIGTERM."""
+        self.real_mandate()
+        started = self.notes / "kill.ready"
+        slow = f"echo x > {started}; sleep 120"
+        for label, body, commands in (("agente", f"trap '' TERM; {slow}", {}), ("health_command", "exit 1", {"health_command": slow})):
+            with self.subTest(label):
+                started.unlink(missing_ok=True)
+                self.agent(body, **commands)
+                running = self.spawn("supervise", "--mandate", "MAND-0001")
+                self.assertTrue(until_true(started.exists), "preparo do teste")
+                time.sleep(0.3)  # o grupo já foi anotado
+                running.kill()
+                running.wait()
+                self.assert_nothing_left(label, seconds=20)
+
+    def refused(self, mandate: str, p, calls=1):
+        """Um segundo `supervise` que não entra: sai com 2 e o motivo, sem chamar o agente."""
+        second = self.spawn("supervise", "--mandate", mandate, root=p.root)
+        until_true(lambda: second.poll() is not None or self.calls() > calls)
+        self.assertEqual((second.poll(), self.calls()), (2, calls), "(código de saída, chamadas do agente)")
+        self.assertTrue(self.finish(second).strip(), "diz o motivo")
+
     def test_one_supervise_for_each_mandate(self):
-        """SPEC-0137:IT-02 — o segundo do mesmo mandato sai com 2, também de outra worktree; se o primeiro morre à força, a trava some."""
+        """SPEC-0137:IT-02 — o segundo do mesmo mandato sai com 2, também de outra worktree; quando o primeiro e o agente dele acabam,
+        a trava some."""
         self.real_mandate()
         self.agent("sleep 120")
         self.commit()
@@ -1588,16 +1961,46 @@ class ProcessTest(MachineTest):
         self.assertTrue(until_true(self.calls), "o agente não foi chamado")
         for label, p in (("mesma worktree", self.p), ("outra worktree", other)):
             with self.subTest(label):
-                second = self.spawn("supervise", "--mandate", "MAND-0001", root=p.root)
-                self.assertRegex(self.finish(second), "MAND-0001")
-                self.assertEqual((second.returncode, self.calls()), (2, 1))
+                self.refused("MAND-0001", p)
                 self.assertIsNone(first.poll(), "o primeiro continua")
-        (inhibitor,) = self.starts()
         first.kill()
         first.wait()
-        self.assertTrue(until_true(lambda: ended(inhibitor)), "o inibidor acaba com o `supervise`")
-        self.spawn("supervise", "--mandate", "MAND-0001")  # o agente do primeiro ainda roda, e não segura a trava
+        self.assert_nothing_left("o inibidor e o agente acabam com o `supervise`", seconds=20)
+        self.spawn("supervise", "--mandate", "MAND-0001")
         self.assertTrue(until_true(lambda: self.calls() == 2), "a trava ficou para trás")
+
+    def test_the_lock_lasts_as_long_as_the_agent(self):
+        """SPEC-0137:IT-02 — morto à força com um agente que ignora o SIGTERM: ninguém entra até ele acabar, e depois entra."""
+        self.real_mandate()
+        self.agent(f"[ $n = 1 ] || exec sleep 120\n{STUBBORN}")
+        first = self.spawn("supervise", "--mandate", "MAND-0001")
+        (agent,) = self.assert_started("agent")
+        self.assertTrue(until_true(self.calls), "o agente não foi chamado")
+        time.sleep(0.3)  # o agente já ignora o SIGTERM, e o grupo já foi anotado
+        first.kill()
+        first.wait()
+        self.refused("MAND-0001", self.p)
+        self.assertFalse(ended(agent), "preparo do teste: o agente antigo ainda rodava")
+        self.assert_nothing_left(seconds=20)
+        self.spawn("supervise", "--mandate", "MAND-0001")
+        self.assertTrue(until_true(lambda: self.calls() == 2), "a trava ficou para trás")
+
+    def test_one_agent_for_each_tree(self):
+        """SPEC-0137:IT-02 — com o agente vivo, outro mandato na mesma árvore sai com 2; o da outra worktree não é barrado."""
+        self.real_mandate()
+        self.agent("sleep 120")
+        self.commit()
+        other = self.worktree(self.p, "entrega")
+        first = self.spawn("supervise", "--mandate", "MAND-0001")
+        self.assertTrue(until_true(self.calls), "o agente não foi chamado")
+        self.assertEqual(process(self.p.root, "mandate", "stop", "--by", "ana").returncode, 0, "preparo do teste")
+        self.real_mandate(other)
+        shutil.copy(other.root / "docs/mandates/MAND-0002.md", self.p.root / "docs/mandates")  # como depois de um merge
+        self.refused("MAND-0002", self.p)
+        self.assertIsNone(first.poll(), "o primeiro continua")
+        self.spawn("supervise", "--mandate", "MAND-0002", root=other.root)
+        self.assertTrue(until_true(lambda: self.calls() == 2), "a outra worktree foi barrada")
+        self.assertIsNone(first.poll(), "o primeiro continua")
 
 
 if __name__ == "__main__":
