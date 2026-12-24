@@ -182,7 +182,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: documentação da skill e modelo do `sdd-config` (CHANGELOG no PR de versão)
 
 **Fase final: integração e documentação**
-- [ ] Validar: lint, suíte e arquitetura (G2/G3)
+- [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [ ] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
@@ -222,10 +222,10 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ACH-07 | 2026-12-24T05:27:23Z | review | minor | configuracao-aceita-sem-sentido | e3fc912: health_command true/false passa no validate; 2>&1 e # sem aspas não são explicados | teste:skills/gluon-spec/tests/test_machine.py::test_a_command_that_is_not_a_command | falhou em 9d12332, antes da correção; passa em 5f0aa73 (também test_the_reference_explains_the_quotes) (manual) | 2027-06-22 |
 | ACH-08 | 2026-12-24T05:27:24Z | review | minor | leitura-sem-limite | e3fc912: registro enorme ou que não é arquivo comum trava o mandate report | teste:skills/gluon-spec/tests/test_machine.py::test_a_log_that_is_not_a_common_file | falhou em 9d12332, antes da correção; passa em 5f0aa73 (também test_only_the_end_of_a_big_log_is_read) (manual) | 2027-06-22 |
 | ACH-09 | 2026-12-24T05:27:24Z | review | minor | regra-sem-teste | e3fc912: 36 de 47 quebras propositais passam; 16 em regra que importa | teste:skills/gluon-spec/tests/test_machine.py::test_one_supervise_for_each_mandate | com as guardas de 9d12332: 20 quebras propositais numa cópia, 20 pegas (manual) | 2027-06-22 |
-| ACH-10 | 2026-12-24T06:34:31Z | review | minor | erro-lido-como-sucesso | 5f0aa73: link quebrado no lugar do registro aparece como "nada" no relatório |  |  |  |
-| ACH-11 | 2026-12-24T06:34:31Z | review | minor | resumo-que-nao-resume | 5f0aa73: quedas seguidas com códigos de saída diferentes viram uma linha só, com o último código |  |  |  |
-| ACH-12 | 2026-12-24T06:34:31Z | review | minor | doc-incompleta | 5f0aa73: machine.md não diz que dois projetos no mesmo repositório dividem travas e registro, nem que filho solto pode anular a resposta |  |  |  |
-| ACH-13 | 2026-12-24T06:34:31Z | review | minor | regra-sem-teste | 5f0aa73: 8 de 43 quebras propositais passam, 5 delas em regra que importa |  |  |  |
+| ACH-10 | 2026-12-24T06:34:31Z | review | minor | erro-lido-como-sucesso | 5f0aa73: link quebrado no lugar do registro aparece como "nada" no relatório | teste:skills/gluon-spec/tests/test_machine.py::test_a_log_that_is_a_broken_link | falhou em ff26507, antes da correção; passa em c5971a3 (manual) | 2027-06-22 |
+| ACH-11 | 2026-12-24T06:34:31Z | review | minor | resumo-que-nao-resume | 5f0aa73: quedas seguidas com códigos de saída diferentes viram uma linha só, com o último código | teste:skills/gluon-spec/tests/test_machine.py::test_falls_with_different_codes_stay_apart | falhou em ff26507, antes da correção; passa em c5971a3 (manual) | 2027-06-22 |
+| ACH-12 | 2026-12-24T06:34:31Z | review | minor | doc-incompleta | 5f0aa73: machine.md não diz que dois projetos no mesmo repositório dividem travas e registro, nem que filho solto pode anular a resposta | teste:skills/gluon-spec/tests/test_machine.py::test_the_reference_tells_the_accepted_limits | falhou em ff26507, antes da correção; passa em c5971a3 (manual) | 2027-06-22 |
+| ACH-13 | 2026-12-24T06:34:31Z | review | minor | regra-sem-teste | 5f0aa73: 8 de 43 quebras propositais passam, 5 delas em regra que importa | teste:skills/gluon-spec/tests/test_machine.py::test_a_log_that_is_not_a_common_file | com as guardas novas de ff26507: 5 quebras propositais numa cópia, 5 pegas (manual) | 2027-06-22 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
