@@ -1,4 +1,5 @@
 # CI das skills (SPEC-0001): lint, testes de arquitetura (ADR-0001, ADR-0007) e suítes completas.
+# As suítes rodam em grupos paralelos, e o job `ci`, no fim, passa só se todos os outros passarem (SPEC-0143).
 # SPEC-0001:IT-01 — verde num PR sem problemas. SPEC-0001:IT-02 — vermelho com erro de lint ou teste falhando.
 name: ci
 
@@ -7,7 +8,7 @@ on:
   push:
     branches: [main]
 
-# Menor privilégio: o job só lê o repositório.
+# Menor privilégio: os jobs só leem o repositório.
 permissions:
   contents: read
 
@@ -16,16 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
-    # Fixo em 24.04: o Python 3.9 não tem build para 26.04 em actions/python-versions (verificado em 2026-10-14).
+  # O que não depende da versão do Python roda uma vez só (SPEC-0143).
+  lint:
     runs-on: ubuntu-24.04
-    # 25 min: em 2026-12 o job chegou a 18,75 min, antes de entrar a suíte da neutrino-vault (SPEC-0126).
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        # Mínimo suportado (ADR-0001) e a versão estável mais recente (verificada em 2026-10-14).
-        python: ["3.9", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,37 +30,12 @@ jobs:
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.15"
 
       - name: Lint (ADR-0003)
-        if: matrix.python == '3.15'
         run: |
           python -m pip install --disable-pip-version-check ruff==0.17.0
           ruff check
-
-      - name: Testes de arquitetura e suíte completa
-        run: python -m unittest discover -s skills/gluon-spec/tests -v
-
-      # Suíte da photon-brain, com os testes de arquitetura do ADR-0007 (SPEC-0017).
-      - name: Testes da photon-brain
-        run: python -m unittest discover -s skills/photon-brain/tests -v
-
-      # Suíte da boson-atlas, com os testes de arquitetura do ADR-0010 (SPEC-0032).
-      - name: Testes da boson-atlas
-        run: python -m unittest discover -s skills/boson-atlas/tests -v
-
-      # Suíte da neutrino-vault, com os testes de arquitetura do ADR-0028 (SPEC-0115).
-      - name: Testes da neutrino-vault
-        run: python -m unittest discover -s skills/neutrino-vault/tests -v
-
-      # Servidor MCP fermion com as tools atlas e testes de arquitetura do ADR-0017 (SPEC-0054).
-      - name: Testes do servidor MCP
-        run: python -m unittest discover -s mcp/tests -v
-
-      # Plugin fermion e marketplace fermion-lab (ADR-0016, SPEC-0053) e nomes das skills (ADR-0018, SPEC-0055).
-      # O E2E-01 é pulado aqui (sem o Claude Code no runner) e roda local no G4 e no G5.
-      - name: Testes do plugin e dos nomes das skills
-        run: python -m unittest discover -s tests/plugin -v
 
       # PR comum passa sem subir a versão do plugin; PR de versão precisa subir e não leva outra mudança (SPEC-0125, ADR-0031).
       - name: Regra da versão do plugin
@@ -73,3 +43,72 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 tests/plugin/check_plugin_version.py --base "origin/$BASE_REF"
+
+  suites:
+    # Fixo em 24.04: o Python 3.9 não tem build para 26.04 em actions/python-versions (verificado em 2026-10-14).
+    runs-on: ubuntu-24.04
+    # 25 min por grupo: em 2026-12, com todas as suítes num job só, ele chegou a 21 min 47 s (SPEC-0143).
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # As duas suítes mais demoradas têm um grupo cada uma; as outras dividem o `demais` (SPEC-0143).
+        group: [boson-atlas, gluon-spec, demais]
+        # Mínimo suportado (ADR-0001) e a versão estável mais recente (verificada em 2026-10-14).
+        python: ["3.9", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Histórico completo: a suíte do plugin precisa dele; nos outros grupos, fica como antes da divisão (SPEC-0143).
+          fetch-depth: 0
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Testes da gluon-spec, com os de arquitetura
+        if: matrix.group == 'gluon-spec'
+        run: python -m unittest discover -s skills/gluon-spec/tests -v
+
+      # Suíte da photon-brain, com os testes de arquitetura do ADR-0007 (SPEC-0017).
+      - name: Testes da photon-brain
+        if: matrix.group == 'demais'
+        run: python -m unittest discover -s skills/photon-brain/tests -v
+
+      # Suíte da boson-atlas, com os testes de arquitetura do ADR-0010 (SPEC-0032).
+      - name: Testes da boson-atlas
+        if: matrix.group == 'boson-atlas'
+        run: python -m unittest discover -s skills/boson-atlas/tests -v
+
+      # Suíte da neutrino-vault, com os testes de arquitetura do ADR-0028 (SPEC-0115).
+      - name: Testes da neutrino-vault
+        if: matrix.group == 'demais'
+        run: python -m unittest discover -s skills/neutrino-vault/tests -v
+
+      # Servidor MCP fermion com as tools atlas e testes de arquitetura do ADR-0017 (SPEC-0054).
+      - name: Testes do servidor MCP
+        if: matrix.group == 'demais'
+        run: python -m unittest discover -s mcp/tests -v
+
+      # Plugin fermion e marketplace fermion-lab (ADR-0016, SPEC-0053) e nomes das skills (ADR-0018, SPEC-0055).
+      # O E2E-01 é pulado aqui (sem o Claude Code no runner) e roda local no G4 e no G5.
+      - name: Testes do plugin e dos nomes das skills
+        if: matrix.group == 'demais'
+        run: python -m unittest discover -s tests/plugin -v
+
+  # O resultado único do PR. Roda sempre: sem o `always()`, ele seria pulado quando um grupo falha, e um check pulado não segura o PR.
+  # Cancelado ou pulado também reprova (SPEC-0143).
+  ci:
+    if: always()
+    needs: [lint, suites]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Todos os jobs passaram
+        env:
+          LINT: ${{ needs.lint.result }}
+          SUITES: ${{ needs.suites.result }}
+        run: |
+          echo "lint: $LINT, suites: $SUITES"
+          [ "$LINT" = success ] && [ "$SUITES" = success ]
