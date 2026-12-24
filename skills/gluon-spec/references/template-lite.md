@@ -4,6 +4,7 @@ title: {{title}}
 tier: lite
 type: fix
 user_facing: false
+security: {{[acesso]}}   # gatilhos: acesso | dinheiro | dados-usuario | upload | integracao | ia | recurso-caro, ou none (references/security.md)
 status: proposed
 created: {{created}}
 parent:
@@ -35,6 +36,12 @@ approved_at:
 **Rollback:** {{revert do commit | outro procedimento}}
 
 **Outras ocorrências:** {{o mesmo defeito existe em outro lugar? liste como novas specs | Nenhuma}}
+
+### Casos de Abuso
+<!-- Um caso por linha, escrito para esta funcionalidade: perguntas e casos prontos por gatilho em references/security.md da skill. Todo gatilho de `security` tem ao menos um caso, e todo caso cita um teste da seção 4 — o G0 verifica. O teste de negação tem um par que mostra o acesso permitido. Requisito: ID do ASVS ou do AISVS com a versão, regra do projeto, ou "—". Com `security: none`, troque a tabela por "N/A — motivo". -->
+| Caso | Gatilho | Tentativa | Resultado que bloqueia | Requisito | Testes |
+|---|---|---|---|---|---|
+| {{AB-01}} | {{acesso}} | {{ex: usuário B abre o pedido do usuário A trocando o ID na URL}} | {{ex: 404 para B, sem nenhum dado; A continua vendo o pedido}} | {{v5.0.0-8.2.2}} | {{UT-01}} |
 
 ## 4. Plano de Testes (TDD)
 <!-- Mínimo: um teste de regressão que reproduz o problema e FALHA antes da correção, no nível em que o defeito aparece (IT para fronteiras de I/O, E2E para jornadas de usuário). Código sem cobertura: primeiro CH-xx fixando o comportamento atual. Tag no código: `{{id}}:<ID>`. Modo privado: sem tag no código; aponte o teste no fim da linha com `→ caminho::nome` (ex.: `→ tests/test_soma.py::test_soma`). Categoria sem teste: "N/A — motivo" SEM ID. -->

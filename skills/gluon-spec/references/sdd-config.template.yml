@@ -53,6 +53,14 @@ guardrails:
   repeat_threshold: 2              # a partir desta vez a classe pede destino, com qualquer severidade; 0 desliga
   review_days: 180                 # prazo para rever a proteção; 0 desliga
 
+# --- Casos de abuso (G0) ---
+# A spec declara em `security` o que a mudança toca (acesso, dinheiro, dados-usuario, upload, integracao, ia, recurso-caro)
+# e lista os casos de abuso, cada um com o teste que prova o bloqueio (references/security.md). Sem a chave, vale cases: warn.
+security:
+  cases: fail                      # off | warn (só avisa) | fail (reprova o G0), em spec proposed
+  extra: {}                        # gatilhos próprios, um por linha: gatilho: "o que ele cobre"
+  waived: {}                       # dispensados no projeto inteiro, um por linha: gatilho: "motivo"
+
 # --- CI/CD e ambientes (G5, G6) ---
 # Como conferir o pipeline da branch/PR. Exemplo: "gh pr checks --watch"
 ci: ""

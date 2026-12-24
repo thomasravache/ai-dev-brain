@@ -11,6 +11,7 @@ depends_on: [SPEC-0131]
 consumes_contract: []
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/references/gates.md, skills/gluon-spec/CHANGELOG.md, .claude-plugin/plugin.json]
 adrs: [ADR-0001]
+security: none
 external: []
 size: S
 approved_by:
@@ -44,6 +45,9 @@ O `gate` usa a pasta de `--cwd` como veio, sem somar o caminho do projeto a part
 
 **Outras ocorrências:** Nenhuma conhecida.
 
+### Casos de Abuso
+N/A — muda só a pasta em que rodam comandos que o projeto já declara.
+
 ## 4. Plano de Testes (TDD)
 <!-- Mínimo: um teste de regressão que reproduz o problema e FALHA antes da correção, no nível em que o defeito aparece (IT para fronteiras de I/O, E2E para jornadas de usuário). Código sem cobertura: primeiro CH-xx fixando o comportamento atual. Tag no código: `SPEC-0138:<ID>`. Modo privado: sem tag no código; aponte o teste no fim da linha com `→ caminho::nome` (ex.: `→ tests/test_soma.py::test_soma`). Categoria sem teste: "N/A — motivo" SEM ID. -->
 - Caracterização: N/A — a suíte atual já cobre o projeto na raiz do repositório.
@@ -65,7 +69,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
-| G0 Spec | PASS | validate: 0 erro(s) — f325fac | 2026-12-23 |
+| G0 Spec | PASS | validate: 0 erro(s) — e8d9f21 | 2026-12-23 |
 | G1 Red | PENDING | | |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |

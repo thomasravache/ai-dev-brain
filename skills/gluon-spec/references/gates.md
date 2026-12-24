@@ -55,11 +55,12 @@ A spec with an open impediment (Registro de Impedimentos) cannot pass G7 or beco
 
 ## G0 — Spec
 
-**Deterministic** — `validate` returns zero errors: valid frontmatter (`type` allowed for the tier, `user_facing` declared); references exist (`parent`, `depends_on`, `consumes_contract` pinned to an existing version, `adrs`); no `depends_on` cycles; required sections present and filled; no `{{...}}` markers; `size` S/M; `touches` declared; test IDs present; `full` has UT + IT, CT when it provides/consumes a contract, E2E when `user_facing: true` (and a written reason when `false`); `type: migration` has an ADR; every row of the Mapa de Comportamentos references existing test IDs; epic acceptance criteria cite existing tests; **no open item in Questões em Aberto**; impediment rows well-formed.
+**Deterministic** — `validate` returns zero errors: valid frontmatter (`type` allowed for the tier, `user_facing` declared); references exist (`parent`, `depends_on`, `consumes_contract` pinned to an existing version, `adrs`); no `depends_on` cycles; required sections present and filled; no `{{...}}` markers; `size` S/M; `touches` declared; test IDs present; `full` has UT + IT, CT when it provides/consumes a contract, E2E when `user_facing: true` (and a written reason when `false`); `type: migration` has an ADR; every row of the Mapa de Comportamentos references existing test IDs; the *Casos de Abuso* table is well-formed and every case cites a test of the plan; `security` declared, each trigger with a case or `none` with a reason (error, warning or nothing, by `security.cases`); epic acceptance criteria cite existing tests; **no open item in Questões em Aberto**; impediment rows well-formed.
 
 **Judgment** — Architect self-check before presenting for H1:
 - Scope in/out is explicit; nothing in scope lacks a behavior and a test.
 - Every observable behavior — success and **each** error — is a row of the Mapa de Comportamentos.
+- `security` lists everything sensitive the change touches, and each abuse case is about this feature, not generic (`references/security.md`).
 - NFRs are concrete and say how they'll be measured, or are an explicit N/A.
 - **Brownfield:** the Decisão Arquitetural cites the reference implementation it follows; any deviation is declared and covered by `type: migration` or a new ADR. **Greenfield:** decisions trace to the foundation ADRs.
 - New cross-cutting decisions have an ADR (with options matrix and sources for technology choices).
@@ -140,6 +141,7 @@ The Reviewer wrote neither the tests nor the code of this spec. It reports; it d
 - **Architectural conformance:** the diff follows the reference implementation and accepted ADRs; any new library, layer, pattern or convention is covered by an approved ADR or `type: migration` — otherwise **blocker**. Dependency-manifest warnings from `verify` are resolved explicitly.
 - The diff conforms to the contract: signatures, payloads, status/error codes, events, screens.
 - Every row of the Mapa de Comportamentos is implemented **and** covered; tests assert behavior, not implementation details.
+- **Abuse cases** (`references/security.md`): each one is about this feature, not generic; its test attacks the server and fails if the block is removed; every denial has the pair that shows the allowed access. A sensitive change without its trigger in `security` is a finding.
 - No scope creep: nothing outside `touches`, no features outside "in scope".
 - Test changes after red (flagged by `verify`) are justified.
 - NFRs addressed; Plano de Rollout implemented (flag, migration, observability, rollback).
