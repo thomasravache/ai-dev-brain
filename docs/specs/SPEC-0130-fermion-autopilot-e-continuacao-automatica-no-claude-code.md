@@ -156,7 +156,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G0 Spec | PASS | validate: 0 erro(s) — 1695a0c | 2026-12-23 |
 | G1 Red | PASS | verify G1: PASS; suítes afetadas 4/6: gluon-spec exit 0 (verde: OK (skipped=1)); neutrino-vault exit 0 (verde: OK); plugin exit 1 (red: FAILED (failures=56)); mcp exit 0 (verde: OK) — 679499a | 2026-12-24 |
 | G2 Green | PASS | test exit 0 (OK); lint exit 0 (All checks passed!) — c71e995 | 2026-12-24 |
-| G3 Arquitetura | PENDING | | |
+| G3 Arquitetura | PASS | arch_test exit 0 (OK) — 060bb75 | 2026-12-24 |
 | G4 Review | PENDING | | |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
