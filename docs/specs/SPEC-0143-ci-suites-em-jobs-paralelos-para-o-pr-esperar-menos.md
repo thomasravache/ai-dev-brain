@@ -65,7 +65,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Red: UT-01 e UT-02, com a tag `SPEC-0143:<ID>`, falhando pelo motivo certo
 - [x] Green: `ci.yml` com os grupos em paralelo e o job final `ci`
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
-- [ ] Review independente (G4)
+- [x] Review independente (G4)
 - [ ] Integração + CI verde (G5) e H2
 - [ ] Relatório de Entrega (G7)
 
@@ -77,7 +77,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G1 Red | PASS | verify G1: PASS; suítes afetadas 1/6: plugin exit 1 (red: FAILED (failures=2)) — 8ad50f6 | 2026-12-24 |
 | G2 Green | PASS | suítes afetadas 1/6: plugin exit 0 (OK); lint exit 0 (All checks passed!) — fa8b1b3 | 2026-12-24 |
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 97dc59a | 2026-12-24 |
-| G4 Review | PENDING | | |
+| G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em f8b589a, 0 blocker, 0 major, 2 minors na primeira passada; um resolvido (ACH-01), o outro é a troca de nome dos checks, e a main não exige nenhum — 0168b35 | 2026-12-24 |
 | G5 Integração & CI | PENDING | | |
 | H2 Integração aprovada | PENDING | | |
 | G6 Deploy | PENDING | | |
