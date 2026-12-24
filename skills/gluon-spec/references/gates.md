@@ -178,6 +178,8 @@ Exact question in SKILL.md, once per wave. Record it in the H2 row of every spec
 
 With `delivery_check.verify: true` in `sdd-config.yml`, take the G6 snapshot here (step 1 of "Active verification (SPEC-0091)" under G6), after H2 and before the merge — also when H2 comes from `h2_policy: auto-on-green`, so the merge never happens before the snapshot.
 
+**Merge after H2.** The person merges, and that confirms the agent's decisions listed in the PR body: record it with `mandate confirm ... --via "<PR link>"`. The agent merges only when `mandate next` gives that step, which needs `--allow merge` in the mandate, G5 and H2 recorded as PASS (N/A leaves the merge to the person), and no unconfirmed decision for the spec in any worktree. A worktree that can't be read holds the merge too.
+
 ## G6 — Deploy
 
 The change reaches its users through the pipeline — never through manual steps outside it.

@@ -50,6 +50,7 @@ Everything deterministic is done by `scripts/spec_graph.py` (stdlib only) in thi
 | `brief [ID ...]` | Short summary of every spec waiting for H1 (G0 passed): what changes, contract in up to 5 lines, tests, risks, new ADRs. Read-only |
 | `approve SPEC-X [SPEC-Y ...] --by <person> --via chat\|<https link>` | Records an H1, or an approved amendment, that the person **already gave**, with the fingerprint of the approved contract. One invalid spec stops the whole batch (exit 2). `validate` fails if the contract or test plan changes later without an approved amendment |
 | `mandate start\|next\|status\|stop` | Work without the person nearby, inside a written authorization with deadline and scope. `mandate next [--json] [--approvals-checked]` answers `continue` (exit 0) with the spec and the step, or `stop` (exit 3) with the reason; see *Modo autônomo* |
+| `mandate decide\|confirm\|revert\|report` | `decide` records a decision you took for the person, with its proof and how to undo it; `confirm` and `revert` record **their** answer; `report [MAND-NNNN]` is the read-only summary for their return |
 | `verify SPEC-X [--base BRANCH]` | **G1/G4** via git: red before green, test tags in code, files inside `touches`, sensitive files (`security.paths`) whose trigger the spec doesn't declare with an abuse case, dependency changes without ADR |
 | `report SPEC-X [--changelog]` | Delivery summary (what, how, verification, gates, impediments); `--changelog` prints the Keep a Changelog entry |
 | `pr ID [ID ...] [--title] [--out FILE]` | Standard PR title (Conventional Commits) and body built from specs, ADRs, verification and gates; an epic ID = its approved children |
@@ -289,7 +290,7 @@ mandate start --by <person> --until <ISO 8601 with offset> --objective "<their w
               [--rule "<their rule for doubts>"] [--allow merge]
 ```
 
-Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`, which covers every worktree of the repository. Commit the file with the other SDD records, after `start` and after `stop`.
+Never create, renew, widen or edit a mandate on your own initiative, not even when the deadline is near. An epic in the scope brings the children it has now; later ones stay out. The person ends it early with `mandate stop --by <person>`, which covers every worktree of the repository. Commit the file with the other SDD records after every command that changes it (`start`, `stop`, `decide`, `confirm`, `revert`).
 
 A mandate counts only in the worktree where its file is: run `start` and `next` where the specs are updated (the main checkout or the integration branch), not in the worktree of a spec.
 
@@ -297,13 +298,14 @@ A mandate counts only in the worktree where its file is: run `start` and `next` 
 
 - `continue` (exit 0): do `step` for `spec`, with every gate as usual, then ask again. Follow the text of `step`, not `kind`. `skipped` tells which specs wait, and why.
 - `continue` with no approved spec ready: check whether the person approved one that waits for H1 (`references/approvals/`). If so, `approve` it; if not, run `mandate next --approvals-checked`, which moves on and doesn't ask again for `autonomy.approvals_recheck_minutes` (30). Or write a draft that is already in the scope, up to G0, and never approve it.
-- `stop` (exit 3), or anything else, an error included: stop. Report what was done, the decisions taken and what waits for the person (`reason`, `detail`, `skipped`).
+- `continue` with the merge as the step (only with `--allow merge`, after H2): check first whether the PR is already merged, since the files don't tell; then merge only with CI green. A spec with an unconfirmed decision is skipped instead.
+- `stop` (exit 3), or anything else, an error included: stop, run `mandate report` and give the person its output, with the reason you stopped. It comes from the files, so don't replace it with your own summary.
 
 **A step you can't finish** must not hold the rest of the scope. Record it with `impede` (what is missing or was refused, and why), do what doesn't depend on it, and run `mandate next` again, which moves on to another spec. That is the case when the step:
 
 - depends on a merge the mandate doesn't allow, on CI, on an access or on an answer from the person;
 - repeats with no progress since the last `mandate next`;
-- was refused by the tool, the platform or its permission mode: never try the same thing another way, and don't stop to ask in the middle of the work. The request goes in the final report.
+- was refused by the tool, the platform or its permission mode: never try the same thing another way, and don't stop to ask in the middle of the work. The impediment puts the request in `mandate report`.
 
 Use `resolve` only when the cause is really gone: CI finished, the access is back, something changed since the step repeated. What waits for the person (merge, answer, decision, refused action, `falha`) closes only with their answer.
 
@@ -313,7 +315,19 @@ Use `resolve` only when the cause is really gone: CI finished, the access is bac
 2. `padrao`: what the project already does, and the confirmed conventions of the atlas.
 3. `pesquisa`: official and market sources, 2 or 3 options with link and date, never sending project data.
 
-No answer there: take the recommended option; on a tie, the easiest to undo. Record the decision, the source and the reason in the spec (*Emendas*, as a clarification that doesn't change the contract, or *Como foi feito* in the delivery report) and list it in the final report. A doubt that **can't be undone**, changes the approved contract or goes against an accepted ADR is not yours to decide: `impede --type decisão` (`spec` for a wrong contract) and ask `mandate next` again.
+No answer there: take the recommended option (`recomendada`); on a tie, the easiest to undo. Record each decision when you take it, one command at a time:
+
+```text
+mandate decide --spec SPEC-X --question "..." --choice "..." --why "..." --undo "<how to undo it>"
+               --based-on adr|padrao|pesquisa|recomendada [--source "..." ...] [--option "..." ...]
+```
+
+`--source` is the proof: an accepted ADR or approved spec (`adr`), a path in the project or `atlas:<convention>` (`padrao`), a link, plus two or more `--option` (`pesquisa`); `recomendada` takes none, and `--why` says why the others didn't answer. If the PR is already open, update its body with `pr`, which lists the unconfirmed decisions. A doubt that **can't be undone**, changes the approved contract or goes against an accepted ADR is not yours to decide: `impede --type decisão` (`spec` for a wrong contract) and ask `mandate next` again.
+
+**Closing decisions** takes the person's answer, never yours, and also works after the mandate ends:
+
+- `mandate confirm DEC-NN [DEC-MM ...] --by <person> --via chat|<https link>`. When the person merges the PR, that confirms the decisions listed in it: use `--via "<PR link>"`.
+- `mandate revert DEC-NN --by <person> --reason "<their words>"`. An open spec gets a `spec` impediment and waits for the amendment; for a delivered one, the output has the `new` command for the spec that undoes it.
 
 **A mandate never grants** H1, production, spending, deleting data or credentials. H2 still comes from the person, or from `h2_policy: auto-on-green` that they approved. Merge only with `--allow merge` in the mandate (`mandate status` shows it) and with H1, G5 and CI green. After 3 consecutive FAILs on a gate the spec is skipped until the person resolves the `falha` impediment.
 
