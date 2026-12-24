@@ -4,7 +4,7 @@ title: "fermion: máquina ativa, vigiada e com retomada no modo autônomo"
 tier: full
 type: feature
 user_facing: false
-status: in-progress
+status: implemented
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0129]
@@ -184,8 +184,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -199,7 +199,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 6a66594 | 2026-12-24 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-24 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-24 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — a0bfbe4 | 2026-12-24 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-24 — CHANGES_REQUESTED em e3fc912: 3 majors (saída sem limite do health_command, dois agentes na mesma árvore, aviso tardio da suspensão) e 9 minors — 9386bef
@@ -277,7 +277,7 @@ N/A — `type: feature`. Red em a535e46 e 3dc481c (G1) e nas rodadas de revisão
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -288,7 +288,7 @@ N/A — `type: feature`. Red em a535e46 e 3dc481c (G1) e nas rodadas de revisão
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 6a66594.
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 6a66594; CI verde no PR #111 em 9015610 (`ci (3.9)`, `ci (3.15)` e `sdd`, execuções 51537591003 e 51537581009).
 
 ### Pendências
 - SPEC-0144 e SPEC-0130 (aprovadas) completam o modo autônomo.
