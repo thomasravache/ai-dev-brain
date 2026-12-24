@@ -1,7 +1,7 @@
 {
   "name": "fermion",
-  "version": "2026.12.7",
-  "description": "Spec-Driven Development (gluon-spec), segundo cérebro no Obsidian (photon-brain), atlas da organização (boson-atlas) e cofre de credenciais pelo gerenciador de senhas (neutrino-vault) como skills do Claude Code.",
+  "version": "2026.12.8",
+  "description": "Skills para desenvolver com qualquer agente de IA: Spec-Driven Development (gluon-spec), segundo cérebro no Obsidian (photon-brain), atlas da organização (boson-atlas) e cofre de credenciais pelo gerenciador de senhas (neutrino-vault).",
   "author": {
     "name": "thomasravache"
   },

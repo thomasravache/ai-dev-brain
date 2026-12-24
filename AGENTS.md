@@ -13,6 +13,19 @@ Este projeto usa Spec-Driven Development. Vale para qualquer mudança de comport
 8. **Board:** definido em `tracker` no `docs/specs/sdd-config.yml` (`none` = só o repositório).
 <!-- sdd:end -->
 
+## Princípios do Fermion
+
+Valem para todas as skills e para qualquer mudança neste repositório:
+
+1. **Agnóstico:** o núcleo é Markdown e scripts Python só com a biblioteca padrão. Recurso de uma ferramenta específica entra só como adaptador opcional.
+2. **A pessoa decide:** o agente propõe e executa; aprovação e produção são humanas.
+3. **O estado fica nos arquivos,** não na conversa.
+4. **Evidência acima de afirmação:** teste antes do código e prova em cada gate.
+5. **Script no que é determinístico,** agente no que exige julgamento.
+6. **Segredo nunca passa pelo agente.**
+
+Mudança que fere um destes princípios precisa de ADR aprovado.
+
 ## Versão do plugin
 
 Um PR que muda `skills/**` precisa subir a `version` do `.claude-plugin/plugin.json` (`AAAA.MM.N` maior que a da `main`), para que `claude plugin update` traga a mudança; a CI confere isso com `python3 tests/plugin/check_plugin_version.py --base origin/main` (SPEC-0056).

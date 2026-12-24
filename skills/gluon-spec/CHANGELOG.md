@@ -9,6 +9,11 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-23
+
+### Added
+- Mandato 0 na SKILL.md, "Agnostic by design": o núcleo do processo nunca exige uma stack, um agente, um provedor ou um sistema operacional; integração específica é adaptador opcional, e sem ela o processo continua funcionando. Os mandatos 1 a 10 mantêm número e texto (SPEC-0123).
+
 ## [2026.11.11] - 2026-11-26
 
 ### Added

@@ -1,19 +1,19 @@
 # Índice de Specs
 
-> Gerado por `spec_graph.py index` em 2026-12-19 — não edite manualmente.
+> Gerado por `spec_graph.py index` em 2026-12-23 — não edite manualmente.
 
 ## Saúde
 
 - Validação (G0): **6 erro(s), 27 aviso(s)** — rode `spec_graph.py validate`
-- Specs: proposed 5, approved 4, implemented 98
-- Impedimentos: **2 aberto(s)**, 31 resolvido(s)
+- Specs: proposed 5, approved 4, implemented 99
+- Impedimentos: **2 aberto(s)**, 32 resolvido(s)
 
 ## Impedimentos Abertos
 
 | Spec | ID | Tipo | Fase/Gate | Responsável | Aberto em | Idade | Descrição |
 |---|---|---|---|---|---|---|---|
-| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 32d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
-| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 18d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
+| SPEC-0073 | IMP-01 | externo | — | thomas (data) | 2026-11-17 | 36d | remoção anunciada: não antes de 2027-03 (três versões mensais depois das SPEC-0069 a 0071, CHANGELOGs da photon-brain 2026.11.8 e da boson-atlas 2026.11.7/2026.11.8) |
+| SPEC-0093 | IMP-01 | decisão | — | thomas | 2026-12-01 | 22d | Pausado pelo thomas em 2026-12-01 para priorizar o cofre de credenciais (SPEC-0114); a SPEC-0108 está na worktree sdd/spec-0108 com IMP-01 aberto (decisão da Emenda v4) e a SPEC-0113 não começou |
 
 ## Cobertura de Pilares
 
@@ -36,7 +36,7 @@ Perfil: **minimo**
 
 | Onda | Spec | Título | Tier/Tam. | Status | Prontidão | Observação |
 |---|---|---|---|---|---|---|
-| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 32d) |  |
+| 1 | SPEC-0073 | Remoção dos nomes técnicos antigos na versão anunciada | lite/S | approved | ⛔ impedimento IMP-01 (externo → thomas (data), 36d) |  |
 | 2 | SPEC-0108 | photon-brain: tipo list para listas de consulta e list add | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073 |
 | 3 | SPEC-0113 | photon-brain: inbox que separa ação de conhecimento e listas de tarefas por contexto | full/M | approved | ⛔ aguarda implementação de SPEC-0108 |  |
 | 4 | SPEC-0118 | neutrino-vault: fluxo do agente e referência no photon-brain | full/M | approved | ✅ pronta | saiu da onda 1: arquivos em comum com SPEC-0073; saiu da onda 2: arquivos em comum com SPEC-0108; saiu da onda 3: arquivos em comum com SPEC-0113 |
@@ -243,6 +243,7 @@ flowchart LR
 | [SPEC-0120](SPEC-0120-photon-brain-e-neutrino-vault-detector-de-segredo-pega-rotul.md) | photon-brain e neutrino-vault: detector de segredo pega rótulo com valor na linha seguinte e frase | lite | fix | proposed | 2026-12-11 | — | — | — |
 | [SPEC-0121](SPEC-0121-photon-brain-guia-cursos-de-plataformas-de-membros.md) | photon-brain: guia para guardar cursos de plataformas de membros | lite | feature | implemented | 2026-12-17 | — | — | — |
 | [SPEC-0122](SPEC-0122-photon-brain-guia-de-cursos-com-api-da-plataforma-mediastrea.md) | photon-brain: guia de cursos com API da plataforma, Mediastream, curso grande e liberação aos poucos | lite | feature | implemented | 2026-12-18 | — | — | — |
+| [SPEC-0123](SPEC-0123-fermion-o-que-e-o-conjunto-e-seus-principios-com-agnostico-e.md) | Fermion: o que é o conjunto e seus princípios, com agnóstico em primeiro | lite | feature | implemented | 2026-12-23 | — | — | — |
 
 ## ADRs
 
