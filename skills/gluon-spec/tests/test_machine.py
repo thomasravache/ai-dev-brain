@@ -17,12 +17,12 @@ mesmo processo, com estes pontos trocados pelos testes, e só estes:
 
 A hora é lida em `spec_graph.now()` e o disco em `shutil.disk_usage(pasta)`, sempre pelo módulo, para a troca valer. No
 macOS, as fontes são `vm_stat` (disponível = livres e inativas, com ou sem as especulativas e purgáveis), `sysctl vm.swapusage`
-e `pmset -g batt`. Os programas são procurados no PATH, que aqui é uma
-pasta do teste com programas falsos: o inibidor de verdade nunca é chamado.
+e `pmset -g batt`. Os programas são procurados no PATH, que aqui é uma pasta do teste com programas falsos: o inibidor de
+verdade nunca é chamado.
 
-O que o contrato não fixa e os testes combinam: MB é 1024² bytes; o fim do mandato é notado em até 5 minutos; bateria de
-mouse ou teclado não é a da máquina; o aviso do `health_command` com defeito cita o nome da chave; o relatório conta as
-linhas ilegíveis como "N linhas"; depois de um commit, a próxima espera volta a 1 minuto.
+O que o contrato não fixa e os testes combinam: o aviso do `health_command` com defeito cita o nome da chave, e o do `check` com
+limite inválido, o do item; o relatório conta as linhas ilegíveis como "N linhas"; no `--json`, `state` usa as palavras do
+`status`.
 """
 import collections
 import contextlib
@@ -534,6 +534,19 @@ class MachineTest(DecisionTest):
 
     # ------------------------------------------------------------ registro e relatório
 
+    def assert_entries(self, number=None, path=None, mandate="MAND-0001") -> list:
+        """As linhas do registro, cada uma só com os quatro campos do contrato."""
+        lines = (path or self.log_path()).read_text(encoding="utf-8").splitlines()
+        entries = [json.loads(line) for line in lines]
+        self.assertTrue(entries)
+        self.assertEqual(len(entries), number or len(entries), lines)
+        for entry in entries:
+            self.assertEqual(set(entry), {"at", "mandate", "event", "reason"}, entry)
+            self.assertIsNotNone(sg.parse_instant(entry["at"]), entry)
+            self.assertEqual(entry["mandate"], mandate, entry)
+            self.assertTrue(entry["event"].strip() and entry["reason"].strip(), entry)
+        return entries
+
     def log_path(self, p=None) -> Path:
         return (p or self.p).root / ".git/sdd/machine.log"
 
@@ -683,7 +696,7 @@ class KeepAwakeTest(MachineTest):
         self.assertEqual(out.returncode, 4, seen(out))
         self.assertTrue((out.stdout + out.stderr).strip())
         self.assertLess(self.clock, NOW + 2 * NOTICE)
-        self.assertRegex("\n".join(self.log()), "MAND-0001")
+        self.assert_entries()
         self.assert_nothing_left()
 
 
@@ -775,6 +788,43 @@ class CheckTest(MachineTest):
         self.assertTrue(any(NOT_MEASURED in text for text in found), out.stdout)
         self.disk = 0
         self.assertEqual(self.check("--json").returncode, 2)
+
+    def test_the_fields_of_the_json(self):
+        """SPEC-0137:UT-03 — `status` e, em cada um dos cinco `items`, `item`, `value`, `limit` e `state`."""
+        for label, values, disk, level, status in (("bem", {}, 5000, 0, "ok"), ("atenção", {"memory": 900 * KIB}, 5000, 1, "attention"),
+                                                   ("crítico", {"memory": 900 * KIB}, 700, 2, "critical")):
+            with self.subTest(label):
+                self.linux(**values, battery="cheia")
+                self.disk = disk * MIB
+                out = self.check("--json")
+                data = json.loads(out.stdout)
+                self.assertEqual((out.returncode, set(data), data.get("status")), (level, {"status", "items"}, status), out.stdout)
+                self.assertEqual([set(item) for item in data["items"]], [{"item", "value", "limit", "state"}] * 5, out.stdout)
+                self.assertEqual(len({item["item"] for item in data["items"]}), 5, out.stdout)
+                self.assertIn(NOT_MEASURED, [item["value"] for item in data["items"]])
+                found = {re.sub(r"\D", "", str(item["limit"])): item for item in data["items"]}
+                for limit, value, state in (("1000", "900" if level else "4000", "attention" if level else "ok"),
+                                            ("2000", str(disk), "critical" if level == 2 else "ok")):
+                    self.assertRegex(str(found[limit]["value"]), rf"\b{value}\b")
+                    self.assertEqual(found[limit]["state"], state, out.stdout)
+
+    def test_an_invalid_limit_uses_the_default(self):
+        """SPEC-0137:UT-04 — item inválido em `machine`: aviso com o nome dele, o padrão só nele, e a saída conforme as medidas."""
+        disk = "  min_free_disk_mb: 50\n"  # válido: com o padrão, os 100 MB de disco seriam críticos
+        cases = (("negativo", "machine:\n  min_free_memory_mb: -1\n" + disk, "min_free_memory_mb", 100),
+                 ("palavra", "machine:\n  min_free_memory_mb: muito\n" + disk, "min_free_memory_mb", 100),
+                 ("porcentagem acima de 100", "machine:\n  max_swap_pct: 101\n" + disk, "max_swap_pct", 100),
+                 ("chave desconhecida", "machine:\n  min_free_ram: 1\n" + disk, "min_free_ram", 100),
+                 ("texto no lugar do bloco", "machine: sim\n", "machine", 5000))
+        for label, block, key, free in cases:
+            with self.subTest(label):
+                self.setup(block)
+                self.disk = free * MIB
+                for values, level in (({"memory": 1024 * KIB, "swap_used": 90000}, 0), ({"memory": 1024 * KIB - 1}, 1),
+                                      ({"swap_used": 90001}, 1), ({"memory": 512 * KIB - 1}, 2)):
+                    self.linux(**values)
+                    self.assertIn(key, self.assert_level(level, f"{label}, {values}").stderr)
+                json.loads(self.check("--json").stdout)  # o aviso não se mistura ao JSON
 
     def test_the_first_words_say_what_is_wrong(self):
         """SPEC-0137:UT-03 — o `mandate next` mostra só 200 caracteres: neles cabem o item que passou do limite e o valor."""
@@ -1038,6 +1088,24 @@ class HealthTest(MachineTest):
                 self.assertEqual(unprintable(out.stderr), [])
         self.assertEqual(self.log(), [])
 
+    def test_critical_without_a_reason_is_a_broken_command(self):
+        """SPEC-0137:UT-07 — saída 2 sem o motivo no stdout (caminho errado, erro de argumento) segue normal, com aviso; com o
+        motivo, espera."""
+        self.started()
+        before = self.command(self.p, "next", "--json")
+        for command in ("exit 2", "echo 'usage: machine.py' >&2; exit 2", "printf ' \\n\\t\\n'; exit 2",
+                        f"python3 {self.tmp}/nao-existe/machine.py check"):
+            with self.subTest(command):
+                self.setup(health_command=command)
+                out = self.command(self.p, "next", "--json")
+                self.assertEqual((out.returncode, out.stdout), (0, before.stdout), seen(out))
+                self.assertIn("health_command", out.stderr)
+        self.assertEqual(self.log(), [], "o que não é parada não vai para o registro")
+        self.setup(health_command="echo detalhe >&2; echo disco cheio; exit 2")
+        data = self.next()
+        self.assertEqual(data["kind"], "wait")
+        self.assertIn("disco cheio", data["health"])
+
     def test_a_slow_command_is_ended_with_its_children(self):
         """SPEC-0137:UT-07 — passou de 5 s: a resposta de antes com aviso, e nem o filho que ignora o SIGTERM sobra. Um de 1 s vale."""
         self.started()
@@ -1064,11 +1132,9 @@ class HealthTest(MachineTest):
         other = self.worktree(self.p, "entrega")
         self.clock = NOW + HOUR
         self.assertEqual(self.next(other)["kind"], "wait")
-        (line,) = self.log()
-        self.assertIsInstance(json.loads(line), dict)
-        self.assertEqual(instants(line), {NOW + HOUR})
-        self.assertIn("MAND-0001", line)
-        self.assertIn("memória livre em 100 MB", " ".join(scalars(json.loads(line))))
+        (entry,) = self.assert_entries(1)
+        self.assertEqual(sg.parse_instant(entry["at"]), NOW + HOUR)
+        self.assertIn("memória livre em 100 MB", entry["reason"])
         for p in (self.p, other):
             self.assertEqual(git(p.root, "status", "--porcelain"), "", "o registro não suja a árvore")
             self.assertIn("memória livre em 100 MB", self.stops(p))
@@ -1149,7 +1215,8 @@ class SuperviseTest(MachineTest):
                 self.assertTrue(self.log(), "a parada fica no registro")
 
     def test_a_commit_restarts_the_count(self):
-        """SPEC-0137:UT-09 — um commit na terceira chamada zera a contagem: mais cinco sem progresso, e a espera volta a 1 minuto."""
+        """SPEC-0137:UT-09 — um commit na terceira chamada zera a contagem: esperas de 1, 1, 5, 15 e 15 minutos, e para
+        depois de cinco chamadas seguidas sem commit."""
         self.started()
         self.commit()
         other = self.worktree(self.p, "entrega")
@@ -1160,7 +1227,8 @@ class SuperviseTest(MachineTest):
                 self.clock = NOW
                 self.agent(f"[ $n = 3 ] && git -C {shlex.quote(str(where))} commit -q --allow-empty -m passo\nexit 1")
                 self.assert_supervised(5, 8, label)
-                self.assertEqual((self.waited[1], self.waited[2], self.waited[3]), (60, 300, 60))
+                self.assertEqual({calls: seconds for calls, seconds in self.waited.items() if seconds},
+                                 {1: 60, 2: 300, 3: 60, 4: 60, 5: 300, 6: 900, 7: 900})
 
     def test_a_wait_does_not_count(self):
         """SPEC-0137:UT-09 — com `kind: wait`, espera 5 minutos sem chamar o agente, e a chamada que não houve não conta."""
@@ -1225,11 +1293,14 @@ class SuperviseTest(MachineTest):
         self.assertTrue(out.stderr.strip(), "diz o motivo")
 
     def test_a_mandate_that_does_not_exist(self):
-        """SPEC-0137:UT-10 — com outro mandato ativo, o `supervise` de um que não existe não chama o agente."""
-        self.started()
+        """SPEC-0137:UT-10 — o `supervise` de um mandato que não existe sai com 2 e não chama o agente, com outro ativo ou sem nenhum."""
         self.agent("exit 1")
-        self.supervise("MAND-0009")
-        self.assertEqual(self.calls(), 0)
+        for prepare in (lambda: None, self.started):
+            prepare()
+            out = self.supervise("MAND-0009")
+            self.assertEqual((out.returncode, self.calls()), (2, 0), seen(out))
+            self.assertIn("MAND-0009", out.stderr)
+        self.assertEqual(self.starts(), {})
         self.assert_nothing_left()
 
     def test_without_the_command(self):
@@ -1249,13 +1320,8 @@ class SuperviseTest(MachineTest):
         command = self.agent("echo SEGREDO-NA-SAIDA; echo SEGREDO-NO-ERRO >&2; exit 7")
         self.setup(agent_command=f"{command} SEGREDO-NO-COMANDO")
         self.assert_supervised(5, 5)
-        lines = self.log()
-        self.assertTrue(lines)
-        self.assertNotRegex("\n".join(lines), r"SEGREDO|agente\.sh")
-        for line in lines:
-            self.assertIsInstance(json.loads(line), dict)
-            self.assertEqual(len(instants(line)), 1, line)
-            self.assertIn("MAND-0001", line)
+        self.assert_entries()
+        self.assertNotRegex("\n".join(self.log()), r"SEGREDO|agente\.sh")
         self.assertNotRegex(self.stops(), r"SEGREDO|agente\.sh")
 
     def test_a_log_that_cannot_be_written(self):
@@ -1284,7 +1350,26 @@ class SuperviseTest(MachineTest):
         self.assertEqual(out.returncode, 0, seen(out))
         self.clock += MINUTE  # a CLI do modo privado roda em outro processo, com a hora de verdade
         self.assert_supervised(5, 8, root=p.e.repo)
+        self.assert_entries(path=p.e.spec_root / ".git/sdd/machine.log")
+        self.assert_nothing_for_the_team(p)
+
+    def assert_nothing_for_the_team(self, p):
         self.assertEqual(p.e.repo_status(), "", "nada no repositório do time")
+        self.assertEqual(list((p.e.repo / ".git").rglob("machine.log")), [], "nem na pasta do git dele")
+
+    def test_in_private_mode_the_log_is_with_the_specs(self):
+        """SPEC-0137:UT-06 — no modo privado, a espera do `mandate next` vai para o repositório das specs, e o relatório a mostra."""
+        p = PrivateProject(self.tmp / "privado")
+        ready(p, p.new("full", "Carrinho"))
+        self.health(2)
+        (p.e.spec_root / "sdd-config.yml").write_text(f"base_branch: main\nhealth_command: {json.dumps(self.health_command)}\n",
+                                                      encoding="utf-8")
+        out = self.start(p, until=dt.datetime.now(dt.timezone.utc) + HOUR)
+        self.assertEqual(out.returncode, 0, seen(out))
+        self.assertEqual(self.next(p)["kind"], "wait")
+        self.assert_entries(1, p.e.spec_root / ".git/sdd/machine.log")
+        self.assertIn("memória livre em 100 MB", self.stops(p))
+        self.assert_nothing_for_the_team(p)
 
 
 # ---------------------------------------------------------------- UT-11: relatório
@@ -1437,14 +1522,14 @@ class ProcessTest(MachineTest):
     def test_an_interruption(self):
         """SPEC-0137:IT-01 — interrompido, encerra o inibidor antes de sair; morto à força, o inibidor acaba em poucos segundos."""
         until = (dt.datetime.now(dt.timezone.utc) + HOUR).isoformat()
-        for number, sent in enumerate((signal.SIGINT, signal.SIGTERM, signal.SIGKILL), start=1):
+        for number, (sent, code) in enumerate(((signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGKILL, -9)), start=1):
             with self.subTest(sent.name):
                 running = self.spawn("keep-awake", "--until", until)
                 self.assert_started(number=number)
                 time.sleep(0.3)  # já esperando, e não no começo
                 running.send_signal(sent)
                 self.finish(running)
-                self.assertNotIn(running.returncode, (0, 4), "não terminou no prazo nem por falta de adaptador")
+                self.assertEqual(running.returncode, code)
                 self.assert_nothing_left(sent.name)
 
     def test_the_agent_falls_and_goes_on_from_where_it_was(self):
@@ -1479,7 +1564,7 @@ class ProcessTest(MachineTest):
         other = self.bystander()
         self.real_mandate()
         for label, body in (("agente rodando", "sleep 120 & sleep 120"), ("na espera", "exit 1")):
-            for sent in (signal.SIGINT, signal.SIGTERM):
+            for sent, code in ((signal.SIGINT, 130), (signal.SIGTERM, 143)):
                 with self.subTest(label, sinal=sent.name):
                     (self.notes / "calls").unlink(missing_ok=True)
                     self.agent(body)
@@ -1488,7 +1573,7 @@ class ProcessTest(MachineTest):
                     time.sleep(0.5)  # o agente que sai na hora já deixou o `supervise` na espera
                     running.send_signal(sent)
                     self.finish(running)
-                    self.assertNotIn(running.returncode, (0, 2, 5), "a interrupção não é fim do mandato nem falta de progresso")
+                    self.assertEqual(running.returncode, code)
                     self.assert_nothing_left(label)
                     self.assertEqual(self.calls(), 1)
         self.assertFalse(ended(other), "encerrou um processo que não iniciou")
