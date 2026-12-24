@@ -162,7 +162,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G3 Arquitetura | PASS | arch_test exit 0 (OK) — 060bb75 | 2026-12-24 |
 | G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em 3723600, 0 blocker, 0 major, 5 minors; os 2 majors da primeira revisão estão resolvidos — 17a57a8 | 2026-12-24 |
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — c79f9b8 | 2026-12-24 |
-| H2 Integração aprovada | PENDING | | |
+| H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-24 |
 | G6 Deploy | PENDING | | |
 | G7 Pronto & Docs | PENDING | | |
 
