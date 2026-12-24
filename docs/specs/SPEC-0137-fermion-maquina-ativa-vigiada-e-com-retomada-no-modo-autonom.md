@@ -4,7 +4,7 @@ title: "fermion: máquina ativa, vigiada e com retomada no modo autônomo"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0129]
