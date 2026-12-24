@@ -11,7 +11,7 @@ O que o contrato não fixa, e os testes combinam ou a seção 15 da spec esclare
 - no `--json`, `command` é o texto exato, que o `--record` aceita; o que o terminal não mostraria sai escapado no próprio JSON;
 - enviar a branch, abrir o PR e o merge são itens de "só mostrar", com `command` nulo, que citam as specs do escopo;
 - o mesmo comando numa chave de "ensaiar" e noutra de "só mostrar" fica em "só mostrar";
-- só a forma simples é ensaiada (letras v a y, ee a gg, ii e ll da seção 15);
+- só a forma simples é ensaiada (letras v a y, ee a gg, ii, ll e nn da seção 15);
 - a trava do `--record`, se for um arquivo, termina em `.lock`, pode ficar na pasta da anotação e vale durante o `os.replace`;
 - o texto de `deploy_staging` ou `deploy_production` nunca fica em "ensaiar", nem repetido em outra chave;
 - sem poder gravar a anotação, `--record` diz por quê e sai com 1; a lista sai do mesmo jeito, com aviso no stderr.
@@ -94,7 +94,7 @@ RISKY = {
 
 # Parecem, e não são: um ensaio que os escondesse não serviria para nada.
 HARMLESS = ("lint --no-merge-check", "pytest tests/test_push.py", "pytest tests/test_deploy.py tests/test_merge.py", "ruff format",
-            "ruff format --check .", "python3 -m unittest discover -s tests -p test_publish.py", "eslint src/publish", "mypy src/merge.py",
+            "ruff format --check .", "CI=1 pytest -k push", "ruff check . && pytest tests/test_push.py", "eslint src/publish", "mypy src/merge.py",
             "npm run lint", "npm test", "npm run format", "git diff --check", "git status --short", "git merge-base HEAD main",
             "git log --merges -5", "terraform validate", "terraform fmt -check", "helm lint charts/app", "cargo clippy",
             "ruff check && mypy src", "ruff check deploy/", "coverage run -m pytest; coverage report", "LANG=C ruff check src",
@@ -153,6 +153,16 @@ NOT_SIMPLE = {
                        "python3 tools/site.py --prod"),
     "palavra de risco no valor de uma atribuição": ("ALVO=deploy make site", "CI=1 ALVO=publicar npm run site", "env ALVO=deploy make site",
                                                     "ruff check . && ALVO='site deploy' make site"),
+    "palavra de risco depois de um programa que outro chama": (
+        "npx turbo run test deploy", "turbo run test deploy", "pnpm turbo run test publish", "mise run test ::: deploy", "lerna run test publish",
+        "yarn workspace web test deploy", "cross-env CI=1 test deploy", "uv run pytest tests/test_push.py", "python3 -m pytest tests/test_push.py",
+        "python3 -m unittest discover -s tests -p test_publish.py", "npx nx run-many -t test deploy", "npm run test deploy", "npm test deploy",
+        "time pytest -k push", "nice pytest -k push", "timeout 60 pytest -k push", "env CI=1 pytest -k push", "CI=1 uv run pytest -k push",
+        "timeout 60 git log --grep push", "ruff check . && npx turbo run test deploy"),
+    "versões antes do programa": ("mise exec ruff@0.17.0 -- vercel", "mise exec ruff@0.17.0 pytest@8 -- npm publish", "mise x ruff@0.17.0 -- sudo ruff check .",
+                                  "mise exec vercel", "mise x aws s3 ls"),
+    "opção no lugar do programa": ("mise exec --quiet eslint .", "mise exec -- --quiet eslint .", "cross-env --quiet eslint .", "cross-env CI=1 --quiet eslint .",
+                                   "dotenv -e .env eslint .", "npx dotenv -e .env -- eslint .", "turbo --filter=web lint", "direnv exec . --quiet eslint ."),
     "verificação comum com outra coisa": ("php artisan migrate", "php artisan", "deno task deploy", "deno task publicar-docs", 'node --check x.js -e "y()"',
                                           'node --test -e "y()"', 'php -l src/x.php -r "y();"'),
 }
@@ -175,7 +185,9 @@ SIMPLE = ("ruff check .", "uvx ruff@0.17.0 check", "uv run mypy src", "uvx --fro
           "deno lint", "deno check mod.ts", "deno fmt --check", "deno test", "bun run lint", "bun test", "npx bun run lint",
           "shellcheck scripts/*.sh", "ruff check src/?.py tests/[ab]*.py",
           "cross-env CI=1 eslint .", "yarn workspace web lint", "mise exec -- ruff check .",
-          "php artisan test", "php -l src/x.php", "node --check x.js", "node --test", "deno task lint", "ALVO=site make lint")
+          "php artisan test", "php -l src/x.php", "node --check x.js", "node --test", "deno task lint", "ALVO=site make lint",
+          "npx turbo run test lint", "uv run ruff check .", "python3 -m unittest discover -s tests -p test_architecture.py", "CI=1 uv run pytest tests/rapidos",
+          "mise exec node@22 -- eslint .", "mise x node@22 python@3.12 -- ruff check .", "mise run lint", "git log --grep push")
 
 # O que enganaria quem lê a tela: entre "antesNN" e "depoisNN" há um caractere que o terminal não mostra como é.
 HIDDEN = {"quebra de linha": "\n", "retorno de carro": "\r", "CRLF": "\r\n", "tabulação": "\t", "sequência ANSI": "\x1b[2K\x1b[1A\x1b[32m",
@@ -187,9 +199,14 @@ HIDDEN = {"quebra de linha": "\n", "retorno de carro": "\r", "CRLF": "\r\n", "ta
           "outro título": "\nSó mostrar\n", "outro item": "\n- SPEC-0099 espera o H1\n"}
 
 # Um nome de pessoa pode ter os seletores ideográficos; os outros invisíveis fariam a célula mostrar um nome e guardar outro.
-NAMES = ("辻\U000e0100 健", "健\U000e01ef", "葛\U000e0101城 舞")
+NAMES = ("辻\U000e0100 健", "健\U000e01ef", "葛\U000e0101城", "𠮷\U000e0100野 舞")
 NOT_IN_A_NAME = ("\u034f", "\u115f", "\u1160", "\u17b4", "\u17b5", "\u180b", "\u180f", "\u2800", "\u3164", "\ufe00", "\ufe0f", "\uffa0",
                  "\U00016fe4", "\U0001d159")
+
+# O mesmo seletor, fora do lugar: não vem logo depois de um ideograma, e só esconde o que a célula diz.
+MISPLACED = ("ana, 2026-03-10 (nã\U000e0100o aprovado)", "ana, 2026-03-10 (n\U000e0100ão aprovado)", "pen\U000e0100dente", "Archi\U000e0100tect",
+             "decidido pelo Archi\U000e01eftect", "an\U000e0100a, 2026-03-10", "ana\U000e0100, 2026-03-10", "\U000e0100ana, 2026-03-10",
+             "辻\U000e0100\U000e0100 健, 2026-03-10", "辻 \U000e0100健, 2026-03-10", "辻\U000e0100 健, 2026-03-10 (nã\U000e0100o aprovado)")
 
 # Texto visível: sai igual ao da configuração, sem corte nem aspas a mais, esteja no grupo que estiver.
 PLAIN = ("grep -rnE '\\.(py|md)$' \"src/ação e reação\"", "test 1 -lt 2 # confere <src> & [x] | cat", "echo \"$HOME\" `pwd` {a,b}")
@@ -1040,6 +1057,19 @@ class RecordTest(RehearsalTest):
                 self.assert_recorded_without_a_lock()
                 self.note_path().unlink()
 
+    @unittest.skipUnless(fcntl, "sem fcntl neste sistema")
+    def test_a_lock_error_is_not_a_system_without_locks(self):
+        """SPEC-0144:UT-04 — (guarda) erro de trava que não quer dizer "sem suporte": sai com 1 e o motivo, sem gravar."""
+        self.record(SHORT_TEST, "refused")
+        before = self.kept()
+        for name in ("EIO", "EBADF"):
+            code = getattr(errno, name)
+            with self.subTest(name), mock.patch.object(fcntl, "flock", side_effect=OSError(code, os.strerror(code))):
+                out = self.try_record(LINT)
+                self.assertEqual(out.returncode, 1, seen(out))
+                self.assertTrue(out.stderr.strip(), "diz por quê")
+                self.assertEqual(self.kept(), before)
+
     def test_a_system_without_locks(self):
         """SPEC-0144:UT-04 — (guarda) num sistema sem `fcntl` nem `msvcrt`, o `--record` grava sem trava e sai com 0."""
         with mock.patch.dict(sys.modules, fcntl=None, msvcrt=None):
@@ -1111,15 +1141,54 @@ class NameTest(RehearsalTest):
                 self.assertIn(name, self.p.path(SECOND_SPEC).read_text(encoding="utf-8"))
                 self.assert_valid()
 
-    def test_the_other_invisible_characters_are_refused_in_a_name(self):
-        """SPEC-0144:UT-01 — (guarda) os outros caracteres sem desenho continuam recusados em "Aprovado por"."""
+    def test_the_list_of_approvers_accepts_the_selector(self):
+        """SPEC-0144:UT-01 — com `approvers`, um nome com seletor depois do ideograma também vale."""
+        for name in NAMES:
+            with self.subTest(name.encode("unicode_escape").decode()):
+                self.sign(name)
+                self.config(self.p, f"approvers: [{name}=github:pessoa]\n")
+                self.assert_valid("a emenda tem a aprovação de alguém da lista")
+                self.approved(FIRST, by=name)
+
+    def assert_no_approval(self, cells):
+        """Nenhuma destas células de "Aprovado por" conta como a aprovação de uma pessoa."""
         self.sign("ana")
         text = self.p.path(FIRST).read_text(encoding="utf-8")
         self.approved(FIRST)
-        for hidden in NOT_IN_A_NAME:
-            with self.subTest(f"U+{ord(hidden):04X}"):
-                self.p.path(FIRST).write_text(text.replace("| ana, 2026-03-10 |", f"| an{hidden}a, 2026-03-10 |"), encoding="utf-8")
+        for cell in cells:
+            with self.subTest(cell.encode("unicode_escape").decode()):
+                self.p.path(FIRST).write_text(text.replace("| ana, 2026-03-10 |", f"| {cell} |"), encoding="utf-8")
                 out = self.approve(FIRST)
+                self.assertEqual(out.returncode, 2, seen(out))
+
+    def test_the_other_invisible_characters_are_refused_in_a_name(self):
+        """SPEC-0144:UT-01 — (guarda) os outros caracteres sem desenho continuam recusados em "Aprovado por"."""
+        self.assert_no_approval(f"an{hidden}a, 2026-03-10" for hidden in NOT_IN_A_NAME)
+
+    def test_a_misplaced_selector_is_not_an_approval(self):
+        """SPEC-0144:UT-01 — o seletor que não vem logo depois de um ideograma conta como invisível em "Aprovado por"."""
+        self.assert_no_approval(MISPLACED)
+
+    def test_the_rehearsal_still_escapes_the_selector_of_a_name(self):
+        """SPEC-0144:UT-01 — (guarda) num comando, o seletor sai escapado e com aviso, mesmo depois de um ideograma."""
+        commands = [f"ruff check {name.replace(' ', '')}" for name in NAMES]
+        self.setup(*commands)
+        items, text = self.items(), self.rehearse().stdout
+        for command in commands:
+            with self.subTest(ascii(command)):
+                item = self.item(command, items)
+                self.assertEqual((item["group"], bool(item["warning"])), (SHOW, True))
+        self.assertNotRegex(text, "[\U000e0100-\U000e01ef]")
+
+    def test_a_misplaced_selector_does_not_fill_a_decision(self):
+        """SPEC-0144:UT-01 — nas decisões, o seletor fora do lugar não é texto: sozinho é vazio, e não muda opção nem "nenhum"."""
+        self.started()
+        cases = [{field: hidden} for field in ("question", "choice", "why", "undo") for hidden in ("\U000e0100", " \U000e01ef ")]
+        cases += [{"undo": "nen\U000e0100hum"}] + [{"base": "pesquisa", "source": ["https://docs.example.org/guia"], "option": ["real", same]}
+                                                   for same in ("re\U000e0100al", "real\U000e01ef")]
+        for options in cases:
+            with self.subTest(ascii(options)):
+                out = self.try_decide(**options)
                 self.assertEqual(out.returncode, 2, seen(out))
 
     def test_a_decision_keeps_the_ideographic_selector(self):
