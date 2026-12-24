@@ -4,12 +4,12 @@ title: "gluon-spec: relatório de volta e decisões a confirmar"
 tier: full
 type: feature
 user_facing: false
-status: approved
+status: in-progress
 created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0127]
 consumes_contract: []
-contract_version: 2
+contract_version: 3
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/scripts/spec_graph.py, skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, .claude-plugin/plugin.json]
 adrs: [ADR-0029]
@@ -76,14 +76,20 @@ mandate decide --spec SPEC-X --question "..." --choice "..." --why "..." --undo 
   recomendada  sem --source; o --why diz por que as outras fontes não responderam
   exit 2: sem --undo (use impede --type decisão), sem mandato ativo, spec fora do escopo, base ausente,
           fonte que não atende a base, ou `pesquisa` fora das doubt_sources do mandato
-mandate confirm DEC-NN --by <nome> [--via "<link>"]  |  mandate revert DEC-NN --by <nome> --reason "..."
+  exit 2 também: base fora das doubt_sources do mandato (`adr` e `recomendada` valem sempre)
+mandate confirm DEC-NN [DEC-MM ...] --by <nome> [--via "chat" | --via "<link>"]  |  mandate revert DEC-NN --by <nome> --reason "..."
+  DEC-NN é único no repositório, contando todos os mandatos de todas as worktrees; vale com mandato vencido ou encerrado
+  confirm: todas ou nenhuma; exit 2: decisão inexistente ou já fechada, --by fora de approvers (quando declarado)
+  revert: em spec ainda aberta, registra também um impedimento `spec` com a decisão, o motivo e o jeito de desfazer;
+          em spec entregue, mostra o comando que cria a spec do desfazer
 mandate report [MAND-NNNN]
   1. Precisa de você: specs esperando H1, decisões a confirmar (com a base e a fonte), impedimentos
   2. Pronto: specs fechadas ou com G5, com o PR
   3. Andamento e o que foi pulado, com o motivo
   4. Tempo parado por falta de H1
 pr (corpo): lista as decisões da spec ainda não confirmadas
-merge feito pelo agente (mandato com `--allow merge`): `mandate next` não manda fazer o merge de spec com decisão pendente
+merge feito pelo agente (mandato com `--allow merge`): depois do H2, `mandate next` manda fazer o merge do PR, com a CI verde;
+  spec com decisão pendente vai para `skipped`, com a DEC-NN no motivo
 merge feito pela pessoa: confirma as decisões listadas no PR; o agente registra com `confirm --by <nome> --via "<link do PR>"`
 ```
 
@@ -101,6 +107,9 @@ merge feito pela pessoa: confirma as decisões listadas no PR; o agente registra
 | Confirmar ou reverter | DEC existente | estado, quem e quando | UT-03 |
 | Relatório | mandato com pronto, travado e pendente | quatro blocos, o que precisa da pessoa primeiro | UT-04, IT-01 |
 | PR | decisão não confirmada | aparece no corpo do PR | UT-05 |
+| Confirmar em lote | várias DEC, uma delas inválida | exit 2, nenhuma confirmada | UT-03 |
+| Reverter spec aberta | DEC de spec em andamento | impedimento `spec` com o jeito de desfazer | UT-09 |
+| Outra worktree | mandato só na integração, `pr` na worktree da spec | as decisões aparecem mesmo assim | UT-10 |
 | Merge pelo agente | mandato com `merge` e decisão pendente | `mandate next` não manda fazer o merge e diz a decisão; confirmada, manda | UT-06 |
 
 ## 7. Artefato B — Plano de Testes (TDD)
@@ -117,6 +126,9 @@ merge feito pela pessoa: confirma as decisões listadas no PR; o agente registra
 - **UT-06** — Com decisão pendente, `mandate next` não devolve o merge; depois do `confirm`, devolve.
 - **UT-07** — Cada base com a sua fonte é gravada, e o relatório e o corpo do PR mostram a base e a fonte.
 - **UT-08** — Sem base, com ADR não aceito, caminho inexistente, pesquisa sem link ou com uma opção só, ou pesquisa fora do mandato, sai com 2 e não grava.
+
+- **UT-09** — Dada uma decisão de spec em andamento, quando a pessoa reverte, então a spec ganha um impedimento `spec` com o motivo e o jeito de desfazer; em spec entregue, sai o comando para criar a spec.
+- **UT-10** — Dado um mandato que só existe em outra worktree, quando `pr`, `report` ou `decide` roda, então as decisões e a numeração consideram todas as worktrees.
 
 ### 7.3 Testes de Integração
 - **IT-01** — Mandato completo num repositório temporário: duas specs, uma decisão, um impedimento, e o relatório mostra os três.
@@ -150,9 +162,9 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-08 e IT-01, com a tag `SPEC-0129:<ID>`, falhando pelo motivo certo
+- [ ] Red: UT-01 a UT-10 e IT-01, com a tag `SPEC-0129:<ID>`, falhando pelo motivo certo
 - [ ] Green: `mandate decide`, `confirm`, `revert` e `report`, e as decisões no corpo do PR
-- [ ] Green: documentação da skill, modelo do `sdd-config` e CHANGELOG
+- [ ] Green: documentação da skill (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
@@ -220,3 +232,5 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
 | 2 | 2026-12-23 | `mandate decide` exige a base da decisão (`--based-on`) e a fonte que a comprova; relatório e PR mostram as duas. UT-07 e UT-08 novos | Acompanha a Emenda v2 da SPEC-0127: a pessoa confere mais rápido quando vê de onde veio a decisão. Pedido do thomas | nenhuma | thomas, 2026-12-23 |
+| 3 | 2026-12-23 | DEC-NN único no repositório; `confirm` aceita várias de uma vez; `revert` de spec aberta registra impedimento `spec`; base fora das doubt_sources é recusada também para `padrao`; com `--allow merge`, `mandate next` passa a mandar o merge depois do H2, e spec com decisão pendente vai para `skipped`. UT-09 e UT-10 novos | Com numeração por mandato, `confirm DEC-01` seria ambíguo. O passo do merge não existia no `status`, então não havia o que segurar. Sem o impedimento, uma decisão revertida poderia seguir para o merge | SPEC-0130 (segue o texto de `step`, sem mudança) | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 3 (esclarecimento, sem mudar o contrato) | 2026-12-23 | (a) A tabela "Decisões" fica no corpo do arquivo do mandato, escrita só pelo script; linha estragada torna o mandato ilegível, como um campo. (b) `--undo` vazio, "nenhum", "n/a" ou "não dá" conta como ausente. (c) `adr` aceita ADR aceito ou spec com H1; `padrao`, caminho que existe dentro do projeto, sem sair dele, ou `atlas:<convenção>`, que o núcleo não confere; `pesquisa`, link http(s) e duas opções diferentes. (d) Texto do agente não imita linha, coluna nem sequência de controle no mandato, no relatório e no PR. (e) `pr`, `report` e `mandate next` leem as decisões de todas as worktrees; confirmada em uma cópia vale em todas; worktree que não dá para ler aparece no stderr. (f) No corpo do PR, ID de outra spec citado numa decisão não faz o `pr-check` tratá-la como spec do PR. (g) No modo privado, o corpo do PR não leva as decisões: elas saem no stderr. (h) `report` sem ID usa o mandato ativo ou, sem ele, o mais recente; ilegível, sai com 1 e o motivo. (i) "Pronto" são as specs do escopo com G5 PASS ou entregues desde o dia do mandato; o PR sai do que a spec registra, ou "PR não registrado". (j) "Tempo parado por falta de H1" é contado em dias, pelas datas do G0 PASS e do H1, sem fingir precisão de horas. (k) `confirm` sem `--via` grava "não informado". (l) Sem decisões e sem `--allow merge`, `mandate next`, `pr` e `pr-check` respondem como na SPEC-0128. | Casos que o contrato deixava em aberto | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
