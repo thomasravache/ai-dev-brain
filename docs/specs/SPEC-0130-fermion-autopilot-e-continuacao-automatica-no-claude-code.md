@@ -9,7 +9,7 @@ created: 2026-12-23
 parent: SPEC-0124
 depends_on: [SPEC-0137]
 consumes_contract: [SPEC-0127@2]
-contract_version: 1
+contract_version: 2
 # breaking: "o que quebra para consumidores e como migrar"   # só se houver quebra; vai para o PR e pede `!` no título
 touches: [skills/gluon-spec/tests/**, skills/gluon-spec/SKILL.md, skills/gluon-spec/CHANGELOG.md, skills/gluon-spec/references/**, hooks/**, commands/**, tests/plugin/**, README.md, .claude-plugin/plugin.json]
 adrs: [ADR-0029]
@@ -75,11 +75,13 @@ No Claude Code, o comando `/fermion:autopilot` cria o mandato, confere a máquin
 hooks/stop.py (evento Stop, só na sessão principal; timeout de 5 s no hooks.json)
   mandate next = continue → {"decision": "block", "reason": "<texto de step, com spec e motivo>"}, exit 0
   stop, erro, subagente ou sem mandato → sem saída, exit 0: deixa parar
+  sem a marca local da worktree, ou com a marca de outro mandato → sem saída, exit 0 (v2)
+hooks/stop.py --arm MAND-NNNN (v2): grava a marca local na pasta do git desta worktree; exit 0, ou 1 com o motivo
 /fermion:autopilot "<objetivo>" até <hora>
   1. mostra escopo, prazo e limites e espera o "sim"
   2. checagem de saída: permissões que vão pedir resposta, conta do git, árvore limpa e machine.py check
      (memória, swap, disco, energia); mostra o que pode parar o trabalho e como resolver
-  3. mandate start   4. machine.py keep-awake   5. segue o mandate next
+  3. mandate start e stop.py --arm (v2)   4. machine.py keep-awake   5. segue o mandate next
 ```
 
 **Design:** N/A — sem interface
@@ -92,6 +94,7 @@ hooks/stop.py (evento Stop, só na sessão principal; timeout de 5 s no hooks.js
 | Hook continua | `mandate next` = continue | pede para seguir com a spec e o passo | UT-01, IT-01, CT-01 |
 | Hook espera | `kind: wait` | repassa o motivo e o tempo | UT-02 |
 | Hook deixa parar | stop, erro, subagente, sem mandato ou sem o projeto | não interfere | UT-03, IT-01 |
+| Marca local (v2) | sem marca, marca de outro mandato, outra worktree ou outro clone | não interfere; sem marca válida, nem roda o `mandate next` | UT-03, IT-01 |
 | Núcleo agnóstico | `spec_graph.py` | não cita ferramenta de agente nem de sistema dos adaptadores | UT-04 |
 | Comando e guia | `commands/autopilot.md` e `references/autonomy.md` | têm a confirmação antes do `start`, os itens da checagem e o caminho sem hook | UT-05 |
 
@@ -171,6 +174,17 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
 
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-24T13:07:34Z | review | major | escopo-alem-da-worktree | 5822193: no modo privado, o hook continua em qualquer worktree e em outro clone do mesmo repositório |  |  |  |
+| ACH-02 | 2026-12-24T13:07:34Z | review | major | mandato-de-outro-clone | 5822193: mandato que chega pelo git faz a sessão de quem não o autorizou trabalhar, e o health_command do repositório roda sem pedido de permissão |  |  |  |
+| ACH-03 | 2026-12-24T13:07:34Z | review | minor | doc-que-engana | 5822193: o texto não diz o que fazer se a pessoa pedir para parar; o guia não cita monorepo, passo repetido nem hook morto no meio; o comando não mostra que o agente decide dúvidas |  |  |  |
+| ACH-04 | 2026-12-24T13:07:34Z | review | minor | caso-de-borda-sem-saida | 5822193: folga curta para abrir o Python, saída diferente de 0 com stdout fechado e erro cortado no começo do traceback |  |  |  |
+| ACH-05 | 2026-12-24T13:07:35Z | review | minor | texto-invisivel-aceito | 5822193: U+E0100, U+FE0F, U+3164 e U+2800 saem crus no texto do hook |  |  |  |
+| ACH-06 | 2026-12-24T13:07:35Z | review | minor | regra-sem-teste | 5822193: 25 de 45 quebras propositais passam, várias no comando (não esperar o sim, sempre liberar merge) e no guia (laço sem fim) |  |  |  |
+
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
@@ -212,3 +226,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
 | 1 (esclarecimento, sem mudar o contrato) | 2026-12-24 | (a) Formato do hook conferido de novo na documentação em 2026-12-24. O hook lê do stdin só `cwd`, `hook_event_name`, `agent_id`, `background_tasks` e `session_crons`; nunca a conversa. (b) Roda o `mandate next --json` do `spec_graph.py` do próprio plugin, na raiz do repositório do `cwd`, com prazo próprio de 4 s, para caber nos 5 s. Passou do prazo ou deu erro: deixa parar, com uma linha no stderr. Quem usa um `health_command` lento perde a continuação: o guia avisa. (c) Trabalho em segundo plano que chama a sessão de volta quando termina (subagente, colega, workflow, sessão na nuvem, tarefa MCP ou despertar agendado): deixa parar. Comando de shell ou monitor pode nunca terminar, como um servidor ou o `keep-awake`: continua, e o texto diz que, se o agente espera por ele, espere com uma ferramenta. (d) O hook vale para qualquer sessão principal aberta na worktree do mandato, porque não há como saber qual o iniciou. O texto manda atender primeiro a pessoa, se ela falou nesta sessão, e lembra que `mandate stop` encerra. Limite aceito, escrito no guia. (e) O texto do hook traz a spec, o passo, `health` e `parallel` quando houver, escapados e com até 2000 caracteres. São dados dos arquivos do projeto. (f) `kind: wait` pede para esperar o tempo dito com uma ferramenta e rodar `mandate next` de novo. `check_approvals` e `write_spec` seguem como `spec`. (g) O limite de 8 continuações seguidas sem ferramenta não é tocado nem contornado. (h) A checagem de permissões do `/fermion:autopilot` lista os comandos do `sdd-config.yml` que o trabalho vai usar e os que enviam (push, PR), para a pessoa ver o que pode pedir resposta. Se a gluon-spec instalada tiver o `mandate rehearse` (SPEC-0144), o comando usa esse; a SPEC-0144 não é dependência. O comando não muda permissão nem configuração. Sem objetivo, escopo ou prazo, pergunta; prazo acima de 24 h é recusado pelo `mandate start`. (i) O "sim" vem antes do `mandate start` e vale para o que foi mostrado: mudou escopo, prazo ou limite, pergunta de novo. Se a checagem achar algo que pode parar o trabalho, mostra e espera a pessoa resolver ou mandar seguir. (j) O `keep-awake` roda em segundo plano com o prazo e o mandato. Exit 4 é aviso, não parada. (k) O CHANGELOG e a versão ficam para o PR de versão. (l) Passou do prazo de (b): o hook encerra o `mandate next` com pedido de término, espera uma folga curta e só então mata, tudo dentro dos 5 s, para não deixar o `health_command` órfão. (m) UT-04 confere os scripts do núcleo e só a parte nova: nome do hook, do comando e dos eventos. A nota do `vendor` que já cita o Claude Code é exceção conhecida, anterior a esta spec. (n) Deixam parar: `cwd` ausente ou relativo, que nunca vira a pasta do processo; e `action` que não combina com o código de saída, que é erro. Tarefa em segundo plano de tipo desconhecido ou sem `status` conta como a que acorda a sessão. (o) A documentação não lista os valores de `status`; `completed`, `failed` e `killed` contam como tarefa terminada, e qualquer outro como em andamento, o que no pior caso deixa parar. (p) Agendamento recorrente na sessão, mesmo distante, desliga a continuação, como em (c). O guia avisa. (q) O comando não usa `allowed-tools` nem comando embutido, porque os dois agiriam antes do "sim" da pessoa. (r) Limite aceito: um `health_command` que ignora o pedido de término ainda pode ficar órfão, porque o `mandate next` espera por ele mais do que o hook pode esperar. Encurtar essa espera é do contrato da SPEC-0137. (s) O hook dá 4 s ao `mandate next` e 0,5 s de folga; só o passo é cortado para caber em 2000 caracteres, com spec e motivo da máquina limitados a 300 cada. | Preparação da implementação | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
+| 2 | 2026-12-24 | (t) A marca fica em `<pasta do git da worktree>/fermion/autopilot.json`, com o ID do mandato na chave `mandate`. O git não a leva em clone nem em push, e cada worktree tem a sua, também no modo privado. O hook acha a pasta lendo `.git`, sem abrir processo. Marca ausente, ilegível ou estranha: deixa parar, sem rodar nada. Marca de outro mandato: compara com a resposta do `mandate next` e deixa parar. `--arm` de novo substitui a marca. (u) Se a pessoa pediu para parar, o texto manda rodar `mandate stop --by <nome dela>`; se o agente fez uma pergunta que só ela responde, manda seguir com o que não depende da resposta. (v) O `mandate next` tem até 3,5 s, para sobrar tempo de abrir o Python. Com stdout ou stderr fechado também sai com 0. De um erro, mostra a última linha. (w) Caracteres sem desenho próprio, como os seletores de variação, U+3164, U+2800, U+115F, U+1160, U+FFA0 e U+034F, são escapados no texto. (x) O comando mostra, antes do "sim", que dúvidas que dão para desfazer são decididas pelo agente e anotadas, e só a pessoa pode iniciá-lo (`disable-model-invocation: true`). (y) O guia diz também: monorepo com `docs/specs` numa subpasta não continua sozinho; o hook não percebe falta de progresso, e só o prazo encerra; hook morto no meio pode deixar o comando vivo por alguns segundos; e como marcar uma worktree sem o comando. | Primeira revisão (ACH-01 a ACH-06): o hook aceitava mandato de outra worktree e de outro clone | nenhuma | decidido pelo Architect no modo autônomo, sob a liberação geral do thomas no chat em 2026-12-24, para ele conferir |
