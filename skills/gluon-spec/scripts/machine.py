@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import platform
@@ -25,7 +26,8 @@ ROOT = Path("/")  # a raiz dos arquivos do sistema; só os testes a trocam
 MIB = 1024 ** 2
 NOT_MEASURED = "não medido"
 PROGRAM_SECONDS = 0.8  # prazo de todos os programas do sistema juntos, para o `check` caber em 2 s
-STEP_SECONDS = 60  # de quanto em quanto tempo as esperas conferem o mandato e o inibidor
+STEP_SECONDS = 60  # de quanto em quanto tempo o mandato e o inibidor são conferidos, também com o agente rodando
+SETTLE_SECONDS = 1  # o sistema que recusa o inibidor faz isso logo
 CALL_LIMIT = 5  # chamadas seguidas sem commit novo
 CALL_WAITS = (60, 60, 300, 900, 900)  # segundos até a próxima chamada, pelo número de chamadas seguidas sem commit novo
 EXIT_USAGE, EXIT_NO_INHIBITOR, EXIT_NO_PROGRESS = 2, 4, 5
@@ -108,7 +110,8 @@ def stop(process, grace=sg.STOP_GRACE_SECONDS):
 
 
 # Lê números de grupo até a entrada fechar, o que acontece também quando o machine.py morre à força. O último número é o grupo que
-# ainda roda; linha vazia: nenhum.
+# ainda roda; linha vazia: nenhum. Enquanto este shell vive, as travas também vivem: ele só sai quando o grupo acabou. O limite depois
+# do SIGKILL é para um processo já morto que ninguém recolhe (contêiner) não prender a trava.
 GUARD_SCRIPT = """\
 group=
 while read -r line; do group=$line; done
@@ -116,19 +119,39 @@ while read -r line; do group=$line; done
 kill -TERM "-$group" 2>/dev/null
 for n in 1 2 3 4 5; do sleep 1; kill -0 "-$group" 2>/dev/null || exit 0; done
 kill -KILL "-$group" 2>/dev/null
+n=0
+while [ $n -lt 60 ] && kill -0 "-$group" 2>/dev/null; do sleep 1; n=$((n+1)); done
 """
 
 
 class Guard:
-    """Um shell parado que encerra o agente, ou o `health_command`, se o `supervise` morrer sem poder fazer isso."""
+    """Um shell parado que encerra o agente, ou o `health_command`, se o `supervise` morrer sem poder fazer isso, e segura as travas até
+    lá. Não existe em sistema sem grupo de processos."""
+
+    def __init__(self, locks):
+        self.process, self.locks = None, [file.fileno() for file in locks]
 
     def __enter__(self):
-        self.process = None
-        if hasattr(os, "killpg"):
-            with contextlib.suppress(OSError), SIGNALS.hold():
-                self.process = start(["sh", "-c", GUARD_SCRIPT], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, bufsize=0)
+        try:
+            self.ready()
+        except OSError as error:
+            sg.die(f"sem o vigia do agente, o `supervise` não começa: {error.strerror or error}")
         return self
+
+    def ready(self):
+        """Começa o vigia, ou outro no lugar do que alguém encerrou. OSError se não der."""
+        if hasattr(os, "killpg") and (self.process is None or self.process.poll() is not None):
+            with SIGNALS.hold():
+                self.process = start(GUARD_SCRIPT, shell=True, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, bufsize=0, pass_fds=self.locks)
+
+    def start(self, command: str, **options):
+        """O comando, com o grupo dele já anotado antes de ele começar: nem um SIGKILL aqui neste instante o deixa sem dono."""
+        self.ready()
+        if self.process:
+            pipe = self.process.stdin.fileno()
+            options["preexec_fn"] = lambda: os.write(pipe, f"{os.getpid()}\n".encode())
+        return start(command, shell=True, **options)
 
     def watch(self, group=""):
         if self.process:
@@ -179,6 +202,12 @@ class Inhibitor:
             windows_call("SetThreadExecutionState", flags)
         except OSError as error:
             raise Refused(f"SetThreadExecutionState: {error}") from None
+
+    def settle(self):
+        """Dá ao sistema um instante para recusar o inibidor; volta antes se ele cair."""
+        if self.process:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.process.wait(SETTLE_SECONDS)
 
     def problem(self) -> str:
         """Por que o inibidor acabou antes da hora; "" = continua ligado. Só a primeira resposta traz o que ele disse."""
@@ -250,7 +279,7 @@ def cmd_keep_awake(args) -> int:
     try:
         inhibitor = Inhibitor()
         say(f"suspensão impedida até {sg.instant_text(until)}" + (f" ou o fim do {mandate['id']}" if mandate else ""))
-        step = 1  # o sistema que recusa o inibidor faz isso logo
+        step = SETTLE_SECONDS
         while not is_over():
             wait(min(step, max(0.0, (until - sg.now()).total_seconds())))
             step, problem = STEP_SECONDS, inhibitor.problem()
@@ -408,10 +437,12 @@ def windows() -> dict:
 
 
 def free_disk(folder: Path):
+    """None também com o total em 0: pasta de rede ou virtual que não diz o tamanho."""
     try:
-        return shutil.disk_usage(folder).free
+        usage = shutil.disk_usage(folder)
     except OSError:
         return None
+    return usage.free if usage.total else None
 
 
 def measure(folder: Path, limits: dict) -> list:
@@ -476,33 +507,45 @@ def cmd_check(args) -> int:
     for item in sorted(items, key=lambda item: order.index(item["state"])):
         limit = f" (limite {item['limit']})" if item["limit"] and item["state"] != "off" else ""
         value = "" if item["state"] == "unmeasured" else f" {item['value']}"
-        print(f"{STATE_NAMES[item['state']]}: {item['item']}{value}{limit}")
+        wrong = item["state"] in STATES[1:]  # com algo errado, o stdout é o motivo: só o que passou do limite
+        print(f"{STATE_NAMES[item['state']]}: {item['item']}{value}{limit}", file=sys.stdout if wrong or not level else sys.stderr)
     return level
 
 
 # ---------------------------------------------------------------- chamar o agente de novo
 
-@contextlib.contextmanager
-def only_one(project: sg.Project, mid: str):
-    """Um `supervise` por mandato na máquina. A trava é do sistema, sobre um arquivo junto do registro: some quando o processo morre, e
-    o agente não a herda. O arquivo fica, vazio."""
-    log, file = sg.machine_log(project), None
-    try:
-        if log is None:
-            raise OSError("sem repositório git")
-        log.parent.mkdir(exist_ok=True)
-        file = (log.parent / f"supervise-{mid}.lock").open("ab")
-        lock(file)
-    except BlockingIOError:
-        file.close()
-        sg.die(f"já existe um `supervise` do {mid} nesta máquina")
-    except OSError as error:
-        warn(f"sem a trava que impede dois `supervise` do {mid} ({sg.printable(error.strerror or str(error))}); o trabalho segue")
-    try:
-        yield
-    finally:
-        if file:
+def take_locks(project: sg.Project, mid: str) -> list:
+    """Um `supervise` por mandato na máquina e um agente por árvore de trabalho. As travas são do sistema, sobre arquivos vazios junto do
+    registro: somem quando o `supervise` e o vigia acabam, e o agente não as herda. Sem elas, sai com 2."""
+    log = sg.machine_log(project)
+    tree = os.path.realpath(sg.git_path(project.root, "--show-toplevel") or project.root) if log else ""
+    name = hashlib.sha256(tree.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return [take_lock(log and log.parent / f"supervise-{mid}.lock", f"já existe um `supervise` do {mid} nesta máquina"),
+            take_lock(log and log.parent / f"tree-{name}.lock",
+                      "outro `supervise` já cuida de um agente nesta árvore de trabalho, ou o agente dele ainda está sendo encerrado")]
+
+
+def take_lock(path, busy: str):
+    problem = "sem repositório git"
+    for _ in range(sg.NOTE_ATTEMPTS if path else 0):
+        try:
+            path.parent.mkdir(exist_ok=True)
+            file = path.open("ab+")
+        except OSError as error:
+            problem = error.strerror or str(error)
+            if isinstance(error, (FileNotFoundError, FileExistsError)):  # um `mandate next` criou ou apagou a pasta neste instante
+                continue
+            break
+        try:
+            lock(file)
+            return file
+        except BlockingIOError:
+            sg.die(busy)
+        except OSError as error:
             file.close()
+            problem = error.strerror or str(error)
+            break
+    sg.die(f"sem a trava que impede dois agentes ao mesmo tempo, o `supervise` não começa: {sg.printable(problem)}")
 
 
 def lock(file):
@@ -520,26 +563,28 @@ def lock(file):
         fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def branch_tips(project: sg.Project) -> dict:
-    """{(repositório, branch local): commit}, com o repositório das specs no modo privado."""
-    tips = {}
+def branch_tips(project: sg.Project, before: dict) -> dict:
+    """{repositório: {branch local: commit}}, com o das specs no modo privado. Se o git falha, vale a leitura anterior."""
+    tips = dict(before)
     for root in filter(None, (project.root, project.spec_root)):
         with contextlib.suppress(OSError):
-            for line in sg.run_git(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", **sg.GIT_PATHS)[1].splitlines():
-                commit, _, branch = line.partition(" ")
-                tips[str(root), branch] = commit
+            code, out, _ = sg.run_git(root, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", **sg.GIT_PATHS)
+            if code == 0:
+                tips[str(root)] = dict(line.rsplit(" ", 1) for line in out.splitlines())
     return tips
 
 
 def has_new_commit(before: dict, after: dict) -> bool:
-    """Alguma branch mudou de ponta? Branch nova numa ponta que já existia não é commit."""
-    return any(before.get(key) != tip and (key in before or tip not in before.values()) for key, tip in after.items())
+    """Alguma branch mudou de ponta? Não conta a branch nova numa ponta que já existia, nem a primeira leitura de um repositório."""
+    return any(old.get(branch) != tip and (branch in old or tip not in old.values())
+               for root, old in before.items() for branch, tip in after[root].items())
 
 
 class Supervisor:
     def __init__(self, project: sg.Project, mandate: dict, command: str, guard: Guard):
         self.project, self.mandate, self.command, self.guard = project, mandate, command, guard
-        self.root, self.mid, self.inhibitor, self.awake = project.root, mandate["id"], None, False
+        self.root, self.mid, self.inhibitor = project.root, mandate["id"], None
+        self.awake, self.over = False, False  # o inibidor já foi ligado; o fim do mandato com o agente vivo já foi avisado
 
     def log(self, event: str, reason: str):
         sg.log_stop(self.project, sg.now(), self.mid, event, reason)
@@ -551,8 +596,10 @@ class Supervisor:
             self.awake = True
             try:
                 self.inhibitor = Inhibitor()
+                self.inhibitor.settle()
             except Refused as why:
                 self.may_sleep(str(why))
+            self.check_inhibitor()
 
     def may_sleep(self, why: str):
         warn(f"a suspensão não está impedida; o trabalho segue. {why}")
@@ -595,6 +642,17 @@ class Supervisor:
             seconds -= step
             self.check_inhibitor()
 
+    def look_around(self):
+        """O que se confere com o agente rodando. O fim do mandato não o interrompe, mas a máquina volta a poder suspender."""
+        self.check_inhibitor()
+        with contextlib.suppress(OSError, ValueError):
+            if not self.over and is_ended(self.project, self.mandate):
+                self.over = True
+                self.release()
+                why = "o mandato acabou com o agente ainda rodando; a suspensão voltou ao normal"
+                warn(f"{why}. Ele não será interrompido nem chamado de novo")
+                self.log("mandate_ended", why)
+
     # O agente
 
     def call(self) -> str:
@@ -602,19 +660,23 @@ class Supervisor:
         process = None
         try:
             with SIGNALS.hold():
-                process = start(self.command, shell=True, cwd=self.root, stdin=subprocess.DEVNULL)
-                self.guard.watch(process.pid)
-            code = process.wait()
+                process = self.guard.start(self.command, cwd=self.root, stdin=subprocess.DEVNULL)
+            while process.returncode is None:
+                try:
+                    process.wait(STEP_SECONDS)
+                except subprocess.TimeoutExpired:
+                    self.look_around()
+            code = process.returncode
         except OSError as error:
             return f"o agente não começou ({error.strerror or type(error).__name__})"
         finally:
             if process:
                 stop(process)  # o que ele deixou rodando mexeria nos arquivos junto com a próxima chamada
-                self.guard.watch()
+            self.guard.watch()
         return f"o agente foi encerrado pelo sinal {-code}" if code < 0 else f"o agente terminou com código {code}"
 
     def run(self) -> int:
-        tips, idle = branch_tips(self.project), 0
+        tips, idle = branch_tips(self.project, {}), 0
         while True:
             answer = self.ask(health=True)
             if answer["action"] == "stop":
@@ -625,7 +687,7 @@ class Supervisor:
                 self.pause(sg.HEALTH_WAIT_MINUTES * 60)
                 continue
             ending = self.call()
-            before, tips = tips, branch_tips(self.project)
+            before, tips = tips, branch_tips(self.project, tips)
             idle = 0 if has_new_commit(before, tips) else idle + 1
             answer = self.ask(health=False)
             if answer["action"] == "stop":
@@ -637,8 +699,7 @@ class Supervisor:
                 self.log("no_progress", why)
                 warn(f"{ending}. Parou: {why}. Veja o `mandate report`")
                 return EXIT_NO_PROGRESS
-            minutes = CALL_WAITS[idle] // 60
-            ending += f"; nova chamada em {minutes} minuto{'s' if minutes > 1 else ''}"
+            ending += f"; nova chamada em {CALL_WAITS[idle] // 60} min"
             say(ending)
             self.log("agent_ended", ending)
             self.check_inhibitor()
@@ -653,7 +714,9 @@ def cmd_supervise(args) -> int:
     problems, command = sg.command_problems(project, ["agent_command"]), project.cfg("agent_command")
     if problems or not command:
         sg.die("; ".join(problems) or "sem agent_command no sdd-config: é o comando que chama o agente, e só a pessoa o escreve")
-    with only_one(project, mandate["id"]), Guard() as guard:
+    with contextlib.ExitStack() as stack:
+        locks = [stack.enter_context(contextlib.closing(file)) for file in take_locks(project, mandate["id"])]
+        guard = stack.enter_context(Guard(locks))
         supervisor = Supervisor(project, mandate, command, guard)
         try:
             say(f"{mandate['id']}, até {sg.instant_text(mandate['until'])}. Comando do agente: {sg.printable(command)}")

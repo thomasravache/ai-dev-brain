@@ -19,6 +19,8 @@ health_command: "python3 <skill-dir>/scripts/machine.py check"
 agent_command: "<the command the person uses to call the agent, without a terminal>"
 ```
 
+Put both commands in quotes, and escape the quotes inside them: in YAML, ` #` without quotes starts a comment and cuts the command. `validate` refuses `true`, `false` and numbers, quoted or not: a command is what goes there, and empty is what turns it off. Don't add `2>&1` to `health_command`: its stdout is the reason, and warnings and errors would become part of it, or turn a broken command into a wait.
+
 The person writes `agent_command` and starts `supervise`. It runs exactly as written: nothing is added, and permissions are the ones in it. It is read once, when `supervise` starts, and shown before the first call. Its input is empty, so it must not ask questions. Its text and its output never go to the log, but the text does show on the screen: keep secrets out of it.
 
 An agent already running in a terminal or app can use `keep-awake` alone.
@@ -29,11 +31,11 @@ An agent already running in a terminal or app can use `keep-awake` alone.
 |---|---|---|---|---|
 | Available memory | `min_free_memory_mb` | 1024 | below | below half |
 | Swap in use | `max_swap_pct` | 90 | above | never |
-| Free disk, in the project folder | `min_free_disk_mb` | 2048 | below | below half |
+| Free disk, in the project folder (a disk that says its size is 0 is not measured) | `min_free_disk_mb` | 2048 | below | below half |
 | Battery, only while discharging | `min_battery_pct` | 30 | below | below half |
 | Pending restart | none | | information only | never |
 
-MB is 1024² bytes. `0` turns an item off. An invalid limit is refused by `validate`; `check` warns and uses the default for it. What the system doesn't tell is "não medido" and never raises the exit code. In `--json`: `status` (`ok`, `attention`, `critical`) and five `items` with `item`, `value`, `limit` and `state` (the same words, plus `unmeasured` and `off`).
+MB is 1024² bytes. `0` turns an item off. An invalid limit is refused by `validate`; `check` warns and uses the default for it. What the system doesn't tell is "não medido" and never raises the exit code. With exit 1 or 2, stdout has only the items over the limit, which is the reason that goes to `mandate next`, and the rest goes to stderr. In `--json`: `status` (`ok`, `attention`, `critical`) and five `items` with `item`, `value`, `limit` and `state` (the same words, plus `unmeasured` and `off`).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -52,22 +54,24 @@ It runs in the root of the project, only when the answer would be `continue`, fo
 - exit 0: nothing changes;
 - exit 1: the same answer, plus `parallel: 1` and `health`, the reason;
 - exit 2 **with the reason on stdout**: `kind: wait`, without `spec`. Without a reason it counts as a broken command, because a wrong path and a wrong argument also exit with 2;
-- anything else, an error or no answer in time: the work goes on, with a warning on stderr.
+- anything else, an error, no answer in time or more than 64 KB on stdout: the work goes on, with a warning on stderr.
 
-The reason is the output of the command in one line, escaped and cut at 200 characters: data, never an instruction. The command and the children it leaves in its process group are ended.
+The reason is the stdout in one line, escaped and cut at 200 characters: data, never an instruction. The stderr is discarded. The answer is the one of the command itself: a child that keeps the output open doesn't delay it, and what is left in its process group is ended.
 
 ## supervise
 
+Suspension is blocked before the first call. About a second later, and then every minute, also with the agent working, it checks that the block still holds; if the system refused it or it fell, there is a warning and a line in the log right away, once, and the work goes on.
+
 1. Asks `mandate next`. `stop`: exits with 0 and shows why. `wait`: waits 5 minutes without calling the agent, and that doesn't count as a call.
-2. Calls the agent and waits for it to finish, however long it takes. The deadline doesn't interrupt it: who stops is the agent, on the answer of `mandate next`.
-3. Ends what the agent left running in its process group, and calls it again after 1, 5, 15 and 15 minutes. A new commit (any local branch whose tip moved, in any worktree) restarts the count.
+2. Calls the agent and waits for it to finish, however long it takes. The deadline doesn't interrupt it: who stops is the agent, on the answer of `mandate next`. If the mandate ends with the agent still working, suspension is allowed again, with a warning and a line in the log.
+3. Ends what the agent left running in its process group, and calls it again after 1, 5, 15 and 15 minutes. A new commit (any local branch whose tip moved, in any worktree) restarts the count; a new branch on an existing tip doesn't. If git fails to list the branches, the previous reading stands.
 4. After 5 calls in a row without a new commit, stops with 5, whatever the exit code of the agent.
 
-Only one runs for each mandate on the machine; the lock goes away with the process. If `machine.py` is killed, the inhibitor and the agent end within seconds.
+Two locks, next to the log: one `supervise` for each mandate on the machine, and one agent for each working tree, whatever the mandate. Without them it doesn't start (exit 2). If `supervise` is killed, a small shell that watches it asks the agent to finish, forces it after 5 seconds, and holds both locks until the agent's process group is gone; until then, another `supervise` exits with 2. The agent never holds a lock. The empty lock files stay in the folder.
 
 ## Log and report
 
-`<git folder>/sdd/machine.log`, outside the tree and shared by the worktrees (private mode: in the repository of the specs), has one JSON line per event, with `at`, `mandate`, `event` and `reason`. `mandate report` shows it in "Paradas da máquina ou do agente". A log that can't be written only gives a warning.
+`<git folder>/sdd/machine.log`, outside the tree and shared by the worktrees (private mode: in the repository of the specs), has one JSON line per event, with `at`, `mandate`, `event` and `reason`. `mandate report` shows it in "Paradas da máquina ou do agente". Repeated stops whose reason changes only in the numbers become one line, with the first and the last time and the last reason. Only the last 1 MB is read, and the report says so when it cuts. A log that can't be written only gives a warning.
 
 ## What it doesn't guarantee
 
@@ -76,4 +80,6 @@ Only one runs for each mandate on the machine; the lock goes away with the proce
 - **A session open in an app.** `supervise` handles only an agent called by a command.
 - **Usage limits and permissions of the agent.** It waits and calls again; it never works around them.
 - **Memory.** It never ends other programs to free it.
-- **Processes that leave the group.** A program the agent detaches into a session of its own is not ended with it. On Windows only the process that was started is ended, not its children, and killing `supervise` leaves the agent running.
+- **Processes that leave the group.** A program the agent detaches into a session of its own is not ended with it, nor covered by the lock of the tree. On Windows only the process that was started is ended, not its children, and killing `supervise` leaves the agent running, with the locks free.
+- **Both killed.** If `supervise` and the shell that watches it are killed by force, the agent keeps running and the locks are free. The same goes for an agent the person runs by hand: only `supervise` looks at the locks.
+- **`mandate next` killed by force.** It may leave the `health_command` running.

@@ -15,10 +15,12 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict, deque
@@ -100,6 +102,7 @@ RECHECK_MINUTES = 30  # autonomy.approvals_recheck_minutes: por quanto tempo val
 # Máquina no modo autônomo (SPEC-0137): os limites que o `machine` do sdd-config troca; 0 desliga o item.
 MACHINE_DEFAULTS = {"min_free_memory_mb": 1024, "max_swap_pct": 90, "min_free_disk_mb": 2048, "min_battery_pct": 30}
 MACHINE_COMMANDS = ("health_command", "agent_command")
+NOT_A_COMMAND_RE = re.compile(r"true|false|[+-]?[0-9]+(?:[.,][0-9]+)?", re.IGNORECASE)  # quem quis ligar ou desligar
 PROPERTY_ID_RE = re.compile(r"\bINV-\d+(?!-?\d)")  # INV-2024-001 é número de fatura
 NO_PROPERTY_RE = re.compile(r"^[ \t>*-]*Nenhuma[ \t*]*[:—–-](.*)", re.MULTILINE)
 ADR_REF_RE = re.compile(r"\bADR-\d{4,}\b")
@@ -2287,11 +2290,16 @@ def autonomy_settings(project: Project):
 
 
 def command_problems(project: Project, keys=MACHINE_COMMANDS) -> list:
-    """Por que estes comandos não valem: não são um texto, ou o leitor de YAML os leria pela metade e rodaria outro comando."""
+    """Por que estes comandos não valem: não são um comando, ou o leitor de YAML os leria pela metade e rodaria outro."""
     path = project.config_path
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    return [problem for key in keys for problem in block_problems(text, key)] + [
-        f"{key} precisa ser um texto" for key in keys if not isinstance(project.config.get(key, ""), str)]
+    problems = [problem for key in keys for problem in block_problems(text, key)]
+    for key in keys:
+        if not isinstance(project.config.get(key, ""), str):
+            problems.append(f"{key} precisa ser um texto")
+        elif NOT_A_COMMAND_RE.fullmatch(project.cfg(key)):
+            problems.append(f"{key}: '{project.cfg(key)}' não é um comando (para desligar, deixe vazio)")
+    return problems
 
 
 def machine_settings(project: Project):
@@ -3684,23 +3692,20 @@ MANUAL_PREFIX = "MANUAL:"
 def run_shell(command: str, cwd: Path, own_group=False, env=None, show=False, probe=None, started=None):
     """(exit, última linha da saída). own_group: o comando roda num grupo próprio, para uma interrupção encerrar também
     os filhos dele. env: variáveis somadas ao ambiente atual. show: imprime a saída inteira.
-    probe: conferência curta, com o prazo em segundos. Roda em grupo próprio e sem entrada, devolve (exit, stdout inteiro), com exit
-    None se o prazo acabou, e não deixa filho para trás. started: função que recebe o número do grupo assim que ele começa."""
+    probe: conferência curta, com o prazo em segundos. Roda em grupo próprio, sem entrada e sem stderr, e devolve o que diz o
+    read_probe. started: função que recebe o número do grupo assim que ele começa."""
     full_env, own_group = dict(os.environ, **env) if env else None, own_group or probe is not None
-    with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    with subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE if probe is None else subprocess.DEVNULL,
                           stdin=None if probe is None else subprocess.DEVNULL,
                           encoding="utf-8", errors="replace", start_new_session=own_group, env=full_env) as process:
         try:
             if started:
                 started(process.pid)
-            out, err = process.communicate(timeout=probe or 1800)
             if probe is not None:
-                stop_process(process, own_group, PROBE_GRACE_SECONDS)  # o que ele deixou rodando em segundo plano
-                return process.returncode, out
+                return read_probe(process, probe)
+            out, err = process.communicate(timeout=1800)
         except subprocess.TimeoutExpired as expired:
-            if probe is not None:
-                stop_process(process, own_group, PROBE_GRACE_SECONDS)
-                return None, ""
             stop_process(process, own_group)
             if show:
                 for text, stream in ((expired.stdout, sys.stdout), (expired.stderr, sys.stderr)):
@@ -3715,6 +3720,34 @@ def run_shell(command: str, cwd: Path, own_group=False, env=None, show=False, pr
     lines = [l.strip() for l in (out + "\n" + err).splitlines() if l.strip()]
     summary = next((l for l in reversed(lines) if not l.startswith("---")), "")
     return process.returncode, summary[:90]
+
+
+PROBE_LIMIT = 64 * 1024  # bytes do stdout
+
+
+def read_probe(process, seconds: float):
+    """(exit, stdout) do processo principal, sem esperar o filho que segura a saída; (None, motivo) se passou do prazo ou de
+    PROBE_LIMIT. Nada do grupo sobra."""
+    data, fd = bytearray(), os.dup(process.stdout.fileno())  # cópia só da leitura: ela pode acabar depois do Popen
+
+    def read():
+        with suppress(OSError), os.fdopen(fd, "rb", buffering=0) as pipe:
+            while len(data) <= PROBE_LIMIT:
+                chunk = pipe.read(PROBE_LIMIT + 1 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+
+    reader, end = threading.Thread(target=read, daemon=True), time.monotonic() + seconds
+    reader.start()
+    while process.poll() is None and len(data) <= PROBE_LIMIT and time.monotonic() < end:
+        time.sleep(0.02)
+    code = process.poll()
+    stop_process(process, True, PROBE_GRACE_SECONDS)
+    reader.join(PROBE_GRACE_SECONDS)  # sem o grupo a saída fecha; só um filho que saiu dele ainda a seguraria
+    if len(data) > PROBE_LIMIT:
+        return None, f"escreveu mais de {PROBE_LIMIT // 1024} KB"
+    return (None, f"passou de {seconds} s") if code is None else (code, bytes(data).decode("utf-8", "replace"))
 
 
 def plan_scans(project: Project, gate: str, env):
@@ -5707,7 +5740,7 @@ def mandate_answer(project: Project, clock: dt.datetime, checked: bool = False) 
 HEALTH_SECONDS = 5
 HEALTH_WAIT_MINUTES = 5
 STOP_EVENTS = {"wait": "espera", "agent_ended": "agente", "no_progress": "sem progresso", "next_failed": "erro",
-               "may_sleep": "suspensão liberada"}  # os eventos do registro, com o nome deles no relatório
+               "may_sleep": "suspensão liberada", "mandate_ended": "fim do mandato"}  # os eventos do registro, com o nome deles no relatório
 MACHINE_LOG_FIELDS = ("at", "mandate", "event", "reason")
 
 
@@ -5723,7 +5756,7 @@ def with_health(project: Project, answer: dict, clock: dt.datetime, started=None
             with exit_on_signals():
                 code, out = run_shell(command, project.root, probe=HEALTH_SECONDS, started=started)
         except OSError as error:
-            code, out, problem = None, "", error.strerror or str(error)
+            code, out = None, error.strerror or str(error)
         reason = short(out)
         if code == 0:
             return answer
@@ -5734,8 +5767,7 @@ def with_health(project: Project, answer: dict, clock: dt.datetime, started=None
             step = ("Guarde em commit o que está pronto, não comece trabalho pesado e rode `mandate next` de novo em "
                     f"{HEALTH_WAIT_MINUTES} minutos")
             return {**{key: value for key, value in answer.items() if key != "spec"}, "kind": "wait", "step": step, "health": reason}
-        problem = problem or (f"passou de {HEALTH_SECONDS} s" if code is None else
-                              f"saiu com {code}" + (" sem dizer o motivo no stdout" if code == 2 else ""))
+        problem = out if code is None else f"saiu com {code}" + (" sem dizer o motivo no stdout" if code == 2 else "")
     print(f"aviso: health_command não conferiu a máquina ({printable(problem)}); o trabalho segue normal", file=sys.stderr)
     return answer
 
@@ -5757,6 +5789,9 @@ def log_stop(project: Project, clock: dt.datetime, mid: str, event: str, reason:
     for _ in range(NOTE_ATTEMPTS if path else 0):
         try:
             path.parent.mkdir(exist_ok=True)
+            if path.exists() and not path.is_file():  # abrir um pipe ficaria esperando
+                problem = "não é um arquivo comum"
+                break
             with path.open("ab+") as file:
                 file.seek(max(0, file.tell() - 1))
                 broken = file.read(1) not in (b"", b"\n")  # a última gravação parou no meio: esta linha não se junta a ela
@@ -5783,26 +5818,43 @@ def read_log_line(raw: bytes):
     return (at, *values[1:]) if at and MANDATE_ID_RE.fullmatch(values[1]) else None
 
 
+MACHINE_LOG_LIMIT = 1024 ** 2
+
+
+def end_of_log(path: Path):
+    """(as linhas do último 1 MB do registro, se ficou alguma parte de fora). OSError se ele não é um arquivo comum."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))  # sem esperar, se for um pipe
+    with os.fdopen(fd, "rb") as file:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("não é um arquivo comum")
+        start = max(0, info.st_size - MACHINE_LOG_LIMIT)
+        file.seek(start)
+        text = file.read(MACHINE_LOG_LIMIT)
+    return (text.partition(b"\n")[2] if start else text).split(b"\n"), start > 0  # a primeira linha veio cortada
+
+
 def machine_lines(project: Project, mandate: dict) -> list:
-    """As paradas deste mandato, na ordem do registro. Repetições seguidas do mesmo motivo viram uma linha, com o primeiro e o último
-    horário."""
+    """As paradas deste mandato, na ordem do registro. Repetições seguidas em que só os números mudam viram uma linha, com o primeiro e
+    o último horário e o último motivo."""
     path = machine_log(project)
     try:
-        rows = [row for row in path.read_bytes().split(b"\n") if row.strip()] if path else []
+        rows, cut = end_of_log(path) if path else ([], False)
     except FileNotFoundError:
-        rows = []
+        rows, cut = [], False
     except OSError as error:
         return [f"- o registro machine.log não pôde ser lido ({printable(error.strerror or str(error))})"]
-    entries, groups = [read_log_line(row) for row in rows], []
+    entries, groups = [read_log_line(row) for row in rows if row.strip()], []
     for at, mid, event, reason in filter(None, entries):
         if mid != mandate["id"] or at < mandate["granted_at"]:  # o número pode ser reusado, o horário não
             continue
-        if groups and groups[-1][:2] == [event, reason]:
-            groups[-1][3:] = [at, groups[-1][4] + 1]
+        kind = (event, re.sub(r"[0-9]+(?:[.,][0-9]+)*", "0", reason))
+        if groups and groups[-1][0] == kind:
+            groups[-1][1:] = [reason, groups[-1][2], at, groups[-1][4] + 1]
         else:
-            groups.append([event, reason, at, at, 1])
-    lines = []
-    for event, reason, first, last, count in groups:
+            groups.append([kind, reason, at, at, 1])
+    lines = ["- o registro passou de 1 MB, e só o fim dele foi lido: pode haver paradas mais antigas"] if cut else []
+    for (event, _), reason, first, last, count in groups:
         when = instant_text(first) + (f" a {instant_text(last)}, {count} vezes" if count > 1 else "")
         lines.append(f"- {when}: {short(one_line(STOP_EVENTS.get(event, event)), 40)} — {short(one_line(reason))}")
     unread = entries.count(None)

@@ -196,7 +196,8 @@ autonomy:
   # approvals_recheck_minutes: 30
 # Conferência da máquina: o `mandate next` roda este comando na raiz do projeto, por até 5 s. Saída 0 = normal; 1 = uma tarefa
 # pesada por vez; 2 = esperar 5 minutos. O motivo vai no stdout: a saída 2 sem nada no stdout conta como comando com defeito, e o
-# trabalho segue com um aviso, como em qualquer outro código. "" desliga. A conferência pronta está em references/machine.md:
+# trabalho segue com um aviso, como em qualquer outro código. "" desliga. Escreva entre aspas (sem elas, " #" corta o comando) e sem
+# 2>&1 (o que vai para o stderr não é o motivo). A conferência pronta está em references/machine.md:
 # health_command: "python3 <pasta da skill>/scripts/machine.py check"
 health_command: ""
 # O comando que chama o agente, usado só pelo `machine.py supervise`, que o roda como está escrito, sem acrescentar opção. Quem o
