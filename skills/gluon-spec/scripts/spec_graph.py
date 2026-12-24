@@ -4833,7 +4833,8 @@ DATE_PATTERN = r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})"
 APPROVED_CELL = rf"(?:{DATE_PATTERN}\s*(?:[,—–-]\s*)?)?(?P<name>%s)(?:\s*[,(—–].*|\s+(?:-\s+)?{DATE_PATTERN}.*)?"
 ANY_NAME = r"[^\W\d_][^,(—–]*?"  # sem `approvers`, qualquer nome vale
 AGENT_ROLE = r"(?:architect|arquitet[oa]|agente?)"
-NOT_A_NAME_RE = re.compile(rf"\b{AGENT_ROLE}\b|(?:sim|ok|aprovad[oa]|n/a|null|nenhum[a]?)\Z")
+NOT_A_NAME_RE = re.compile(rf"\b{AGENT_ROLE}\b|\b(?:sim|ok|aprovad[oa]|n/a|null|nenhum[a]?)\Z|\A\s*\Z")
+CELL_LINK_RE = re.compile(r"https://[^\s)]*")
 NOT_APPROVED_RE = re.compile(r"\?|\b(?:nao\b|recus|reprov|desaprov|rejeit|negad|negou|vetad|vetou|cancel|sem aprov|pendent|pendencia"
                              r"|aguard|falta|conferir|confirmar|em analise|talvez|a definir|tbd\b|not\b|reject|pending"
                              rf"|decidid[oa] pel[oa] {AGENT_ROLE})")
@@ -4876,10 +4877,13 @@ def approved_by_person(cell: str, names: list) -> bool:
     def plain(text):
         return " ".join(re.sub(r"[*`]", " ", norm(text)).split())
 
-    if not cell.isprintable() or INVISIBLE_RE.search(cell) or NOT_APPROVED_RE.search(plain(cell)):
+    text = plain(cell)
+    match = re.fullmatch(APPROVED_CELL % ("|".join(re.escape(plain(name)) for name in names) or ANY_NAME), text)
+    if not match or not cell.isprintable() or INVISIBLE_RE.search(cell):
         return False
-    match = re.fullmatch(APPROVED_CELL % ("|".join(re.escape(plain(name)) for name in names) or ANY_NAME), plain(cell))
-    return bool(match) and not NOT_A_NAME_RE.search(match.group("name"))
+    # O nome declarado pode conter uma dessas palavras ("Pierre Cancelier"), e o endereço do comentário também.
+    note = CELL_LINK_RE.sub(" ", text[match.end("name"):] if names else text)
+    return not NOT_APPROVED_RE.search(note) and not NOT_A_NAME_RE.search(CELL_LINK_RE.sub(" ", match.group("name")).rstrip())
 
 
 def approved_amendments(project: Project, doc: Doc) -> int:
@@ -5475,22 +5479,37 @@ def already_checked(project: Project, mandate: dict, waiting: list, clock: dt.da
 def note_check(project: Project, mandate: dict, waiting: list, clock: dt.datetime, keep: bool) -> str:
     """Anota a conferência e devolve por que não deu; "" = deu. Com `keep` falso, só descobre se daria, gravando de verdade (disco
     cheio e ambiente restrito não aparecem nas permissões) e sem deixar nada."""
-    path, temp = check_note(project), None
+    path = check_note(project)
     if path is None:
         return "sem repositório git"
-    new_folder = not path.parent.exists()
+    if path.is_dir():
+        return f"{path.name} é uma pasta"
+    note = json.dumps({**checked_wait(mandate, waiting), "at": clock.isoformat()})
+    problem = ""
+    for _ in range(NOTE_ATTEMPTS):
+        try:
+            write_note(path, note, keep)
+            return ""
+        except (FileNotFoundError, FileExistsError) as error:  # outro `mandate next` criou ou apagou a pasta neste instante
+            problem = error.strerror or str(error)
+        except OSError as error:
+            return error.strerror or str(error)
+    return problem
+
+
+NOTE_ATTEMPTS = 20  # com limite: `sdd` como arquivo ou link quebrado falha sempre do mesmo jeito
+
+
+def write_note(path: Path, note: str, keep: bool):
+    """Grava a anotação de uma vez só. Com `keep` falso, desfaz o que gravou."""
+    temp, new_folder = None, not path.parent.exists()
     try:
-        if path.is_dir():
-            return f"{path.name} é uma pasta"
         path.parent.mkdir(exist_ok=True)
         with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as file:
             temp = Path(file.name)
-            json.dump({**checked_wait(mandate, waiting), "at": clock.isoformat()}, file)
+            file.write(note)
         if keep:
             os.replace(temp, path)
-        return ""
-    except OSError as error:
-        return error.strerror or str(error)
     finally:
         with suppress(OSError):
             if temp:
