@@ -71,6 +71,7 @@ Fora do núcleo, opcionais: machine.py (não suspender, vigiar, retomar), hook d
 | SPEC-0129 | Relatório de volta e decisões a confirmar | full | feature | S | SPEC-0127 | — |
 | SPEC-0137 | Máquina ativa, vigiada e com retomada | full | feature | M | SPEC-0129 | — |
 | SPEC-0130 | Autopilot e continuação automática no Claude Code | full | feature | S | SPEC-0137 | SPEC-0127@2 |
+| SPEC-0144 | Ensaio de permissões antes do mandato | full | feature | S | SPEC-0129 | — |
 
 Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência**, na ordem da tabela, mesmo quando não dependem uma da outra. As proteções vêm antes da autonomia (thomas, 2026-12-23): o épico de segurança, SPEC-0065, entra entre a SPEC-0131 e a SPEC-0125.
 

@@ -1,18 +1,25 @@
-"""Testes de arquitetura da skill (ADR-0001). Run: python3 -m unittest discover -s tests -p test_architecture.py
+"""Testes de arquitetura da skill (ADR-0001 e ADR-0029). Run: python3 -m unittest discover -s tests -p test_architecture.py
 
 Cada regra é testada contra um exemplo que a viola e contra o código real (guarda).
 """
+import importlib.util
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from architecture_rules import (
+    adapter_findings,
     import_findings,
+    kill_by_name_findings,
     subprocess_findings,
+    system_findings,
     vendor_copy_findings,
 )
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPT = SKILL / "scripts" / "spec_graph.py"
+MACHINE = SKILL / "scripts" / "machine.py"
 SKILLS_ROOT = SKILL.parent
 # Únicas funções que podem abrir processos: git e o comando que o projeto declara no sdd-config (gate --run).
 ALLOWED_PROCESS_FUNCTIONS = ("run_git", "run_shell")
@@ -33,6 +40,19 @@ class ImportRulesTest(unittest.TestCase):
         self.assertIn("scripts/spec_graph.py:3", findings[1])
         self.assertIn("'helpers'", findings[1])
         self.assertIn("arquivo único", findings[1])
+
+    def test_modules_of_another_system_without_the_list_of_names(self):
+        """SPEC-0137:UT-01 — no Python 3.9 não há `sys.stdlib_module_names`, e o `find_spec` não acha o módulo padrão que só existe em
+        outro sistema: ele é aceito do mesmo jeito, e o pacote de terceiro continua apontado."""
+        real = importlib.util.find_spec
+        system_only = ("msvcrt", "winreg", "winsound", "_winapi", "fcntl", "termios", "pwd", "grp", "resource")
+        source = "".join(f"import {name}\n" for name in ("json", *system_only, "pacote_de_terceiro"))
+        with mock.patch.object(sys, "stdlib_module_names", None, create=True), \
+                mock.patch.object(sys, "builtin_module_names", ("sys",)), \
+                mock.patch.object(importlib.util, "find_spec", lambda name: None if name in system_only else real(name)):
+            findings = import_findings(source, "x.py")
+        self.assertEqual(len(findings), 1, report(findings))
+        self.assertIn("'pacote_de_terceiro'", findings[0])
 
     def test_script_imports_only_standard_library(self):
         """SPEC-0001:UT-02 (guarda)"""
@@ -83,6 +103,49 @@ class VendorCopyRulesTest(unittest.TestCase):
         for path in sorted(SKILLS_ROOT.rglob("*.py")):
             rel = path.relative_to(SKILLS_ROOT.parent).as_posix()
             findings += vendor_copy_findings(path.read_text(encoding="utf-8"), rel)
+        self.assertEqual(findings, [], report(findings))
+
+
+class MachineRulesTest(unittest.TestCase):
+    """O machine.py é o adaptador: conhece o núcleo, e o núcleo não o conhece (ADR-0029; SPEC-0137, esclarecimento m)."""
+
+    def test_only_the_core_can_be_imported(self):
+        """SPEC-0137:UT-01 (guarda) — a regra aceita o spec_graph e aponta terceiros, outro módulo local e import relativo."""
+        source = "import os\nimport spec_graph as sg\nimport psutil\nfrom helpers import x\nfrom . import spec_graph\n"
+        findings = import_findings(source, "scripts/machine.py", ["spec_graph", "helpers"], allowed=["spec_graph"])
+        self.assertEqual(len(findings), 3, report(findings))
+        for finding, number, name in zip(findings, (3, 4, 5), ("psutil", "helpers", ".")):
+            self.assertIn(f"scripts/machine.py:{number}", finding)
+            self.assertIn(f"'{name}", finding)
+
+    def test_the_script_follows_the_rules(self):
+        """SPEC-0137:UT-01 — o machine.py só importa a biblioteca padrão e o spec_graph.py, que ele usa, e não encerra por nome."""
+        self.assertTrue(MACHINE.is_file(), "scripts/machine.py ainda não existe")
+        source = MACHINE.read_text(encoding="utf-8")
+        local = [path.stem for path in MACHINE.parent.glob("*.py") if path != MACHINE]
+        findings = import_findings(source, "scripts/machine.py", local, allowed=["spec_graph"])
+        findings += kill_by_name_findings(source, "scripts/machine.py")
+        self.assertEqual(findings, [], report(findings))
+        self.assertRegex(source, r"(?m)^\s*(?:import|from) spec_graph\b", "lê configuração, mandato e pasta do git pelo núcleo")
+
+    def test_citations_are_reported(self):
+        """SPEC-0137:UT-01 (guarda) — sistema, programa de sistema, adaptador e encerrar por nome são apontados; o resto, não."""
+        for text in ("# no Linux", "roda no macOS", "if sys.platform:", "x = platform.system()", '["systemd-inhibit"]', "open('/proc/meminfo')",
+                     "caffeinate -i", "No Windows, use"):
+            with self.subTest(text):
+                self.assertTrue(system_findings(f"a\n{text}\n", "x.py"))
+                self.assertIn("x.py:2", system_findings(f"a\n{text}\n", "x.py")[0])
+        for text in ("import machine\n", "from machine import check\n", 'help="machine.py check"'):
+            self.assertEqual(len(adapter_findings(text, "x.py")), 1, text)
+        for text in ('config.get("machine")', '"machine.log"', "# process state machine", "machine:\n  max_swap_pct: 90"):
+            self.assertEqual(system_findings(text, "x.py") + adapter_findings(text, "x.py"), [], text)
+        self.assertEqual(len(kill_by_name_findings("a\nrun(['pkill', 'agente'])", "x.py")), 1)
+
+    def test_the_core_does_not_know_the_system(self):
+        """SPEC-0137:UT-01 (guarda) — o spec_graph.py não cita o machine.py, e nem ele nem o SKILL.md citam sistema operacional."""
+        source = SCRIPT.read_text(encoding="utf-8")
+        findings = adapter_findings(source, "scripts/spec_graph.py") + system_findings(source, "scripts/spec_graph.py")
+        findings += system_findings((SKILL / "SKILL.md").read_text(encoding="utf-8"), "SKILL.md")
         self.assertEqual(findings, [], report(findings))
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 import sys
 import sysconfig
 from collections.abc import Iterable
@@ -16,10 +17,24 @@ RULE_STDLIB = "só biblioteca padrão"
 RULE_SINGLE_FILE = "arquivo único"
 RULE_PROCESS = "processos só git ou comando do sdd-config"
 RULE_VENDOR_COPY = "skills/ não carrega a cópia do vendor"
+RULE_AGNOSTIC = "o núcleo não cita sistema operacional nem o adaptador (ADR-0029)"
+RULE_OWN_PROCESSES = "só encerra processo que iniciou"
+# Sistema operacional, programa ou arquivo de sistema, e o jeito de perguntar em qual deles o script roda.
+SYSTEM_RE = re.compile(
+    r"\b(?:linux|macos|mac os|os x|darwin|windows|win32|systemd(?:-inhibit)?|caffeinate|SetThreadExecutionState|powershell|vm_stat|"
+    r"pmset|sysctl|upower|meminfo|ctypes|winreg)\b|/proc/|/sys/class|\bsys\.platform\b|\bplatform\.system\b|\bos\.uname\b", re.IGNORECASE)
+ADAPTER_RE = re.compile(r"\bmachine\.py\b|^\s*(?:import|from)\s+machine\b", re.MULTILINE)
+# A única citação que já existia: a docstring que explica dois nomes para a mesma pasta (modo privado).
+KNOWN_CITATIONS = ("no macOS, o caminho sem o prefixo /private",)
+KILL_BY_NAME_RE = re.compile(r"\b(?:pkill|killall|taskkill|pgrep|pidof)\b")
 PROCESS_CALLS = {
     "subprocess": {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"},
     "os": {"system", "popen", "execv", "execve", "execvp", "execvpe", "spawnv", "spawnve", "spawnvp", "spawnvpe"},
 }
+# Módulos padrão que só existem em um sistema. Sem `sys.stdlib_module_names` (Python 3.9), o `find_spec` só acha os do sistema em que o
+# teste roda, e o import protegido por try/except para o outro sistema pareceria um pacote de terceiro.
+SYSTEM_ONLY_STDLIB = {"msvcrt", "winreg", "winsound", "_winapi",  # Windows
+                      "fcntl", "termios", "pwd", "grp", "resource", "syslog"}  # Linux e macOS
 
 
 def is_stdlib(name: str) -> bool:
@@ -28,6 +43,8 @@ def is_stdlib(name: str) -> bool:
     names = getattr(sys, "stdlib_module_names", None)  # Python 3.10+
     if names is not None:
         return name in names
+    if name in SYSTEM_ONLY_STDLIB:
+        return True
     spec = importlib.util.find_spec(name)
     if spec is None or spec.origin is None:
         return False
@@ -38,9 +55,9 @@ def is_stdlib(name: str) -> bool:
     return stdlib in origin.parents and "site-packages" not in origin.parts
 
 
-def import_findings(source: str, filename: str, local_modules: Iterable[str] = ()) -> list[str]:
-    """Imports fora da biblioteca padrão ou de módulos locais (o script é arquivo único)."""
-    local = set(local_modules)
+def import_findings(source: str, filename: str, local_modules: Iterable[str] = (), allowed: Iterable[str] = ()) -> list[str]:
+    """Imports fora da biblioteca padrão ou de módulos locais (o script é arquivo único), salvo os `allowed`."""
+    local, allowed = set(local_modules), set(allowed)
     findings = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
@@ -56,6 +73,8 @@ def import_findings(source: str, filename: str, local_modules: Iterable[str] = (
             continue
         for name in names:
             top = name.split(".")[0]
+            if name in allowed:
+                continue
             if top in local:
                 message = f"{filename}:{node.lineno} — {RULE_SINGLE_FILE} — import de módulo local '{top}'"
                 findings.append((node.lineno, message))
@@ -126,3 +145,24 @@ def vendor_copy_findings(source: str, filename: str) -> list[str]:
             if module == "tools.sdd" or module.startswith("tools.sdd."):
                 findings.append((node.lineno, f"{filename}:{node.lineno} — {RULE_VENDOR_COPY} — import de '{module}'"))
     return [message for _, message in sorted(findings)]
+
+
+def _text_findings(pattern: re.Pattern, rule: str, text: str, filename: str) -> list[str]:
+    return [f"{filename}:{text.count(chr(10), 0, match.start()) + 1} — {rule} — '{match.group().strip()}'"
+            for match in pattern.finditer(text)]
+
+
+def system_findings(text: str, filename: str) -> list[str]:
+    """Citações de sistema operacional ou de programa de sistema no núcleo, fora as que já existiam."""
+    for known in KNOWN_CITATIONS:
+        text = text.replace(known, "")
+    return _text_findings(SYSTEM_RE, RULE_AGNOSTIC, text, filename)
+
+
+def adapter_findings(text: str, filename: str) -> list[str]:
+    """Citação ou import do machine.py."""
+    return _text_findings(ADAPTER_RE, RULE_AGNOSTIC, text, filename)
+
+
+def kill_by_name_findings(text: str, filename: str) -> list[str]:
+    return _text_findings(KILL_BY_NAME_RE, RULE_OWN_PROCESSES, text, filename)
