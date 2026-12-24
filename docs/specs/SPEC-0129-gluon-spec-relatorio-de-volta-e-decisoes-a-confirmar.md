@@ -163,8 +163,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
 - [x] Red: UT-01 a UT-10 e IT-01, com a tag `SPEC-0129:<ID>`, falhando pelo motivo certo
-- [ ] Green: `mandate decide`, `confirm`, `revert` e `report`, e as decisões no corpo do PR
-- [ ] Green: documentação da skill (o CHANGELOG sai no PR de versão)
+- [x] Green: `mandate decide`, `confirm`, `revert` e `report`, e as decisões no corpo do PR
+- [x] Green: documentação da skill (o CHANGELOG sai no PR de versão)
 
 **Fase final: integração e documentação**
 - [ ] Validar: lint, suíte e arquitetura (G2/G3)
@@ -198,14 +198,14 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
 | ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
 |---|---|---|---|---|---|---|---|---|
-| ACH-01 | 2026-12-24T02:26:20Z | review | major | resposta-que-engana | bdb2664: report de mandato vencido ou encerrado ainda manda o agente fazer o merge, e o bloco 1 diz "nada" |  |  |  |
-| ACH-02 | 2026-12-24T02:26:20Z | review | major | merge-sem-autorizacao | bdb2664: decisão revertida deixa de segurar o merge quando outro impedimento só cita o DEC-NN |  |  |  |
-| ACH-03 | 2026-12-24T02:26:21Z | review | major | decisao-sem-prova | bdb2664: --undo com só pontuação, caractere invisível ou "N.A." é aceito |  |  |  |
-| ACH-04 | 2026-12-24T02:26:21Z | review | minor | doc-incompleta | bdb2664: conflito de merge entre duas cópias do mandato não tem saída documentada |  |  |  |
-| ACH-05 | 2026-12-24T02:26:22Z | review | minor | decisao-sem-prova | bdb2664: opções iguais disfarçadas em pesquisa; .git e o próprio mandato aceitos como fonte de padrao |  |  |  |
-| ACH-06 | 2026-12-24T02:26:22Z | review | minor | resposta-que-engana | bdb2664: report junta PRs que a evidência só cita, soma espera anterior ao mandato sem dizer, e o motivo do G5 ou H2 em N/A não diz a saída |  |  |  |
-| ACH-07 | 2026-12-24T02:26:22Z | review | minor | efeito-colateral | bdb2664: gravar decisão em mandato com CRLF troca o arquivo todo para LF |  |  |  |
-| ACH-08 | 2026-12-24T02:26:22Z | review | minor | regra-sem-teste | bdb2664: 28 de 33 quebras propositais passam pelos testes de decisões, 14 delas de segurança |  |  |  |
+| ACH-01 | 2026-12-24T02:26:20Z | review | major | resposta-que-engana | bdb2664: report de mandato vencido ou encerrado ainda manda o agente fazer o merge, e o bloco 1 diz "nada" | teste:skills/gluon-spec/tests/test_decisions.py::test_the_missing_merge_is_for_the_person_after_the_mandate | falhou em 9aa8487, antes da correção; passa em 512b1bf (outra cópia: test_a_mandate_ended_in_another_copy_does_not_allow_the_merge) (manual) | 2027-06-22 |
+| ACH-02 | 2026-12-24T02:26:20Z | review | major | merge-sem-autorizacao | bdb2664: decisão revertida deixa de segurar o merge quando outro impedimento só cita o DEC-NN | teste:skills/gluon-spec/tests/test_decisions.py::test_only_the_impediment_of_the_revert_counts | falhou em 9aa8487, antes da correção; passa em 512b1bf (manual) | 2027-06-22 |
+| ACH-03 | 2026-12-24T02:26:21Z | review | major | decisao-sem-prova | bdb2664: --undo com só pontuação, caractere invisível ou "N.A." é aceito | teste:skills/gluon-spec/tests/test_decisions.py::test_a_disguised_no_is_not_a_way_to_undo | falhou em 9aa8487, antes da correção; passa em 512b1bf (manual) | 2027-06-22 |
+| ACH-04 | 2026-12-24T02:26:21Z | review | minor | doc-incompleta | bdb2664: conflito de merge entre duas cópias do mandato não tem saída documentada | teste:skills/gluon-spec/tests/test_decisions.py::test_how_to_solve_the_conflict_of_the_mandate | falhou em 9aa8487, antes da correção; passa em 512b1bf (merge real: test_a_real_merge_of_two_copies) (manual) | 2027-06-22 |
+| ACH-05 | 2026-12-24T02:26:22Z | review | minor | decisao-sem-prova | bdb2664: opções iguais disfarçadas em pesquisa; .git e o próprio mandato aceitos como fonte de padrao | teste:skills/gluon-spec/tests/test_decisions.py::test_disguised_equal_options_are_one_option | falhou em 9aa8487, antes da correção; passa em 512b1bf (fontes: test_the_records_of_the_tool_are_not_a_pattern) (manual) | 2027-06-22 |
+| ACH-06 | 2026-12-24T02:26:22Z | review | minor | resposta-que-engana | bdb2664: report junta PRs que a evidência só cita, soma espera anterior ao mandato sem dizer, e o motivo do G5 ou H2 em N/A não diz a saída | teste:skills/gluon-spec/tests/test_decisions.py::test_the_pr_comes_only_from_the_deploy | falhou em 9aa8487, antes da correção; passa em 512b1bf (título: test_the_title_says_the_wait_includes_the_time_before_the_mandate; N/A: test_the_merge_without_a_real_gate_is_for_the_person) (manual) | 2027-06-22 |
+| ACH-07 | 2026-12-24T02:26:22Z | review | minor | efeito-colateral | bdb2664: gravar decisão em mandato com CRLF troca o arquivo todo para LF | teste:skills/gluon-spec/tests/test_decisions.py::test_the_line_endings_are_kept | falhou em 9aa8487, antes da correção; passa em 512b1bf (manual) | 2027-06-22 |
+| ACH-08 | 2026-12-24T02:26:22Z | review | minor | regra-sem-teste | bdb2664: 28 de 33 quebras propositais passam pelos testes de decisões, 14 delas de segurança | teste:skills/gluon-spec/tests/test_decisions.py::test_a_decision_without_who_confirmed_is_not_confirmed | falha com a regra quebrada de propósito numa cópia, como as outras guardas de 9aa8487; passa em 9aa8487 (manual) | 2027-06-22 |
 
 ## 14. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
