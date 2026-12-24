@@ -3,7 +3,7 @@ id: SPEC-0124
 title: "gluon-spec: modo autônomo, o trabalho segue dentro de um mandato enquanto a pessoa está fora"
 tier: epic
 type: feature
-status: approved
+status: implemented
 created: 2026-12-23
 depends_on: []
 adrs: [ADR-0029, ADR-0031]
@@ -94,14 +94,14 @@ Todas mexem no `spec_graph.py` ou nos testes dele, então andam **em sequência*
 - **O agente para e pede permissão.** O mandato não resolve isso. Mitigação: checagem antes de a pessoa sair (SPEC-0130).
 
 ## 7. Critérios de Aceite do Épico
-- [ ] Dois PRs de specs diferentes entram na base, em sequência, sem conflito de índice ou versão — SPEC-0125:IT-02
-- [ ] Uma mudança em um módulo roda só a suíte dele no G2 e todas no G5 — SPEC-0126:IT-01
-- [ ] Um achado grave reprova o G4 até ter proteção provada — SPEC-0131:IT-01
-- [ ] Um mandato anda de spec em spec, pula a que travou e para no prazo — SPEC-0127:IT-01
-- [ ] Specs são aprovadas em lote, e contrato mudado depois do H1 é acusado — SPEC-0128:IT-01
-- [ ] O relatório mostra o que está pronto, o que travou e o que precisa da pessoa — SPEC-0129:IT-01
-- [ ] Um agente morto no meio do trabalho é chamado de novo e continua na mesma spec, sem perder mudança — SPEC-0137:IT-02
-- [ ] No Claude Code, o trabalho continua enquanto o mandato está ativo e para com ele — SPEC-0130:IT-01
+- [x] Dois PRs de specs diferentes entram na base, em sequência, sem conflito de índice ou versão — SPEC-0125:IT-02
+- [x] Uma mudança em um módulo roda só a suíte dele no G2 e todas no G5 — SPEC-0126:IT-01
+- [x] Um achado grave reprova o G4 até ter proteção provada — SPEC-0131:IT-01
+- [x] Um mandato anda de spec em spec, pula a que travou e para no prazo — SPEC-0127:IT-01
+- [x] Specs são aprovadas em lote, e contrato mudado depois do H1 é acusado — SPEC-0128:IT-01
+- [x] O relatório mostra o que está pronto, o que travou e o que precisa da pessoa — SPEC-0129:IT-01
+- [x] Um agente morto no meio do trabalho é chamado de novo e continua na mesma spec, sem perder mudança — SPEC-0137:IT-02
+- [x] No Claude Code, o trabalho continua enquanto o mandato está ativo e para com ele — SPEC-0130:IT-01
 
 ## 8. Questões em Aberto
 - [x] H1 provisório para specs criadas na ausência? — Não; aprovação em lote e por comentário (thomas, 2026-12-23)
@@ -117,6 +117,38 @@ Uma aprovação humana cobre o épico e as specs filhas apresentadas junto com e
 
 ## 11. Relatório de Entrega
 <!-- Preenchido ao fechar o épico: o que foi entregue, como (ondas e deploys com versão/data), resultado dos critérios de aceite com os testes que os provam, métricas pós-release, pendências como novas specs. `spec_graph.py report SPEC-0124` ajuda a montar. -->
+
+### O que foi entregue
+O modo autônomo. A pessoa diz o objetivo e o prazo, autoriza e sai; o agente segue de spec em spec, com os mesmos gates, e na volta ela lê um relatório curto. Nada muda para quem não abre um mandato.
+
+- **Base mais rápida:** PRs sem conflito de índice e versão (SPEC-0125), só os testes afetados até o G5 (SPEC-0126) e achado grave que vira proteção (SPEC-0131).
+- **Mandato:** objetivo, escopo e prazo num arquivo, e o próximo passo por comando (SPEC-0127); aprovação em lote e por comentário (SPEC-0128); relatório de volta (SPEC-0129).
+- **Trabalho que não para:** máquina ativa, vigiada e com retomada (SPEC-0137); ensaio de permissões antes de sair (SPEC-0144); `/fermion:autopilot` e continuação automática no Claude Code (SPEC-0130).
+
+### Como foi entregue
+- As nove filhas entraram na `main` por PR, cada uma com revisão independente e a suíte completa. As últimas vieram nos PRs #111 (SPEC-0137), #112 (SPEC-0144) e #114 (SPEC-0130), em 2026-12-24.
+- **Versão:** plugin `fermion` 2026.12.15 e gluon-spec 2026.12.8, no PR #115, em 2026-12-24.
+- A SPEC-0143 (CI em grupos paralelos, PR #113) não é filha deste épico, mas foi necessária: a CI passava do limite de 25 min.
+
+### Critérios de aceite
+| Critério | Prova |
+|---|---|
+| PRs sem conflito de índice ou versão | SPEC-0125:IT-02 PASS; G5 em aced9bc |
+| Só a suíte afetada no G2 e todas no G5 | SPEC-0126:IT-01 PASS; G5 em b74cdf2 |
+| Achado grave reprova até ter proteção | SPEC-0131:IT-01 PASS; G5 em 69ed4d3 |
+| Mandato anda, pula a spec travada e para no prazo | SPEC-0127:IT-01 PASS; G5 em 5f67079 |
+| Aprovação em lote, com contrato mudado acusado | SPEC-0128:IT-01 PASS; G5 em 32d3ee6 |
+| Relatório com pronto, travado e o que precisa da pessoa | SPEC-0129:IT-01 PASS; G5 em cac73cb |
+| Agente morto é chamado de novo e continua na mesma spec | SPEC-0137:IT-02 PASS; G5 em 6a66594 |
+| No Claude Code, continua com o mandato e para com ele | SPEC-0130:IT-01 PASS; G5 em c79f9b8 |
+
+### Métricas pós-release
+Ainda sem números: saem dos três primeiros mandatos, como diz a seção 5.
+
+### Pendências
+- **Primeiro mandato inteiro numa sessão real,** do "sim" da pessoa até o PR. Até aqui, o comando e o hook foram testados separados numa sessão real do Claude Code.
+- **Para o thomas conferir:** as decisões marcadas nas filhas como tomadas pelo Architect no modo autônomo, entre elas a Emenda v2 da SPEC-0130.
+- **Propostas de spec:** a marca do piloto não valer em cópia da pasta nem em mandato futuro de mesmo número; `approve --by` recusar nome de agente; `machine.keep_awake_command`, para manter também a tela acesa.
 
 ## 12. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
