@@ -5,7 +5,7 @@ tier: full
 type: feature
 user_facing: false
 security: [acesso]
-status: in-progress
+status: implemented
 created: 2026-12-24
 parent: SPEC-0124
 depends_on: [SPEC-0129]
@@ -167,8 +167,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 **Fase final: integração e documentação**
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 12. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência (comando + resultado, SHA, execução de CI, veredito). -->
@@ -182,7 +182,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 4b3d0fa | 2026-12-24 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-24 |
 | G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-24 |
-| G7 Pronto & Docs | PENDING | | |
+| G7 Pronto & Docs | PASS | Relatório de Entrega e Definição de Pronto: ok — 791ce3f | 2026-12-24 |
 
 ### Histórico de reprovações
 - G4 FAIL 2026-12-24 — CHANGES_REQUESTED em 0edda4d: 3 majors (comandos perigosos comuns aceitos em ensaiar) e 7 minors — f80373f
@@ -261,7 +261,7 @@ N/A — `type: feature`. Red em 0016133 (G1) e nas rodadas de revisão (fcfddd7,
 ### Definição de Pronto
 - [x] Todos os testes do plano passando e listados na Verificação
 - [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
-- [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
+- [x] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
 - [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
@@ -272,7 +272,7 @@ N/A — `type: feature`. Red em 0016133 (G1) e nas rodadas de revisão (fcfddd7,
 - [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 4b3d0fa.
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 4b3d0fa; CI verde no PR #112 em e5ce2f4 (`ci`, com os grupos em 3.9 e 3.15, e `sdd`, execuções 51599326687 e 51599326781).
 
 ### Pendências
 - SPEC-0130 (aprovada) usa o `mandate rehearse` na checagem do `/fermion:autopilot`.
