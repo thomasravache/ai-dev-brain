@@ -66,8 +66,8 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 - [x] Green: `ci.yml` com os grupos em paralelo e o job final `ci`
 - [x] Validar: lint, suíte e arquitetura (G2/G3)
 - [x] Review independente (G4)
-- [ ] Integração + CI verde (G5) e H2
-- [ ] Relatório de Entrega (G7)
+- [x] Integração + CI verde (G5) e H2
+- [x] Relatório de Entrega (G7)
 
 ## 8. Registro de Gates
 <!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
@@ -123,7 +123,7 @@ N/A — `type: feature`. Red em 8ad50f6 (G1); green em 4a148ae (G2).
 
 ### Definição de Pronto
 - [x] Teste de regressão falhou antes e passa depois da correção
-- [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
+- [x] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
 - [x] Review independente sem achados blocker/major (G4)
 - [x] Padrão existente mantido
 - [x] Disponível no ambiente-alvo via pipeline (G6)
@@ -131,7 +131,7 @@ N/A — `type: feature`. Red em 8ad50f6 (G1); green em 4a148ae (G2).
 - [x] Outras ocorrências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-Sem deploy: a CI nova vale a partir do próprio PR. G5 PASS em 0c7c246.
+Sem deploy: a CI nova vale a partir do próprio PR. G5 PASS em 0c7c246; CI verde no PR #113 em 0c7c246 (`ci`, com os grupos em 3.9 e 3.15, e `sdd`, execuções 51598664860 e 51598664929).
 
 ### Pendências
 - A `main` não tem proteção: um `ci` vermelho não impede o merge sozinho. Fica como decisão do thomas.
