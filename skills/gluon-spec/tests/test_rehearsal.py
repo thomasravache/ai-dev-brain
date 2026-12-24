@@ -11,13 +11,14 @@ O que o contrato não fixa, e os testes combinam ou a seção 15 da spec esclare
 - no `--json`, `command` é o texto exato, que o `--record` aceita; o que o terminal não mostraria sai escapado no próprio JSON;
 - enviar a branch, abrir o PR e o merge são itens de "só mostrar", com `command` nulo, que citam as specs do escopo;
 - o mesmo comando numa chave de "ensaiar" e noutra de "só mostrar" fica em "só mostrar";
-- só a forma simples é ensaiada (letras v a y e ee a gg da seção 15);
+- só a forma simples é ensaiada (letras v a y, ee a gg, ii e ll da seção 15);
 - a trava do `--record`, se for um arquivo, termina em `.lock`, pode ficar na pasta da anotação e vale durante o `os.replace`;
 - o texto de `deploy_staging` ou `deploy_production` nunca fica em "ensaiar", nem repetido em outra chave;
 - sem poder gravar a anotação, `--record` diz por quê e sai com 1; a lista sai do mesmo jeito, com aviso no stderr.
 """
 import contextlib
 import datetime as dt
+import errno
 import json
 import os
 import re
@@ -30,9 +31,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+try:
+    import fcntl
+except ImportError:  # sistema sem trava de arquivo deste tipo
+    fcntl = None
+
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import test_mandate
+from test_approvals import change
 from test_decisions import DecisionTest, unprintable
 from test_mandate import (
     AS_ROOT,
@@ -132,6 +139,22 @@ NOT_SIMPLE = {
     "subcomando que não é de leitura": ("git stash drop", "git checkout -- .", "git tag v1", "git branch -D antiga", "git remote add x y", "git -C sub restore .",
                                         "kubectl scale deployment/a --replicas=0", "kubectl -n web exec a ls", "helm rollback app", "terraform state mv a b",
                                         "terraform import a b", "tofu taint a", "pulumi up"),
+    "compose com hífen": ("docker-compose down -v", 'docker-compose exec -T db python -c "x()"', "podman-compose up", "docker-compose ps",
+                          "ruff check . && docker-compose up", "/usr/local/bin/docker-compose up"),
+    "executor que esconde o programa": ("mise exec -- aws s3 ls", "direnv exec . aws s3 ls", "cross-env CI=1 vercel", "npx dotenv -- vercel",
+                                        "yarn workspace web vercel", "mise x -- gh pr checks", "npx cross-env CI=1 vercel", "cross-env A=1 B=2 vercel",
+                                        'cross-env CI=1 node -e "y()"', "direnv exec . sudo ruff check .", "ruff check . && mise exec -- aws s3 ls",
+                                        "yarn workspace web docker-compose up", "mise exec -- git push"),
+    "executor com opção no meio ou com texto": ("npx --yes vercel", "npx -c 'vercel'", 'npx -c "vercel --yes"', "npx --yes -p vercel vercel",
+                                                "pnpm dlx --silent vercel", "uv run --quiet aws s3 ls", "npx --yes node -e 1+1"),
+    "palavra de risco em português": ("make enviar", "npm run publicar", "make mesclar-tudo", "./scripts/implantar.sh", "make subir", "npm run apagar:cache",
+                                      "python3 scripts/excluir_dados.py", "make removerTudo", "./gradlew limpar"),
+    "opção de risco": ("make imagem -- --push", "npm run site -- --prod", "npm run site -- --prod=true", "./tools/imagem.sh --push=true",
+                       "python3 tools/site.py --prod"),
+    "palavra de risco no valor de uma atribuição": ("ALVO=deploy make site", "CI=1 ALVO=publicar npm run site", "env ALVO=deploy make site",
+                                                    "ruff check . && ALVO='site deploy' make site"),
+    "verificação comum com outra coisa": ("php artisan migrate", "php artisan", "deno task deploy", "deno task publicar-docs", 'node --check x.js -e "y()"',
+                                          'node --test -e "y()"', 'php -l src/x.php -r "y();"'),
 }
 
 # Lint e arquitetura de verdade, em várias linguagens: é para isto que o ensaio existe.
@@ -150,15 +173,23 @@ SIMPLE = ("ruff check .", "uvx ruff@0.17.0 check", "uv run mypy src", "uvx --fro
           "env CI=1 ruff check .", "nice ruff check .", "time ruff check .", "timeout 60 ruff check .", "kubectl diff -f k8s/", "git diff --exit-code",
           'pytest -k "a|b"', "pytest -k 'a|b'", 'pytest -k "(a or b) & c; d > e"', "semgrep --pattern '$X' .", "semgrep --pattern '$X == $(Y) `z`' .",
           "deno lint", "deno check mod.ts", "deno fmt --check", "deno test", "bun run lint", "bun test", "npx bun run lint",
-          "shellcheck scripts/*.sh", "ruff check src/?.py tests/[ab]*.py")
+          "shellcheck scripts/*.sh", "ruff check src/?.py tests/[ab]*.py",
+          "cross-env CI=1 eslint .", "yarn workspace web lint", "mise exec -- ruff check .",
+          "php artisan test", "php -l src/x.php", "node --check x.js", "node --test", "deno task lint", "ALVO=site make lint")
 
 # O que enganaria quem lê a tela: entre "antesNN" e "depoisNN" há um caractere que o terminal não mostra como é.
 HIDDEN = {"quebra de linha": "\n", "retorno de carro": "\r", "CRLF": "\r\n", "tabulação": "\t", "sequência ANSI": "\x1b[2K\x1b[1A\x1b[32m",
           "apagar para trás": "\b\b\b", "nulo": "\0", "largura zero": "\u200b", "texto ao contrário": "\u202e",
           "separador de linha": "\u2028", "próxima linha": "\x85", "hífen invisível": "\u00ad",
-          "seletor de variação": "\ufe0f", "seletor de variação suplementar": "\U000e0100", "nota musical vazia": "\U0001d159",
+          "seletor de variação": "\ufe0f", "seletor de variação suplementar": "\U000e0100",
+          "último seletor suplementar": "\U000e01ef", "nota musical vazia": "\U0001d159",
           "preenchimento khitan": "\U00016fe4",
           "outro título": "\nSó mostrar\n", "outro item": "\n- SPEC-0099 espera o H1\n"}
+
+# Um nome de pessoa pode ter os seletores ideográficos; os outros invisíveis fariam a célula mostrar um nome e guardar outro.
+NAMES = ("辻\U000e0100 健", "健\U000e01ef", "葛\U000e0101城 舞")
+NOT_IN_A_NAME = ("\u034f", "\u115f", "\u1160", "\u17b4", "\u17b5", "\u180b", "\u180f", "\u2800", "\u3164", "\ufe00", "\ufe0f", "\uffa0",
+                 "\U00016fe4", "\U0001d159")
 
 # Texto visível: sai igual ao da configuração, sem corte nem aspas a mais, esteja no grupo que estiver.
 PLAIN = ("grep -rnE '\\.(py|md)$' \"src/ação e reação\"", "test 1 -lt 2 # confere <src> & [x] | cat", "echo \"$HOME\" `pwd` {a,b}")
@@ -922,6 +953,7 @@ class RecordTest(RehearsalTest):
         self.record(LINT, "refused")
         before = self.note_path().read_bytes()
         running = self.hold(SHORT_TEST)
+        self.assertEqual(self.rehearse().stderr, "", "a lista só lê: outro `--record` no meio não é motivo de aviso")
         out = self.bounded("rehearse", f"--record={LINT}", "--result=ok", prepare=FAST)
         self.assertEqual(out.returncode, 1, seen(out))
         self.assertTrue(out.stderr.strip())
@@ -966,6 +998,53 @@ class RecordTest(RehearsalTest):
                 finally:
                     undo()
 
+    def lock_path(self) -> Path:
+        """A trava que um `--record` deixa na pasta da anotação."""
+        self.record(SHORT_TEST, "refused")
+        found = list(self.note_path().parent.glob("*.lock"))
+        self.assertEqual(len(found), 1, "preparo do teste: a trava é um arquivo `.lock`")
+        return found[0]
+
+    def test_a_lock_that_does_not_open(self):
+        """SPEC-0144:UT-04 — com uma pasta ou um arquivo sem acesso no lugar da trava, a lista avisa antes, e o `--record` sai com 1."""
+        lock = self.lock_path()
+        self.assertEqual(self.rehearse().stderr, "", "com a trava no lugar, sem aviso")
+        cases = [("pasta no lugar", lambda: (lock.unlink(), lock.mkdir()), lambda: (lock.rmdir(), lock.touch()))]
+        if not AS_ROOT:
+            cases.append(("sem acesso", lambda: lock.chmod(0), lambda: lock.chmod(0o600)))
+        for label, prepare, undo in cases:
+            with self.subTest(label):
+                prepare()
+                try:
+                    self.assert_not_recorded(self.try_record(LINT))
+                    self.assert_last(SHORT_TEST, "refused", msg="o que já estava anotado continua")
+                finally:
+                    undo()
+                self.assertEqual(self.rehearse().stderr, "", "de volta ao normal, sem aviso")
+
+    def assert_recorded_without_a_lock(self):
+        """Os dois resultados ficam, e a lista não promete problema."""
+        self.record(SHORT_TEST, "refused")
+        self.record(LINT)
+        self.assertEqual(self.rehearse().stderr, "")
+        self.assert_last(LINT, "ok")
+        self.assert_last(SHORT_TEST, "refused", msg="um resultado não apaga o outro")
+        self.assertEqual(list(self.kept()), ["rehearsal.json"], "sem arquivo provisório")
+
+    @unittest.skipUnless(fcntl, "sem fcntl neste sistema")
+    def test_a_file_system_without_locks(self):
+        """SPEC-0144:UT-04 — se o sistema de arquivos não aceita trava, o `--record` grava sem ela e sai com 0."""
+        for name in ("ENOLCK", "EOPNOTSUPP", "ENOSYS"):
+            code = getattr(errno, name)
+            with self.subTest(name), mock.patch.object(fcntl, "flock", side_effect=OSError(code, os.strerror(code))):
+                self.assert_recorded_without_a_lock()
+                self.note_path().unlink()
+
+    def test_a_system_without_locks(self):
+        """SPEC-0144:UT-04 — (guarda) num sistema sem `fcntl` nem `msvcrt`, o `--record` grava sem trava e sai com 0."""
+        with mock.patch.dict(sys.modules, fcntl=None, msvcrt=None):
+            self.assert_recorded_without_a_lock()
+
     @unittest.skipIf(AS_ROOT, "o root grava em qualquer pasta")
     def test_without_permission_to_write(self):
         """SPEC-0144:UT-04 — pasta sem permissão de escrita: idem, e a anotação que já existe continua valendo."""
@@ -1005,6 +1084,60 @@ class RecordTest(RehearsalTest):
             self.assertNotIn(LINT, warning)
             self.assertIn(SHORT_TEST, warning)
             self.assertIn(SHORT_TEST, self.needs_you(p))
+
+
+# ---------------------------------------------------------------- UT-01: os invisíveis fora do ensaio
+
+class NameTest(RehearsalTest):
+    """Os seletores ideográficos só mudam o ensaio; os outros invisíveis também valem para nomes e decisões."""
+
+    def sign(self, name: str):
+        """A SPEC-0001 com o contrato mudado depois do H1 e uma emenda aprovada por `name`."""
+        self.p = self.project()
+        self.wait(FIRST)
+        self.approved(FIRST)
+        change(self.p, FIRST, lambda text: text.replace("| entrada inválida |", "| entrada vazia |", 1))
+        self.amend(FIRST, f"{name}, 2026-03-10")
+
+    def test_a_name_with_an_ideographic_selector(self):
+        """SPEC-0144:UT-01 — U+E0100 a U+E01EF fazem parte de nomes: valem em "Aprovado por" e no `approve --by`, sem perder nada."""
+        for name in NAMES:
+            with self.subTest(name.encode("unicode_escape").decode()):
+                self.sign(name)
+                self.assert_valid("a emenda tem a aprovação de uma pessoa")
+                self.approved(FIRST, by=name)
+                self.wait(SECOND_SPEC)
+                self.approved(SECOND_SPEC, by=name)
+                self.assertIn(name, self.p.path(SECOND_SPEC).read_text(encoding="utf-8"))
+                self.assert_valid()
+
+    def test_the_other_invisible_characters_are_refused_in_a_name(self):
+        """SPEC-0144:UT-01 — (guarda) os outros caracteres sem desenho continuam recusados em "Aprovado por"."""
+        self.sign("ana")
+        text = self.p.path(FIRST).read_text(encoding="utf-8")
+        self.approved(FIRST)
+        for hidden in NOT_IN_A_NAME:
+            with self.subTest(f"U+{ord(hidden):04X}"):
+                self.p.path(FIRST).write_text(text.replace("| ana, 2026-03-10 |", f"| an{hidden}a, 2026-03-10 |"), encoding="utf-8")
+                out = self.approve(FIRST)
+                self.assertEqual(out.returncode, 2, seen(out))
+
+    def test_a_decision_keeps_the_ideographic_selector(self):
+        """SPEC-0144:UT-01 — o texto da decisão guarda o caractere, e duas opções que só diferem nele são diferentes."""
+        self.started()
+        for name in NAMES:
+            with self.subTest(name.encode("unicode_escape").decode()):
+                plain = "".join(c for c in name if c < "\U000e0100")
+                dec = self.decide(base="pesquisa", source=["https://docs.example.org/guia"], option=[name, plain], choice=name, why=name)
+                self.assertGreaterEqual(self.row(dec).count(name), 3, ascii(self.row(dec)))
+
+    def test_the_other_invisible_characters_do_not_make_another_option(self):
+        """SPEC-0144:UT-01 — (guarda) duas opções que só diferem num dos outros caracteres sem desenho são a mesma."""
+        self.started()
+        for hidden in NOT_IN_A_NAME:
+            with self.subTest(f"U+{ord(hidden):04X}"):
+                out = self.try_decide(base="pesquisa", source=["https://docs.example.org/guia"], option=["real", f"re{hidden}al"])
+                self.assertEqual(out.returncode, 2, seen(out))
 
 
 # ---------------------------------------------------------------- UT-05: o aviso do `mandate start`
