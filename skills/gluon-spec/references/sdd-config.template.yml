@@ -190,6 +190,17 @@ root_docs:
   - CLAUDE.md
   - README.md
 changelog: CHANGELOG.md
+# Quando o INDEX.md muda (SPEC-0125). commit: o `index` grava em qualquer PR. release: só o comando `release` grava, num
+# PR de versão com o índice, o CHANGELOG e a versão, e PRs abertos ao mesmo tempo não conflitam nesses arquivos.
+index_policy: commit
+# Arquivo que muda a cada versão, relativo à raiz do projeto: o último commit que o mudou marca a última versão.
+# Prefira um que só mude na versão. Com index_policy: release, a spec que o INDEX.md da HEAD ainda não mostra como
+# implemented também entra. O `release` exige esta chave. Exemplo: "VERSION"
+release_marker: ""
+# Opcional: comando que sobe a versão, rodado pelo `release` com SDD_RELEASE_SPECS="SPEC-0001 SPEC-0002". Não pode
+# fazer commit nem trocar de branch. Se falhar, só o INDEX.md e o CHANGELOG que o `release` escreveu voltam; o que o comando
+# mudou fica no lugar e é listado, com o comando do git para desfazer.
+release_prepare: ""
 # Documentos vivos (SPEC-0011): guia de jornadas e mapa do sistema, escritos para pessoas e atualizados no G7.
 # `living-docs --init` cria os ausentes a partir dos templates; validate avisa (WARN) quando ficam para trás das
 # jornadas críticas e dos ADRs aceitos. "" desliga um documento; sem a chave, nada é checado. Caminhos relativos à

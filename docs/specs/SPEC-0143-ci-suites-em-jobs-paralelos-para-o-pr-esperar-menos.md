@@ -1,0 +1,114 @@
+---
+id: SPEC-0143
+title: "CI: suítes em jobs paralelos, para o PR esperar menos"
+tier: lite
+type: feature
+user_facing: false
+security: none
+status: proposed
+created: 2026-12-23
+parent:
+depends_on: [SPEC-0125]
+consumes_contract: []
+touches: [.github/workflows/ci.yml, tests/plugin/**]
+adrs: []
+external: []
+size: S
+approved_by:
+approved_at:
+---
+
+# SPEC-0143 — CI: suítes em jobs paralelos, para o PR esperar menos
+
+<!-- Tier lite: bug fix ou mudança pequena, um módulo, sem mudança de contrato público, tamanho S. type: fix | feature | refactor. user_facing: true se o defeito aparece numa jornada do usuário (o teste de regressão deveria ser E2E). Se qualquer condição falhar, use o tier full. Substitua todos os marcadores com chaves duplas. -->
+
+## 1. Problema
+O job `ci` roda as seis suítes em sequência. No Python 3.9 ele levou 12 min no PR #100, 18 min no #105 (20 min 45 s na primeira execução) e 21 min 47 s no #106, e o limite é 25 min. As specs do modo autônomo trazem mais testes: o CI passaria a falhar por tempo, sem nenhum teste quebrado.
+
+Tempo por passo no PR #106 (Python 3.9): boson-atlas 644 s, gluon-spec 271 s, photon-brain 168 s, plugin 163 s, MCP 29 s, neutrino-vault 18 s.
+
+## 2. Causa Raiz
+O `.github/workflows/ci.yml` tem um job por versão do Python, com todas as suítes como passos. O tempo do PR é a soma delas.
+
+## 3. Mudança Proposta
+Dividir o job em dois grupos que rodam ao mesmo tempo, em cada versão do Python: `boson-atlas` (cerca de 11 min) e as demais (cerca de 11 min). O PR espera o maior, perto da metade de hoje. Nenhum teste sai, e as duas versões do Python continuam. O lint e a checagem da versão do plugin rodam uma vez só. Um job final, `ci`, passa só quando todos os grupos passam.
+
+**Não muda:** as suítes, os comandos dos gates e as permissões do workflow. O limite de 25 min por job fica.
+
+**Padrão seguido:** `.github/workflows/ci.yml` e a guarda `tests/plugin/test_ci_suites.py` (SPEC-0126).
+
+**Rollback:** revert do commit.
+
+**Outras ocorrências:** Nenhuma
+
+### Casos de Abuso
+N/A — só muda a divisão dos jobs; permissões, segredos e ações usadas continuam os mesmos.
+
+### Propriedades
+Nenhuma — configuração do CI, sem regra de cálculo ou de estado.
+
+## 4. Plano de Testes (TDD)
+- Caracterização: N/A — a `test_ci_suites.py` já compara as suítes do CI com as do `sdd-config.yml`
+- **UT-01** — Dado o `ci.yml`, quando a guarda o lê, então cada suíte de `test_suites` roda em exatamente um grupo, nas duas versões do Python.
+- **UT-02** — Dado o `ci.yml`, quando a guarda o lê, então o job final depende de todos os grupos e reprova se algum falhar, for cancelado ou pulado.
+- Integração/E2E: N/A — a prova é o próprio CI do PR desta spec, com o tempo anotado no Relatório de Entrega
+
+## 5. Questões em Aberto
+Nenhuma
+
+## 6. Aprovação (H1)
+Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o humano responder "Aprovado".
+
+## 7. Checklist de Implementação
+<!-- Preenchido na fase PLAN, após a aprovação. -->
+
+## 8. Registro de Gates
+<!-- Status: PENDING | PASS | FAIL | N/A. PASS e N/A exigem evidência. -->
+| Gate | Status | Evidência | Data |
+|---|---|---|---|
+| G0 Spec | PASS | validate: 0 erro(s) — 237921b | 2026-12-23 |
+| G1 Red | PENDING | | |
+| G2 Green | PENDING | | |
+| G3 Arquitetura | PENDING | | |
+| G4 Review | PENDING | | |
+| G5 Integração & CI | PENDING | | |
+| H2 Integração aprovada | PENDING | | |
+| G6 Deploy | PENDING | | |
+| G7 Pronto & Docs | PENDING | | |
+
+## 9. Registro de Impedimentos
+<!-- Toda parada é registrada pelo Architect com `spec_graph.py impede` e fechada com `resolve` — não edite à mão. Tipos: spec (spec errada/incompleta → resolve com Emenda) | decisão (só o humano decide → resposta ou ADR) | trabalho (falta algo que exige código → SPEC-NNNN nova) | externo (acesso, ambiente, terceiro → ação tomada) | falha (3 FAILs seguidos no mesmo gate → diagnóstico e decisão). Com impedimento aberto a spec aparece como parada no INDEX e não pode ser fechada. -->
+| ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
+|---|---|---|---|---|---|---|---|---|
+
+## 10. Relatório de Entrega
+<!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
+
+### O que foi entregue
+
+### Como foi feito
+
+### Prova de Correção
+<!-- type fix: teste de regressão falhou antes (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+
+### Verificação
+| Teste | Comportamento | Resultado | Evidência |
+|---|---|---|---|
+
+### Definição de Pronto
+- [ ] Teste de regressão falhou antes e passa depois da correção
+- [ ] Suíte completa, arquitetura e CI verdes (G2, G3, G5)
+- [ ] Review independente sem achados blocker/major (G4)
+- [ ] Padrão existente mantido
+- [ ] Disponível no ambiente-alvo via pipeline (G6)
+- [ ] Documentação/CHANGELOG atualizados quando aplicável (G7)
+- [ ] Outras ocorrências registradas como novas specs (ou nenhuma)
+
+### Deploy
+
+### Pendências
+
+## 11. Emendas
+<!-- Mudança em spec aprovada: uma linha por emenda, aprovada pelo humano. -->
+| Versão | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
+|---|---|---|---|---|---|
