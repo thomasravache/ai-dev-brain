@@ -294,7 +294,7 @@ Never create, renew, widen or edit a mandate on your own initiative, not even wh
 
 A mandate counts only in the worktree where its file is: run `start`, `next` and `decide` where the specs are updated (the main checkout or the integration branch), not in the worktree of a spec. Commands read the copies in every worktree, but not a branch without one: before removing a worktree, bring in the commit with its decisions.
 
-A merge conflict in the mandate file stops the work. Keep the lines of both sides and remove only the markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`). What appears twice stays once: the section title, the header, and a decision with the same content, in its closed version.
+A merge conflict in the mandate file stops the work. Keep the lines of both sides and remove only the markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`). The section title, its note and the table header stay once, and so does a decision with the same content on both sides, in its closed version. If it was closed in two different ways (confirmed on one side, reverted on the other), don't choose: ask the person.
 
 **Before each step, run `mandate next`** and follow only its answer:
 

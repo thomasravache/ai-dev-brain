@@ -5622,16 +5622,14 @@ def at_merge(project: Project, doc: Doc) -> bool:
 
 def merge_problem(project: Project, doc: Doc, decisions: list, unread: list) -> str:
     """Por que o agente não pode fazer o merge desta spec; "" = pode. Na dúvida, não pode."""
-    gates = gate_table(doc)
-    if any(gates[gate]["status"] != "PASS" for gate in ("G5", "H2")):
+    gates, mine = gate_table(doc), decisions_of(decisions, [doc])
+    lost = lost_reverts(project, mine)  # vem antes dos gates: nem a pessoa deve fazer este merge
+    if not lost and any(gates[gate]["status"] != "PASS" for gate in ("G5", "H2")):
         return NO_MERGE_GATES
-    if unread:
-        return "merge parado, pode haver decisão pendente que não deu para ler: " + "; ".join(unread)
-    mine = decisions_of(decisions, [doc])
-    pending = [d["ID"] for d in mine if is_pending(d)]
-    if pending:
-        return f"o merge espera a pessoa confirmar ou reverter {', '.join(dict.fromkeys(pending))}: veja no `mandate report`"
-    return lost_reverts(project, mine)
+    pending = ", ".join(dict.fromkeys(d["ID"] for d in mine if is_pending(d)))
+    return "; ".join(filter(None, (
+        f"merge parado, pode haver decisão pendente que não deu para ler: {'; '.join(unread)}" if unread else "",
+        f"o merge espera a pessoa confirmar ou reverter {pending}: veja no `mandate report`" if pending else "", lost)))
 
 
 def lost_reverts(project: Project, decisions: list) -> str:
@@ -5798,10 +5796,12 @@ NO_VALUE = "—"
 REVERTED_BY = "%s revertida por "  # o começo da descrição do impedimento que o `revert` abre
 DEC_ID_RE = re.compile(r"DEC-(0[1-9]|[1-9][0-9]+)")  # sem DEC-001: cada número tem uma escrita só
 # `--undo` que diz que não há jeito, do começo ao fim da frase, já sem acento, maiúscula, invisível nem pontuação.
-NO_WAY = (r"(?:n ?a|nenhuma?|nada|nao|none|null|tbd|sem|a definir|indefinido|pendente|(?:e )?(?:irreversivel|impossivel)"
-          r"|nao (?:da|ha|tem|existe|sei|definido|(?:se |e )?(?:aplica|aplicavel|possivel|reversivel|desfaz|reverte)))"
-          r"(?: (?:como|jeito|forma|maneira|volta|retorno))?(?:(?: \w+){0,3} (?:desfazer|reverter|voltar)(?: atras)?)?")
-NO_UNDO_RE = re.compile(rf"{NO_WAY}(?: (?:(?:e|pois|porque) )?{NO_WAY})*")
+NO_WAY_RE = re.compile(
+    r"(?:(?:e|pois|porque) )?(?:n ?a|nenhuma?|nada|nao|none|null|tbd|sem|a definir|indefinido|pendente|(?:e )?(?:irreversivel|impossivel)"
+    r"|nao (?:da|ha|tem|existe|sei|definido|(?:se |e )?(?:aplica|aplicavel|possivel|reversivel|desfaz|reverte)))"
+    r"(?: (?:como|jeito|forma|maneira|volta|retorno))?(?:(?: \w+){0,3} (?:desfazer|reverter|voltar)(?: atras)?)?")
+NO_WAY_WORDS = 10  # o maior trecho que a expressão acima aceita
+UNDO_LIMIT = 500
 OPTION_EDGES = " .,;:!?…\"'`´“”‘’«»()[]{}*_-–—"  # não separa opções; `#` e `+` ficam: C, C# e C++ são diferentes
 # Onde o Deploy diz qual foi o PR: "PR #12", "PRs #12 e #13", "pull request 12" ou o endereço dele.
 PR_REF_RE = re.compile(r"\b(?:[PM]R|(?:pull|merge) request)s? ?[#!]?\d+\b(?!\.\d)(?:(?:,| e| and) [#!]\d+)*"
@@ -5827,8 +5827,16 @@ def is_blank(text: str) -> bool:
 
 def no_undo(text: str) -> bool:
     """Não diz como desfazer: não sobra letra, ou a frase inteira é uma forma de "não há"."""
-    words = " ".join(re.sub(r"[\W_]", " ", norm(seen_text(text))).split())
-    return not re.search(r"[^\W\d]", words) or bool(NO_UNDO_RE.fullmatch(words))
+    words = re.sub(r"[\W_]", " ", norm(seen_text(text))).split()
+    if all(word.isdigit() for word in words):
+        return True
+    # Um "não há" depois do outro, até o fim. Trecho a trecho: uma expressão só, com a repetição dentro, levaria anos num texto longo.
+    ends = {0}
+    for start in range(len(words)):
+        if start in ends:
+            ends |= {end for end in range(start + 1, min(start + NO_WAY_WORDS, len(words)) + 1)
+                     if NO_WAY_RE.fullmatch(" ".join(words[start:end]))}
+    return len(words) in ends
 
 
 def option_key(option: str) -> str:
@@ -6058,6 +6066,8 @@ def proof_problems(project: Project, base: str, sources: list, options: list, al
 def cmd_mandate_decide(project: Project, args) -> int:
     """Grava a decisão que o agente tomou, por confirmar. Sem prova ou sem jeito de desfazer, recusa."""
     clock = now()
+    if len(args.undo.strip()) > UNDO_LIMIT:
+        die(f"--undo tem {len(args.undo.strip())} caracteres, e o limite é {UNDO_LIMIT}: resuma os passos")
     if no_undo(args.undo):
         die(f"--undo {quoted(args.undo)} não diz como desfazer. Sem um jeito, a decisão é da pessoa: registre com `impede <SPEC> --type "
             "decisão --reason \"...\" --owner \"...\"` e siga com `mandate next`. Se há um jeito, descreva os passos")
