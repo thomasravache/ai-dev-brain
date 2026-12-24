@@ -160,7 +160,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 
 ## 11. Checklist de Implementação
 **Fase 1: comportamento**
-- [ ] Red: UT-01 a UT-07 e IT-01, com a tag `SPEC-0144:<ID>`, falhando pelo motivo certo
+- [x] Red: UT-01 a UT-07 e IT-01, com a tag `SPEC-0144:<ID>`, falhando pelo motivo certo
 - [ ] Green: `mandate rehearse`, aviso no `mandate start` e item no `mandate report`
 - [ ] Green: documentação da skill e modelo do `sdd-config`
 
@@ -175,7 +175,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | Gate | Status | Evidência | Data |
 |---|---|---|---|
 | G0 Spec | PASS | validate: 0 erro(s) — faeb986 | 2026-12-24 |
-| G1 Red | PENDING | | |
+| G1 Red | PASS | verify G1: PASS; suítes afetadas 4/6: gluon-spec exit 1 (red: FAILED (failures=110, skipped=1)); neutrino-vault exit 0 (verde: OK); plugin exit 0 (verde: OK); mcp exit 0 (verde: OK) — 0016133 | 2026-12-24 |
 | G2 Green | PENDING | | |
 | G3 Arquitetura | PENDING | | |
 | G4 Review | PENDING | | |
