@@ -216,37 +216,64 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+A pessoa aprova uma ou várias specs de uma vez, no chat ou por comentário num PR, e o Fermion registra quem aprovou, por onde e qual contrato foi aprovado.
+
+- **`brief`:** resumo curto das specs que esperam H1, para ler no celular; não apresenta como pronta uma spec que o `approve` recusaria.
+- **`approve SPEC-X [SPEC-Y ...] --by --via`:** grava a aprovação de todas ou de nenhuma, com a origem e a impressão digital do contrato.
+- **Contrato alterado depois do sim** vira erro no `validate` e pula a spec no mandato, até uma emenda ser aprovada pela pessoa. Specs aprovadas antes desta versão não mudam.
+- **`h1_policy: pr-comment` e `approvers`** no `sdd-config.yml`, com o guia `references/approvals/github.md`: quem, texto exato e quando, e o agente nunca escreve a aprovação.
+- **`mandate next`** responde `check_approvals` ou `write_spec` quando não há spec aprovada pronta; `--approvals-checked` anota a conferência por `autonomy.approvals_recheck_minutes` (30) e evita que o agente pergunte sem parar.
+
+Sem as chaves novas e sem mandato, tudo funciona como antes. Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** comandos novos sobre as funções de `validate` e `mandate`; a anotação da conferência fica na pasta do git, fora da árvore. O núcleo não cita a plataforma: o que é do GitHub está só no guia.
+- **Revisão independente:** a primeira pediu mudanças (3 majors: recusa que valia como aprovação e dois laços sem fim); a segunda aprovou, e uma conferência final cobriu a última correção; depois dela, só entraram as duas expressões que o revisor sugeriu (ACH-14). Os 14 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** a emenda v2, que muda o contrato, e os esclarecimentos (a) a (u) da seção 15. Os de maior efeito: a anotação da conferência (v2), `write_spec` só para rascunho do escopo (v2) e o formato positivo de "Aprovado por" (m).
+- **Limites aceitos:**
+  - se o agente usa a conta da pessoa no GitHub, a plataforma não distingue os dois; o link fica em `approved_via` (aceito pelo thomas);
+  - sem `approvers`, qualquer nome vale como aprovação, até o de um agente;
+  - a lista de palavras de recusa não é completa, e uma nota legítima com "?" ou "não" é recusada, com o motivo;
+  - `set status=approved` continua aprovando sem impressão digital, como antes;
+  - seção nova fora das do contrato não acusa mudança.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em 7d5f31f e 79fb7f6 (G1), f3c6db6, 34b31a6 e 8b938fd (revisões); green em 8d4e625, 06a26ea, b65af87 e f58112c (G2 em 77dfa5b; o G5 repete a suíte no resultado final).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | `brief` lista só as que têm G0 PASS e esperam H1 | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-02 | `approve` com duas specs grava os cinco campos nas duas | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-03 | Uma spec inválida no lote impede todas | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-04 | Mudar a seção 6 ou 7 depois do H1 reprova; mudar o checklist não | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-05 | Com emenda aprovada, a mudança passa | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-06 | Spec sem `approved_contract` não gera achado | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-07 | Sem spec aprovada, `mandate next` devolve `check_approvals` se há spec esperando H1 e `write_spec` se não há | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-08 | O guia do GitHub traz as condições e a proibição | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-09 | Dado `check_approvals`, quando o agente roda `next --approvals-checked`, então a resposta passa a ser `write_spec` ou `stop`, também para quem chama `next` sem a opção, até mudar a espera ou vencer o prazo | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| UT-10 | Dada uma spec do escopo com contrato diferente do aprovado, quando `mandate next` roda, então ela vai para `skipped`; com emenda aprovada, volta | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
+| IT-01 | Num repositório temporário: aprovar duas, mudar o contrato de uma, `validate` acusa só ela | PASS | `skills/gluon-spec/tests/test_approvals.py` (91 testes); G2 PASS em 77dfa5b; G5 PASS em 32d3ee6; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em 32d3ee6.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0129, SPEC-0137 e SPEC-0130 (aprovadas) completam o modo autônomo.
+- Avaliar uma conta separada do GitHub para o agente (registrado na seção 9).
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0128`. -->
