@@ -2,8 +2,11 @@
 
 Cada regra é testada contra um exemplo que a viola e contra o código real (guarda).
 """
+import importlib.util
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from architecture_rules import (
     adapter_findings,
@@ -37,6 +40,19 @@ class ImportRulesTest(unittest.TestCase):
         self.assertIn("scripts/spec_graph.py:3", findings[1])
         self.assertIn("'helpers'", findings[1])
         self.assertIn("arquivo único", findings[1])
+
+    def test_modules_of_another_system_without_the_list_of_names(self):
+        """SPEC-0137:UT-01 — no Python 3.9 não há `sys.stdlib_module_names`, e o `find_spec` não acha o módulo padrão que só existe em
+        outro sistema: ele é aceito do mesmo jeito, e o pacote de terceiro continua apontado."""
+        real = importlib.util.find_spec
+        system_only = ("msvcrt", "winreg", "winsound", "_winapi", "fcntl", "termios", "pwd", "grp", "resource")
+        source = "".join(f"import {name}\n" for name in ("json", *system_only, "pacote_de_terceiro"))
+        with mock.patch.object(sys, "stdlib_module_names", None, create=True), \
+                mock.patch.object(sys, "builtin_module_names", ("sys",)), \
+                mock.patch.object(importlib.util, "find_spec", lambda name: None if name in system_only else real(name)):
+            findings = import_findings(source, "x.py")
+        self.assertEqual(len(findings), 1, report(findings))
+        self.assertIn("'pacote_de_terceiro'", findings[0])
 
     def test_script_imports_only_standard_library(self):
         """SPEC-0001:UT-02 (guarda)"""

@@ -31,6 +31,10 @@ PROCESS_CALLS = {
     "subprocess": {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput"},
     "os": {"system", "popen", "execv", "execve", "execvp", "execvpe", "spawnv", "spawnve", "spawnvp", "spawnvpe"},
 }
+# Módulos padrão que só existem em um sistema. Sem `sys.stdlib_module_names` (Python 3.9), o `find_spec` só acha os do sistema em que o
+# teste roda, e o import protegido por try/except para o outro sistema pareceria um pacote de terceiro.
+SYSTEM_ONLY_STDLIB = {"msvcrt", "winreg", "winsound", "_winapi",  # Windows
+                      "fcntl", "termios", "pwd", "grp", "resource", "syslog"}  # Linux e macOS
 
 
 def is_stdlib(name: str) -> bool:
@@ -39,6 +43,8 @@ def is_stdlib(name: str) -> bool:
     names = getattr(sys, "stdlib_module_names", None)  # Python 3.10+
     if names is not None:
         return name in names
+    if name in SYSTEM_ONLY_STDLIB:
+        return True
     spec = importlib.util.find_spec(name)
     if spec is None or spec.origin is None:
         return False
