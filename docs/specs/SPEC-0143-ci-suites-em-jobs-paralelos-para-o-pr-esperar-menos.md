@@ -88,6 +88,12 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | ID | Aberto em | Fase/Gate | Tipo | Descrição | Tentativas | Responsável | Resolução | Fechado em |
 |---|---|---|---|---|---|---|---|---|
 
+## Registro de Achados
+<!-- Escrito só pela ferramenta: `finding` registra o achado e `guard` dá o destino — não edite à mão. -->
+| ID | Data | Origem | Severidade | Classe | Achado | Destino | Prova | Revisar em |
+|---|---|---|---|---|---|---|---|---|
+| ACH-01 | 2026-12-24T13:46:56Z | review | minor | regra-sem-teste | 4a148ae: 8 de 21 quebras propositais no ci.yml passam (ref fixo no checkout, texto do PR em run, passo antes das suítes, runner próprio, concurrency fixo, fail-fast, ruff sem versão, env no topo); o ci.yml atual não tem nenhuma |  |  |  |
+
 ## 10. Relatório de Entrega
 <!-- Preenchido no CLOSE (G7). Para status implemented o validate exige tudo preenchido, todo teste do plano com PASS + evidência e a Definição de Pronto marcada. -->
 
