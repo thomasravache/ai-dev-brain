@@ -776,7 +776,10 @@ class NextTest(MandateTest):
 
     def test_with_only_blocked_specs_it_stops(self):
         """SPEC-0127:UT-04 — se só há spec parada no escopo, para com `no_work` e o mesmo motivo em `skipped`."""
-        for label in self.blocked():
+        # Proposta com G0 PASS responde `check_approvals` (SPEC-0128, emenda v2), coberto em test_approvals.py.
+        waiting = ("proposta, sem H1", "proposta, com o nome de quem aprovou antes")
+        self.assertLessEqual(set(waiting), set(self.blocked()), "preparo do teste")
+        for label in (label for label in self.blocked() if label not in waiting):
             with self.subTest(label):
                 self.p = self.project()
                 prepare, reason = self.blocked()[label]
