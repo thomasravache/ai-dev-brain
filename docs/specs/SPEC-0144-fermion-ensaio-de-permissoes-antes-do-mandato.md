@@ -5,7 +5,7 @@ tier: full
 type: feature
 user_facing: false
 security: [acesso]
-status: approved
+status: in-progress
 created: 2026-12-24
 parent: SPEC-0124
 depends_on: [SPEC-0129]
@@ -229,3 +229,4 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0144`. -->
 | Versão do contrato | Data | Mudança | Motivo | Specs impactadas | Aprovado por |
 |---|---|---|---|---|---|
+| 1 (esclarecimento, sem mudar o contrato) | 2026-12-24 | (a) O escopo só é conferido (spec inexistente sai com 2; épico traz as filhas) e define o texto do envio da branch e do PR; os comandos vêm do `sdd-config` e são os mesmos para qualquer escopo. (b) A regra do efeito fora da máquina vale para todos os candidatos a "ensaiar", não só para `autonomy.rehearsal`: um `lint` que envia ou apaga também vai para "só mostrar", com aviso. Na dúvida, "só mostrar". (c) A lista de formas que enviam, publicam, fazem merge, implantam ou apagam não é completa: é uma rede de proteção, e o guia manda o agente ler o comando antes de rodar. (d) Comando com quebra de linha ou caractere de controle vai para "só mostrar", com aviso: o texto escapado já não é o que seria rodado. (e) Enviar a branch, abrir o PR e o merge aparecem descritos, sem comando de plataforma, porque o núcleo não conhece nenhuma. (f) `--json`: `items`, cada um com `command`, `purpose`, `group` (`rehearse` ou `show`), `warning` e `last` (`result` e `at`, ou nulo). (g) `--record` não pede escopo, aceita comando dos dois grupos com o texto exato e guarda só o último resultado de cada um. `--record` e `--scope` juntos saem com 2. (h) O aviso do `mandate start` sai no stderr, com exit 0, e cita os de "ensaiar" sem anotação nas últimas 24 h e os recusados. `failed` não é recusa e não gera aviso. Anotação com horário no futuro ou ilegível conta como ausente. (i) O relatório mostra os recusados que ainda estão na lista, com o horário; um resultado novo do mesmo comando substitui a recusa. (j) A anotação fica na pasta comum do git, gravada de uma vez; no modo privado, no repositório das specs. Vale para todas as worktrees da máquina. (k) `autonomy.rehearsal` que não é lista de textos reprova no `validate`; item vazio também. | Preparação da implementação | nenhuma | decidido pelo Architect no modo autônomo, para o thomas conferir |
