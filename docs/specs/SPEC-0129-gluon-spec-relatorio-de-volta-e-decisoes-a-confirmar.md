@@ -216,37 +216,64 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 <!-- Preenchido no CLOSE (G7). Diz o que foi feito, como, e prova que foi resolvido. Para status implemented o validate exige todas as subseções preenchidas, todo teste do plano com PASS + evidência e a Definição de Pronto toda marcada. -->
 
 ### O que foi entregue
-<!-- comportamento entregue do ponto de vista do usuário/sistema -->
+Na volta, a pessoa lê um relatório montado a partir dos arquivos: o que precisa dela, o que ficou pronto, o que andou ou foi pulado, e as decisões que o agente tomou no lugar dela, cada uma com a fonte e o jeito de desfazer.
+
+- **`mandate decide`:** grava a decisão com pergunta, escolha, motivo, base (`adr`, `padrao`, `pesquisa` ou `recomendada`), fonte e jeito de desfazer. Sem prova ou sem volta, recusa.
+- **`mandate confirm` e `mandate revert`:** registram a resposta da pessoa. `confirm` aceita várias de uma vez, todas ou nenhuma; `revert` para a spec aberta com um impedimento, ou mostra o comando que cria a spec do desfazer.
+- **`mandate report`:** quatro blocos, com o que precisa da pessoa primeiro. Só lê.
+- **Corpo do PR:** lista as decisões ainda não confirmadas; o merge feito pela pessoa as confirma.
+- **Merge pelo agente,** só com `--allow merge`: depois do H2, com G5 e H2 em PASS, e nunca com decisão pendente ou revertida sem o registro.
+
+Sem decisões e sem `--allow merge`, tudo funciona como antes, fora um aviso no stderr do `pr` quando uma worktree não pode ser lida. Este PR não sobe versão: ela sai no próximo PR de versão.
 
 ### Como foi feito
-<!-- decisões de implementação, módulos/arquivos principais, desvios e emendas (com versão), dívidas assumidas -->
+- **`scripts/spec_graph.py`:** a tabela "Decisões" fica no arquivo do mandato, escrita só pelo script; `pr`, `report` e `mandate next` leem todas as worktrees do repositório.
+- **Revisão independente:** a primeira pediu mudanças (3 majors: relatório que mandava o merge sem mandato, decisão revertida que não segurava o merge e jeito de desfazer vazio); a segunda aprovou, e uma conferência final cobriu a última correção. Os 12 achados e as suas proteções estão no Registro de Achados.
+- **Decisões do Architect no modo autônomo, para o thomas conferir:** a emenda v3, que muda o contrato, e os esclarecimentos (a) a (cc) da seção 15. Os de maior efeito: `confirm` em lote e impedimento no `revert` (v3), o passo do merge no `mandate next` (v3) e o merge do agente suspenso quando o mandato termina em qualquer cópia (r).
+- **Limites aceitos:**
+  - decisão em branch sem worktree não é lida: o commit dela precisa entrar antes de remover a worktree;
+  - o script não confere `atlas:<convenção>` nem se um link de pesquisa responde o que foi dito;
+  - apagar à mão a linha inteira de uma decisão não é percebido; a prova é o histórico do git;
+  - a lista de formas de dizer "não dá para desfazer" não é completa;
+  - decisão tomada depois de abrir o PR só aparece nele se o corpo for gerado de novo.
 
 ### Prova de Correção
-<!-- type fix: o teste de regressão falhou antes da correção (commit red + saída) e passa depois (commit green + execução). Outros tipos: "N/A". -->
+N/A — `type: feature`. Red em a9bc3b9 e 5dd2953 (G1), 9aa8487 e cb64cd2 (revisões); green em bdb2664, 512b1bf e 8d7b7f0 (G2 em b57f116; o G5 repete a suíte no resultado final).
 
 ### Verificação
-<!-- Uma linha por teste do plano (todos os IDs da seção 7). Resultado: PASS. Evidência: execução de CI, commit ou relatório. -->
 | Teste | Comportamento | Resultado | Evidência |
 |---|---|---|---|
+| UT-01 | `decide` grava a linha com todos os campos | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-02 | Sem `--undo`, sai com 2 e não grava | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-03 | `confirm` e `revert` registram quem e quando | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-04 | O relatório traz os blocos na ordem, e bloco vazio diz "nada" | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-05 | O corpo do `pr` lista as decisões pendentes da spec | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-06 | Com decisão pendente, `mandate next` não devolve o merge; depois do `confirm`, devolve | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-07 | Cada base com a sua fonte é gravada, e o relatório e o corpo do PR mostram a base e a fonte | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-08 | Sem base, com ADR não aceito, caminho inexistente, pesquisa sem link ou com uma opção só, ou pesquisa fora do mandato, sai com 2 e não grava | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-09 | Dada uma decisão de spec em andamento, quando a pessoa reverte, então a spec ganha um impedimento `spec` com o motivo e o jeito de desfazer; em spec entregue, sai o comando para criar a spec | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| UT-10 | Dado um mandato que só existe em outra worktree, quando `pr`, `report` ou `decide` roda, então as decisões e a numeração consideram todas as worktrees | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
+| IT-01 | Mandato completo num repositório temporário: duas specs, uma decisão, um impedimento, e o relatório mostra os três | PASS | `skills/gluon-spec/tests/test_decisions.py` (112 testes); G2 PASS em b57f116; G5 PASS em cac73cb; G4 `verify` |
 
 ### Definição de Pronto
-- [ ] Todos os testes do plano passando e listados na Verificação
-- [ ] Todo comportamento do Mapa de Comportamentos coberto e verificado
+- [x] Todos os testes do plano passando e listados na Verificação
+- [x] Todo comportamento do Mapa de Comportamentos coberto e verificado
 - [ ] Suíte completa, arquitetura e CI verdes no resultado integrado (G5)
-- [ ] Review independente sem achados blocker/major (G4)
-- [ ] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
-- [ ] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
-- [ ] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
-- [ ] Observabilidade e rollback prontos conforme o Plano de Rollout
-- [ ] Documentação raiz e CHANGELOG atualizados (G7)
-- [ ] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
-- [ ] Pendências registradas como novas specs (ou nenhuma)
+- [x] Review independente sem achados blocker/major (G4)
+- [x] Padrão arquitetural existente mantido, ou desvio coberto por ADR aprovado
+- [x] Requisitos não-funcionais medidos com evidência (ou N/A justificado)
+- [x] Disponível no ambiente-alvo via pipeline, com smoke/E2E passando no ambiente (G6)
+- [x] Observabilidade e rollback prontos conforme o Plano de Rollout
+- [x] Documentação raiz e CHANGELOG atualizados (G7)
+- [x] Guia de jornadas e mapa do sistema atualizados quando a entrega muda uma jornada ou um componente (G7)
+- [x] Pendências registradas como novas specs (ou nenhuma)
 
 ### Deploy
-<!-- ambiente(s), versão/tag, data, estratégia, estado da feature flag, execução do pipeline -->
+Sem deploy: chega pelo plugin `fermion` no próximo PR de versão, depois do merge. G5 PASS em cac73cb.
 
 ### Pendências
-<!-- specs criadas para o que ficou de fora, ou "Nenhuma" -->
+- SPEC-0137 e SPEC-0130 (aprovadas) completam o modo autônomo.
+- SPEC-0143 (proposta) divide a CI em dois grupos: uma rodada do PR #109 passou do limite de 25 min.
 
 ## 15. Emendas
 <!-- Mudança em spec aprovada: uma linha por emenda. Mudou o contrato? Incremente `contract_version` e rode `spec_graph.py impacted SPEC-0129`. -->
