@@ -80,7 +80,7 @@ Registrada no frontmatter (`approved_by`, `approved_at`) somente depois que o hu
 | G4 Review | PASS | verify G1+G4: PASS; revisão: Reviewer independente: APPROVED em f8b589a, 0 blocker, 0 major, 2 minors na primeira passada; um resolvido (ACH-01), o outro é a troca de nome dos checks, e a main não exige nenhum — 0168b35 | 2026-12-24 |
 | G5 Integração & CI | PASS | test exit 0 (OK); arch_test exit 0 (OK) — 0c7c246 | 2026-12-24 |
 | H2 Integração aprovada | PASS | política auto-on-green (aprovada por thomas em 2026-10-26); G5 PASS | 2026-12-24 |
-| G6 Deploy | PENDING | | |
+| G6 Deploy | N/A | skills distribuídas pelo plugin, sem deploy — mesmo critério da SPEC-0115 | 2026-12-24 |
 | G7 Pronto & Docs | PENDING | | |
 
 ## 9. Registro de Impedimentos
