@@ -71,7 +71,7 @@ Two locks, next to the log: one `supervise` for each mandate on the machine, and
 
 ## Log and report
 
-`<git folder>/sdd/machine.log`, outside the tree and shared by the worktrees (private mode: in the repository of the specs), has one JSON line per event, with `at`, `mandate`, `event` and `reason`. `mandate report` shows it in "Paradas da máquina ou do agente". Repeated stops whose reason changes only in the numbers become one line, with the first and the last time and the last reason. Only the last 1 MB is read, and the report says so when it cuts. A log that can't be written only gives a warning.
+`<git folder>/sdd/machine.log`, outside the tree and shared by the worktrees (private mode: in the repository of the specs), has one JSON line per event, with `at`, `mandate`, `event` and `reason`. `mandate report` shows it in "Paradas da máquina ou do agente". Repeated stops whose reason changes only in the numbers become one line, with the first and the last time and the last reason; an agent that ended with another code or signal is another line. Only the last 1 MB is read, and the report says so when it cuts. A log that can't be written only gives a warning.
 
 ## What it doesn't guarantee
 
@@ -82,4 +82,6 @@ Two locks, next to the log: one `supervise` for each mandate on the machine, and
 - **Memory.** It never ends other programs to free it.
 - **Processes that leave the group.** A program the agent detaches into a session of its own is not ended with it, nor covered by the lock of the tree. On Windows only the process that was started is ended, not its children, and killing `supervise` leaves the agent running, with the locks free.
 - **Both killed.** If `supervise` and the shell that watches it are killed by force, the agent keeps running and the locks are free. The same goes for an agent the person runs by hand: only `supervise` looks at the locks.
+- **Two projects in the same repository.** They share the lock of the tree, so only one has an agent at a time, and the log, so stops of mandates with the same number appear in both reports.
+- **A child of `health_command` in a session of its own.** It is not ended, and if it writes without stopping to the stdout, the answer counts as broken and the work goes on with a warning.
 - **`mandate next` killed by force.** It may leave the `health_command` running.

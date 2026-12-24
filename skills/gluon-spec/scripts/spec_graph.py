@@ -5836,19 +5836,20 @@ def end_of_log(path: Path):
 
 def machine_lines(project: Project, mandate: dict) -> list:
     """As paradas deste mandato, na ordem do registro. Repetições seguidas em que só os números mudam viram uma linha, com o primeiro e
-    o último horário e o último motivo."""
+    o último horário e o último motivo. No fim do agente só a espera pode mudar: outro código ou sinal é outra queda."""
     path = machine_log(project)
     try:
         rows, cut = end_of_log(path) if path else ([], False)
-    except FileNotFoundError:
-        rows, cut = [], False
     except OSError as error:
+        if isinstance(error, FileNotFoundError) and not path.is_symlink():  # um link quebrado não é "sem registro"
+            return []
         return [f"- o registro machine.log não pôde ser lido ({printable(error.strerror or str(error))})"]
     entries, groups = [read_log_line(row) for row in rows if row.strip()], []
     for at, mid, event, reason in filter(None, entries):
         if mid != mandate["id"] or at < mandate["granted_at"]:  # o número pode ser reusado, o horário não
             continue
-        kind = (event, re.sub(r"[0-9]+(?:[.,][0-9]+)*", "0", reason))
+        changing = r"(?<=nova chamada em )[0-9]+" if event == "agent_ended" else r"[0-9]+(?:[.,][0-9]+)*"
+        kind = (event, re.sub(changing, "0", reason))
         if groups and groups[-1][0] == kind:
             groups[-1][1:] = [reason, groups[-1][2], at, groups[-1][4] + 1]
         else:
