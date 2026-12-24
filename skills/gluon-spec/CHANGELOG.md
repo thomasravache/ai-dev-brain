@@ -9,6 +9,17 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`); gere-as com `spec_graph.py rep
 
 ## [Unreleased]
 
+## [2026.12.8] - 2026-12-24
+
+### Added
+- PRs sem conflito de índice e versão (SPEC-0125): com `index_policy: release`, o PR comum não muda `INDEX.md`, CHANGELOG nem versão, e o comando `release` muda os três no PR de versão.
+- Mandato e laço (SPEC-0127): `mandate start` registra objetivo, escopo e prazo que a pessoa autorizou, e `mandate next` diz o que fazer agora ou por que parar.
+- Fila de specs e aprovação em lote, também pelo celular (SPEC-0128).
+- Relatório de volta (SPEC-0129): `mandate report` mostra o que foi feito e as decisões que a pessoa precisa confirmar.
+- Piloto automático no Claude Code (SPEC-0130): `/fermion:autopilot "<objetivo>" até <hora>` pede a autorização, e o hook de parada mantém o agente trabalhando até o prazo. Em qualquer agente: `references/autonomy.md`.
+- Máquina ativa e vigiada no modo autônomo (SPEC-0137): `machine.py keep-awake`, `check` e `supervise` impedem a suspensão, conferem memória, disco e bateria, e retomam o agente que caiu.
+- Ensaio de permissões antes do mandato (SPEC-0144): `mandate rehearse` lista os comandos do trabalho para os pedidos de permissão aparecerem com a pessoa por perto.
+
 ## [2026.12.7] - 2026-12-23
 
 ### Added

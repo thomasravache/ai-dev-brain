@@ -9,6 +9,11 @@ Cada entrada cita a spec de origem (`SPEC-NNNN`).
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-24
+
+### Changed
+- Versão nova para o `verify track` e os adaptadores de probe `github-actions` e `argocd` (SPEC-0106), que entraram depois da troca de versão da 2026.11.27. Nada mais muda.
+
 ## [2026.11.28] - 2026-11-26
 
 ### Added
