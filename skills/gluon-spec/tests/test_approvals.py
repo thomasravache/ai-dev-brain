@@ -962,6 +962,20 @@ class FingerprintTest(ApprovalTest):
             self.assert_amendments(block, (f"ana, 2026-03-10, {TRICKY_LINK} recusou", f"ana, 2026-03-10 (recusou), {TRICKY_LINK}",
                                            f"ana recusou, {TRICKY_LINK}"), valid=False)
 
+    def test_a_refusal_next_to_the_address_is_still_a_refusal(self):
+        """SPEC-0128:UT-05 — recusa colada no link por pontuação não some com ele; texto neutro no mesmo lugar conta."""
+        for block in (APPROVERS, ""):
+            self.p = self.project()
+            self.assert_amendments(block, [f"ana, {link}{mark}recusou" for link in (LINK, TRICKY_LINK) for mark in ",;—–"], valid=False)
+            self.p = self.project()
+            self.assert_amendments(block, (f"ana, {LINK}, no PR", f"ana, {LINK},no PR", f"ana, {TRICKY_LINK}, no PR"), valid=True)
+
+    def test_an_address_is_not_a_name(self):
+        """SPEC-0128:UT-05 — sem `approvers`, link sozinho, http ou https, com parêntese ou com data, não diz quem aprovou."""
+        http = LINK.replace("https:", "http:")
+        self.assert_amendments("", (http, LINK, f"{LINK})", f"{http})", f"{http}, 2026-03-10", f"{LINK}, 2026-03-10",
+                                    f"{LINK}), 2026-03-10", f"2026-03-10, {http}", f"2026-03-10, {LINK})"), valid=False)
+
     def test_an_empty_value_is_not_an_approval(self):
         """SPEC-0128:UT-05 — (guarda) "null" e "n/a", sozinhos ou com data, não contam, com e sem `approvers`."""
         for block in (APPROVERS, ""):
